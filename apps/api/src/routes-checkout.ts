@@ -74,7 +74,7 @@ checkoutRoutes.post('/booking/lookup', async (c) => {
   let b = await getBookingByRef(app, p.data.ref);
   if (!b || !(await checkAccess(app, b, p.data.token, p.data.email))) return notFound();
   // the customer is back from paying: move the booking on now rather than waiting for the webhook
-  if ((b.status === 'awaiting_payment' || b.status === 'authorized') && now() - b.updated_at > 10_000) {
+  if (((b.status === 'awaiting_payment' || b.status === 'authorized') && now() - b.updated_at > 10_000) || (b.status === 'booking' && b.supplier_order_id && now() - b.updated_at > 20_000)) {
     try { b = (await advanceBooking(app, b.id, 'customer')) ?? b; } catch (e) { console.error('advance on lookup failed', e); }
   }
   c.header('cache-control', 'no-store');

@@ -8,7 +8,7 @@ import { adminRoutes, runHealthCheck } from './routes-admin';
 import { checkoutRoutes } from './routes-checkout';
 import { bookingHousekeeping } from './booking';
 import { VisaSetupSchema } from '@gracelink/core';
-import { BuiltinDuffelSchema, BuiltinTravelpayoutsSchema, createConnector, getContent, getSettings, listConnectors, now } from './repo';
+import { BuiltinDuffelSchema, BuiltinLiteApiFlightsSchema, BuiltinLiteApiHotelsSchema, BuiltinTravelpayoutsSchema, createConnector, getContent, getSettings, listConnectors, now } from './repo';
 
 type HEnv = { Variables: { app: AppContext } };
 
@@ -23,6 +23,12 @@ export async function ensureSeed(app: AppContext) {
   // Duffel (direct booking): seeded switched off until an access token is saved
   if (!rows.some((r) => r.kind === 'builtin' && r.builtin === 'duffel')) {
     await createConnector(app.db, { id: 'duffel_main', kind: 'builtin', builtin: 'duffel', definition: BuiltinDuffelSchema.parse({}), enabled: false, note: 'seeded built-in adapter' });
+  }
+  // LiteAPI (direct booking, flights and hotels): the same, until an API key is saved
+  for (const [builtin, id, schema] of [['liteapi_flights', 'liteapi_flights_main', BuiltinLiteApiFlightsSchema], ['liteapi_hotels', 'liteapi_hotels_main', BuiltinLiteApiHotelsSchema]] as const) {
+    if (!rows.some((r) => r.kind === 'builtin' && r.builtin === builtin)) {
+      await createConnector(app.db, { id, kind: 'builtin', builtin, definition: schema.parse({}), enabled: false, note: 'seeded built-in adapter' });
+    }
   }
   seeded = true;
 }

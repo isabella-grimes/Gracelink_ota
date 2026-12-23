@@ -32,7 +32,7 @@ export function allowPrivate(app: AppContext): boolean {
 }
 
 /** Build an AdapterContext whose fetch is SSRF-safe, limited, and records masked exchanges. */
-export function makeContext(app: AppContext, adapter: ProviderAdapter, secrets: Record<string, string>, opts: { captureBodies?: boolean; signal?: AbortSignal; noBodies?: boolean } = {}): AdapterContext {
+export function makeContext(app: AppContext, adapter: ProviderAdapter, secrets: Record<string, string>, opts: { captureBodies?: boolean; signal?: AbortSignal; noBodies?: boolean; timeoutMs?: number } = {}): AdapterContext {
   const { maxBytes, retries } = adapterLimits(adapter);
   const exchanges: ExchangeLog[] = [];
   const ctx: AdapterContext = {
@@ -51,7 +51,7 @@ export function makeContext(app: AppContext, adapter: ProviderAdapter, secrets: 
       };
       exchanges.push(entry);
       try {
-        const res = await safeFetch(req, { timeoutMs: adapter.timeoutMs, maxBytes, retries, allowPrivate: allowPrivate(app) });
+        const res = await safeFetch(req, { timeoutMs: opts.timeoutMs ?? adapter.timeoutMs, maxBytes, retries, allowPrivate: allowPrivate(app) });
         entry.status = res.status;
         entry.ms = res.ms;
         entry.bytes = res.bytes;
@@ -81,7 +81,8 @@ export async function rateLimitAllow(app: AppContext, key: string, limit: number
 
 export function queryKey(q: SearchQuery): string {
   const { category, tripType, origin, destination, departDate, returnDate, legs, adults, children, infants, rooms, cabin, location, currency, locale } = q;
-  return JSON.stringify({ category, tripType, origin, destination, departDate, returnDate, legs, adults, children, infants, rooms, cabin, location, currency, locale });
+  // hotel rates can depend on the guest's country
+  return JSON.stringify({ category, tripType, origin, destination, departDate, returnDate, legs, adults, children, infants, rooms, cabin, location, currency, locale, country: category === 'hotels' ? q.country : undefined });
 }
 
 export function routeOf(q: SearchQuery): string {

@@ -1,12 +1,12 @@
 /**
- * Booking suppliers: providers GraceLink books through and sells itself (Duffel today; Amadeus,
- * Sabre and others plug in here once their contracts are signed). A booking supplier is also a
+ * Booking suppliers: providers GraceLink books through and sells itself (Duffel and LiteAPI today;
+ * Amadeus, Sabre and others plug in here once their contracts are signed). A booking supplier is also a
  * normal ProviderAdapter for search, so search, normalise and health check work the same as for
  * every other connector; these extra methods cover re-pricing, ordering and cancelling.
  */
 import type { AdapterContext, ProviderAdapter } from '../adapter';
 import type { NormalizedOffer } from '../schema';
-import type { ContactInput, PassengerInput } from './types';
+import type { ContactInput, GuestInput, PassengerInput } from './types';
 
 /** An offer as re-checked with the supplier just before payment. */
 export interface SupplierOffer {
@@ -17,11 +17,19 @@ export interface SupplierOffer {
   passenger_ids: string[];
   passenger_types: string[];
   documents_required: boolean;
+  /** the supplier needs every passenger's nationality */
+  nationality_required?: boolean;
+  /** the only nationalities the airline accepts on this fare, when it limits them */
+  nationalities?: string[];
+  /** the supplier's lowest allowed public selling price */
+  min_sell_minor?: number;
+  /** the supplier's id for this re-check, needed to order (e.g. a LiteAPI prebook id) */
+  session_id?: string;
   refundable?: boolean;
   changeable?: boolean;
   /** short human-readable fare rules, e.g. ["Refundable before departure (fee £50.00)"] */
   conditions: string[];
-  /** first and last departure dates (YYYY-MM-DD), for passenger age and passport checks */
+  /** first and last departure dates (YYYY-MM-DD), for passenger age and passport checks; check-in and check-out for hotels */
   first_departure: string;
   last_departure: string;
   test_mode: boolean;
@@ -34,6 +42,10 @@ export interface SupplierOrderInput {
   amount_minor: number;
   currency: string;
   passengers: (PassengerInput & { supplier_passenger_id: string })[];
+  /** hotels: one lead guest per room (then `passengers` is empty) */
+  guests?: (GuestInput & { supplier_passenger_id: string })[];
+  /** `session_id` of the offer that was just re-checked */
+  session_id?: string;
   contact: ContactInput;
   /** GraceLink booking reference, stored with the supplier order */
   reference: string;
@@ -41,12 +53,17 @@ export interface SupplierOrderInput {
 
 export interface SupplierOrder {
   order_id: string;
-  /** airline booking reference (PNR) */
+  /** airline booking reference (PNR), or the hotel's confirmation code */
   booking_reference: string;
   tickets: { number: string; passenger_index: number }[];
   amount_minor: number;
   currency: string;
   cancelled: boolean;
+  /** ordered, but the airline or hotel has not confirmed yet: ask again later, never order again */
+  pending?: boolean;
+  /** refund to GraceLink, when the supplier reports it on a cancelled order */
+  refund_minor?: number;
+  refund_currency?: string;
   test_mode: boolean;
 }
 
@@ -56,9 +73,13 @@ export interface CancelQuote {
   order_id: string;
   refund_minor: number;
   currency: string;
-  /** where the supplier sends the refund (e.g. "balance") */
+  /** where the supplier sends the refund: "balance" (prepaid), "account" (GraceLink's card or credit line), "voucher", … */
   refund_to: string;
   expires_at?: string;
+  /** the supplier confirms the final refund only once the cancellation is done */
+  estimated?: boolean;
+  /** the cancellation was requested but the airline has not confirmed it yet */
+  pending?: boolean;
 }
 
 /** Thrown when a supplier call's outcome is unknown (timeout, network error): never retry blindly. */
@@ -71,9 +92,13 @@ export class SupplierRefusedError extends Error {
 
 export interface BookingSupplier {
   readonly supplier: string;
+  /** time allowed for re-pricing and booking calls, when longer than for a search */
+  readonly bookingTimeoutMs?: number;
   getOffer(supplierOfferId: string, ctx: AdapterContext): Promise<SupplierOffer>;
   createOrder(input: SupplierOrderInput, ctx: AdapterContext): Promise<SupplierOrder>;
   getOrder(orderId: string, ctx: AdapterContext): Promise<SupplierOrder>;
+  /** The order made with GraceLink's reference, if the supplier can look it up (null = none found). */
+  findOrder?(reference: string, ctx: AdapterContext): Promise<SupplierOrder | null>;
   quoteCancel(orderId: string, ctx: AdapterContext): Promise<CancelQuote>;
   /** Confirms a cancellation quote, after checking it belongs to `orderId`. */
   confirmCancel(quoteId: string, orderId: string, ctx: AdapterContext): Promise<CancelQuote>;
@@ -84,3 +109,7 @@ export type BookableAdapter = ProviderAdapter & BookingSupplier;
 export function isBookingSupplier(a: ProviderAdapter): a is BookableAdapter {
   return typeof (a as Partial<BookingSupplier>).createOrder === 'function' && typeof (a as Partial<BookingSupplier>).getOffer === 'function';
 }
+
+/** Suppliers paid from money GraceLink deposited beforehand; all others charge GraceLink's card or credit line. */
+const PREPAID_SUPPLIERS = new Set(['duffel']);
+export const isPrepaidSupplier = (supplier: string): boolean => PREPAID_SUPPLIERS.has(supplier);

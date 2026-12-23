@@ -8,7 +8,7 @@
 | Admin panel | **Preact** SPA at `/admin` (same Pages project) | Rich, interactive wizard at about 10 KB of framework; it never touches the public pages' performance. |
 | Backend | **Hono** on a **Cloudflare Worker** | Runs next to Pages on the same network; a service binding exposes it at `/api` on the site's own origin, so admin cookies can be `SameSite=Strict` with no CORS. Parallel `fetch` to partners with per-call timeouts fits the Workers model well. |
 | Database | **Cloudflare D1** (SQLite) | Managed, no servers. It holds connectors and versions, encrypted secrets, clicks, conversions, logs, CMS and settings, and for direct selling: bookings, payments, invoices, the ledger and counters. The schema is plain SQL (`apps/api/migrations`), so it can move to Postgres later if volume demands. |
-| Booking supplier | **Duffel** (built in) | Self-serve, with a test mode from day one, so search → pay → ticket → invoice works end to end before any contract. Amadeus and Sabre plug into the same supplier interface once contracts exist. |
+| Booking suppliers | **Duffel** (flights) and **LiteAPI** (flights and hotels), built in | Both self-serve, with a test mode from day one, so search → pay → ticket → invoice works end to end before any contract. Amadeus and Sabre plug into the same supplier interface once contracts exist. |
 | Payments | **Stripe Checkout** (UK company) | Card details stay on Stripe's page. Cards are authorised first and charged only once the ticket is issued, so a failed booking costs the customer nothing. |
 | Email | **Cloudflare Email Service** | Booking confirmations straight from the Worker through a binding: no extra account or API key. |
 | Cache | Workers **Cache API** | Caches merged searches and per-connector results (keyed by connector version, so edits take effect at once). |
@@ -34,7 +34,7 @@ Every connector, built-in or admin-created, returns offers in this shape (`packa
 
 A search request is normalized too (`SearchQuery`: category, trip type, origin, destination, dates, legs for multi-city, travellers, rooms, cabin, location, currency, locale, country). A response carries the offers, the per-partner status (ok, error, timeout, skipped, rate-limited, cached, with timings) and, for multi-city, offers grouped by leg.
 
-Shared adapter interface (`packages/core/src/adapter.ts`), used by the generic connector, Travelpayouts, Duffel and GraceLink's own fares alike: `search(query)`, `normalize(raw)`, `buildDeepLink(offer, click)`, `healthCheck()`, plus `allowedRedirectHosts()`. Booking suppliers add a second interface (`packages/core/src/booking/supplier.ts`): `getOffer`, `createOrder`, `getOrder`, `quoteCancel`, `confirmCancel`.
+Shared adapter interface (`packages/core/src/adapter.ts`), used by the generic connector, Travelpayouts, Duffel, LiteAPI and GraceLink's own fares alike: `search(query)`, `normalize(raw)`, `buildDeepLink(offer, click)`, `healthCheck()`, plus `allowedRedirectHosts()`. Booking suppliers add a second interface (`packages/core/src/booking/supplier.ts`): `getOffer`, `createOrder`, `getOrder`, `quoteCancel`, `confirmCancel`.
 
 Booking records (`apps/api/migrations/0005_direct_sell.sql`): bookings (status, prices in pence, encrypted passengers, supplier order), payments (Stripe checkout and payment), invoices and credit notes (gap-free numbers), journal entries and lines (double-entry, one entry per business event), accounts (chart of accounts), booking events (history), and Stripe webhook events (handled once).
 
@@ -42,9 +42,9 @@ Duplicates are merged on airline + flight number + departure minute + route (+ r
 
 ## 3. Direct selling: what was built and what was assumed
 
-**Built:** GraceLink sells flights itself. Customers book on gracelinktravel.com, pay by card through Stripe, and GraceLink tickets through Duffel. Then the invoice is issued, the sale is posted to the books and a confirmation email goes out. The admin panel gained a sales overview, bookings with staff actions (retry, resolve, airline cancellation, refund, resend email, notes), invoices and credit notes, accounting (profit and loss, VAT, trial balance, journal, chart of accounts, CSV exports), selling setup (online booking switch, pricing rules with a live preview, company and VAT details, invoice settings), payments and booking suppliers. The admin also got a new look: grouped menu with icons, and a slide-in menu on phones.
+**Built:** GraceLink sells flights and hotels itself. Customers book on gracelinktravel.com, pay by card through Stripe, and GraceLink books through Duffel (flights) or LiteAPI (flights and hotels). Then the invoice is issued, the sale is posted to the books and a confirmation email goes out. The admin panel gained a sales overview, bookings with staff actions (retry, resolve, airline cancellation, refund, resend email, notes), invoices and credit notes, accounting (profit and loss, VAT, trial balance, journal, chart of accounts, CSV exports), selling setup (online booking switch, pricing rules with a live preview, company and VAT details, invoice settings), payments and booking suppliers. The admin also got a new look: grouped menu with icons, and a slide-in menu on phones.
 
-**Tested:** the whole flow, from search to Stripe payment to ticket, invoice and refund with a credit note, runs against fake Duffel and Stripe services built from their published API shapes (`DEV_BOOKING_MOCK`), in 138 automated tests and in the browser. **No real Duffel or Stripe account was used**, because none was available here. Do this first with a Duffel test token and Stripe test keys.
+**Tested:** the whole flow, from search to Stripe payment to ticket, invoice and refund with a credit note, runs against fake Duffel, LiteAPI and Stripe services built from their published documentation (`DEV_BOOKING_MOCK`), in automated tests and in the browser. **No real Duffel, LiteAPI or Stripe account was used**, because none was available here. Do this first with a Duffel test token or LiteAPI sandbox key and Stripe test keys.
 
 **Assumptions** (questions not answered; each can be changed):
 
@@ -53,7 +53,7 @@ Duplicates are merged on airline + flight number + departure minute + route (+ r
 | Company | Grace Link Travel & Tourism Company Ltd., UK, base currency GBP, as you said the platform operates from the UK | Admin → Selling & pricing → Company |
 | Payments | Stripe, through the UK company | Another gateway needs code: payments sit behind one module (`apps/api/src/stripe.ts`) |
 | VAT | Off by default; "margin includes VAT" available for the UK Tour Operators' Margin Scheme. Your accountant decides which applies | Admin → Selling & pricing → Company / VAT |
-| Suppliers | Duffel first (test mode works immediately) | Admin → Booking suppliers |
+| Suppliers | Duffel and LiteAPI (test modes work immediately) | Admin → Booking suppliers |
 | Amadeus | Amadeus closed its Self-Service APIs in July 2026 (reported by PhocusWire and Ignav); booking now needs an Amadeus Enterprise agreement | Adapter written once the agreement and documentation arrive |
 | Sabre | Needs a Sabre agency agreement and Pseudo City Code | Same |
 
@@ -89,6 +89,9 @@ What was tested: autocomplete against the live service; the cached-price adapter
 | D1 `database_id` | `apps/api/wrangler.jsonc` | Paste the ID from `wrangler d1 create` |
 | Site domain `gracelinktravel.com` | `PUBLIC_SITE_URL`, `SITE_URL` | Already set; add the domain to the Pages project when you switch from Hostinger |
 | Duffel access token | Admin → Booking suppliers → Duffel | Test token first (`duffel_test_…`), live token and Duffel balance for real tickets |
+| LiteAPI key (booking) | Admin → Booking suppliers → LiteAPI | Sandbox key first (`sand_…`), then `prod_…` with a payment card saved at LiteAPI or a credit line |
+| LiteAPI flight payment mode (`usePaymentSdk`) | Booking suppliers → LiteAPI flights | **To confirm with LiteAPI:** which value a live account paying by its saved card needs. Automatic sends `true` for a saved card on a live key, `false` for a credit line or the sandbox |
+| LiteAPI live flights | LiteAPI account | **To confirm with LiteAPI:** flights must be activated on your account; make one low-cost live booking first |
 | Stripe secret key and webhook secret | Admin → Payments (super admin) | Add the webhook endpoint and its 4 events in Stripe |
 | Company address, company number, VAT number | Admin → Selling & pricing → Company | Printed on invoices; empty until you fill them in |
 | VAT treatment and rate | Admin → Selling & pricing → Company | Confirm with your accountant |
@@ -141,11 +144,14 @@ What was tested: autocomplete against the live service; the cached-price adapter
 - **Direct selling:**
   - **UK rules:** selling flights to UK customers can fall under ATOL (Civil Aviation Authority) rules, especially when flights are sold together with hotels. This build does not issue ATOL certificates; check with the CAA or your adviser before selling live.
   - **Children's ages:** children are priced by Duffel at one fixed age (7 by default, set on the Duffel page) and infants at 1. Checkout accepts adults from 12, while Duffel treats adults as 18+. Ages 12–17 are booked as adults, which airlines normally accept, but check fares that differ by age.
-  - **Language:** fare rules and baggage text come from the airline in English only.
-  - **Airline cancellation and refunds are separate steps:** cancelling with the airline shows Duffel's refund quote; refunding the customer is a second step where staff choose the amount, and it issues a credit note.
+  - **LiteAPI children:** flights price children at one fixed age (7 by default) and infants at 1, set on the LiteAPI flights page. Hotel searches with children are skipped, because LiteAPI needs their ages.
+  - **LiteAPI e-tickets:** ticket numbers are not listed by the API; the airline reference is shown instead.
+  - **LiteAPI refunds:** the quote is an estimate until the cancellation is done. A cancellation still waiting for the airline shows its result after **Refresh**.
+  - **Language:** fare rules, hotel rules and baggage text come from the supplier in English only.
+  - **Airline cancellation and refunds are separate steps:** cancelling with the airline or hotel shows the supplier's refund quote; refunding the customer is a second step where staff choose the amount, and it issues a credit note.
   - **Currencies:** customers are charged in the fare's own currency, and only currencies with 2 decimals can be charged.
   - **Emails:** sent only on Cloudflare (Email Service). On a self-hosted server the booking history records that the email was not sent.
-  - **Hotels, cars and tours:** these are not sold directly yet; they still use partners or WhatsApp requests.
+  - **Cars and tours:** these are not sold directly yet; they still use partners or WhatsApp requests.
 - The site's Content Security Policy still allows inline scripts (`'unsafe-inline'`), because the theme script runs before the page is drawn. Every value inserted into pages is escaped; moving to hashed scripts would harden it further.
 
 ## 7. Security review of the direct-selling work
@@ -157,7 +163,7 @@ A security review of everything added for direct selling (checkout, Stripe payme
 | The "Terms and conditions" link at checkout was saved by managers and could be set to a `javascript:` address, which would run in a customer's browser on the checkout page | Medium | The link must be a page on the site or an `https://` address, checked on save and again in the browser |
 | A cancellation quote ID was confirmed without checking that it belonged to the booking's own airline order | Low | The quote is read from Duffel first and refused if it is for another order |
 
-Checked and found sound: every new admin route requires a signed-in session, the CSRF token, an Origin check and the right role; Stripe webhook signatures (with a 5-minute window) and once-only handling; idempotency keys on Stripe calls that create a payment page, charge, release or refund; server-side prices (the browser never sets one); compare-and-set status changes; encryption of passenger data; invoice HTML escaping; CSV formula protection; and the fixed Duffel API host, so a stored token can never be sent elsewhere.
+Checked and found sound: every new admin route requires a signed-in session, the CSRF token, an Origin check and the right role; Stripe webhook signatures (with a 5-minute window) and once-only handling; idempotency keys on Stripe calls that create a payment page, charge, release or refund; server-side prices (the browser never sets one); compare-and-set status changes; encryption of passenger data; invoice HTML escaping; CSV formula protection; and the fixed Duffel API host, so a stored token can never be sent elsewhere. (LiteAPI was added after this review; its hosts are fixed in the same way.)
 
 ## 8. Recommended next referral partners
 

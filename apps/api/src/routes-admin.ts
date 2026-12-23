@@ -9,7 +9,7 @@ import {
 } from '@gracelink/core';
 import type { AppContext } from './platform';
 import {
-  audit, buildAdapter, BuiltinDuffelSchema, BuiltinTravelpayoutsSchema, BUILTINS, CONTENT_KEYS, createConnector, definitionSecrets, getAllContent, getConnector, getContent,
+  audit, buildAdapter, BuiltinDuffelSchema, BuiltinTravelpayoutsSchema, builtinCategory, BUILTIN_INFO, BUILTINS, CONTENT_KEYS, createConnector, definitionSecrets, getAllContent, getConnector, getContent,
   getPrivateSetting, getSettings, listConnectors, listSecretHints, loadSecrets, now, saveSettings, setContent, setPrivateSetting,
   setSecret, SettingsSchema, updateConnectorDefinition, validateConnectorInput, type ConnectorRow, type ContentKey,
 } from './repo';
@@ -223,7 +223,7 @@ adminRoutes.post('/connectors', role('manager'), async (c) => {
   if (!p.success) return c.json({ error: 'Invalid input', issues: issues(p.error) }, 400);
   const v = validateConnectorInput(p.data.kind, p.data.builtin ?? null, p.data.definition, allowPrivate(app));
   if (!v.ok) return c.json({ error: 'Connector definition is invalid', issues: v.errors }, 400);
-  const id = shortId(p.data.kind === 'builtin' ? (p.data.builtin === 'duffel' ? 'df' : 'tp') : 'cn');
+  const id = shortId(p.data.kind === 'builtin' ? BUILTIN_INFO[p.data.builtin ?? 'travelpayouts'].prefix : 'cn');
   const row = await createConnector(app.db, { id, kind: p.data.kind, builtin: p.data.builtin ?? null, definition: v.definition, userId: c.get('user').id, note: p.data.note });
   await audit(app.db, c.get('user'), 'connector.created', 'connector', id, { name: row.name, kind: row.kind }, null);
   return c.json({ connector: publicConnector(row, []) }, 201);
@@ -342,7 +342,7 @@ adminRoutes.post('/connectors/import', role('manager'), async (c) => {
   if (!p.success) return c.json({ error: 'Not a GraceLink connector export file', issues: issues(p.error) }, 400);
   const v = validateConnectorInput(p.data.kind, p.data.builtin ?? null, p.data.definition, allowPrivate(app));
   if (!v.ok) return c.json({ error: 'Imported definition is invalid', issues: v.errors }, 400);
-  const id = shortId(p.data.kind === 'builtin' ? (p.data.builtin === 'duffel' ? 'df' : 'tp') : 'cn');
+  const id = shortId(p.data.kind === 'builtin' ? BUILTIN_INFO[p.data.builtin ?? 'travelpayouts'].prefix : 'cn');
   const row = await createConnector(app.db, { id, kind: p.data.kind, builtin: p.data.builtin ?? null, definition: v.definition, userId: c.get('user').id, note: 'imported' });
   await audit(app.db, c.get('user'), 'connector.imported', 'connector', id, { name: row.name }, null);
   return c.json({ connector: publicConnector(row, []) }, 201);
@@ -374,7 +374,7 @@ adminRoutes.post('/connectors/test', role('manager'), async (c) => {
   const saved = p.data.connectorId ? await loadSecrets(app, p.data.connectorId) : {};
   const secrets = { ...saved, ...Object.fromEntries(Object.entries(p.data.secretOverrides).filter(([, val]) => val !== '')) };
   const ctx = makeContext(app, adapter, secrets, { captureBodies: true });
-  const category = p.data.kind === 'builtin' ? 'flights' : (v.definition as any).category;
+  const category = p.data.kind === 'builtin' ? builtinCategory(p.data.builtin ?? null) : (v.definition as any).category;
   let q: SearchQuery = sampleQuery(category);
   if (p.data.query) {
     const qp = SearchInput.safeParse({ ...(p.data.query as object), category });
@@ -392,7 +392,7 @@ adminRoutes.post('/connectors/test', role('manager'), async (c) => {
       const n = adapter.normalize(raw, q);
       const previews = adapter instanceof GenericConnector ? (raw.payloads as ParsedResponse[]).map((pp) => ({ format: pp.format, data: pp.preview })) : raw.payloads.map((pp) => ({ format: 'json', data: pp }));
       result = { ok: true, offers: n.offers.slice(0, 50), offerCount: n.offers.length, warnings: n.warnings, providerError: n.providerError, previews: JSON.parse(maskText(JSON.stringify(previews).slice(0, 600_000), secrets) || '[]') };
-      // booking suppliers (Duffel) sell on GraceLink checkout, so there is no partner link to build
+      // booking suppliers (Duffel, LiteAPI) sell on GraceLink checkout, so there is no partner link to build
       if (isBookingSupplier(adapter)) result.bookedOnCheckout = true;
       else if (n.offers[0]) {
         try { result.sampleDeepLink = maskText(await adapter.buildDeepLink(n.offers[0], { subId: 'gl_test_subid', clickId: 'c_test', query: q }, ctx), secrets); }

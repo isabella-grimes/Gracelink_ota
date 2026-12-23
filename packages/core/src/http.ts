@@ -84,7 +84,7 @@ export async function safeFetch(req: SafeRequest, opts: SafeFetchOptions = {}): 
 }
 
 async function fetchOnce(req: SafeRequest, opts: SafeFetchOptions): Promise<SafeResponse> {
-  const timeoutMs = Math.min(opts.timeoutMs ?? 8000, 30000);
+  const timeoutMs = Math.min(opts.timeoutMs ?? 8000, 120_000);
   const maxBytes = Math.min(opts.maxBytes ?? 2_000_000, 10_000_000);
   const f = opts.fetchImpl || fetch;
   const started = Date.now();

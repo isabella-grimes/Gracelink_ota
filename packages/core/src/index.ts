@@ -13,6 +13,7 @@ export * from './merge';
 export * from './mask';
 export * from './adapters/travelpayouts';
 export * from './adapters/duffel';
+export * from './adapters/liteapi';
 export { parseXml, xpathNodes, xpathValue, xmlToJson } from './xml';
 export * from './content-defaults';
 export * from './own-booking';

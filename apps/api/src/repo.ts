@@ -1,7 +1,8 @@
 /** Data access: settings, content, connectors, secrets, audit, logs. */
 import {
   checkDefinition, ConnectorDefinitionSchema, DEFAULT_RATES, GenericConnector, maskValue, TravelpayoutsAdapter, TRAVELPAYOUTS_DEFAULTS,
-  DuffelAdapter, DUFFEL_API, DUFFEL_DEFAULTS,
+  DuffelAdapter, DUFFEL_API, DUFFEL_DEFAULTS, isBookingSupplier,
+  LiteApiFlightsAdapter, LiteApiHotelsAdapter, LITEAPI_API, LITEAPI_BOOK, LITEAPI_FLIGHTS_DEFAULTS, LITEAPI_HOTELS_DEFAULTS, LITEAPI_PAYMENTS,
   PostbackSchema, DEFAULT_CONTENT, CONTENT_KEYS, type ContentKey, type ConnectorDefinition, type ProviderAdapter, type TravelpayoutsConfig,
 } from '@gracelink/core';
 import { z } from 'zod';
@@ -140,14 +141,54 @@ export const BuiltinDuffelSchema = z.object({
   secrets: z.array(z.string()).default(['access_token']),
 });
 
+/** Settings the two LiteAPI adapters share. The API hosts are fixed, so the key can never be sent anywhere else. */
+const liteApiCommon = (d: typeof LITEAPI_FLIGHTS_DEFAULTS | typeof LITEAPI_HOTELS_DEFAULTS) => ({
+  name: z.string().min(2).max(80).default(d.name),
+  sellerName: z.string().min(2).max(60).default(d.sellerName),
+  paymentMethod: z.enum(LITEAPI_PAYMENTS).default(d.paymentMethod),
+  fallbackCurrency: z.enum(['GBP', 'USD', 'EUR', 'SAR']).default('GBP'),
+  timeoutMs: z.number().int().min(3000).max(30000).default(d.timeoutMs),
+  cacheSeconds: z.number().int().min(0).max(1200).default(d.cacheSeconds),
+  priority: z.number().int().min(0).max(100).default(d.priority),
+  rateLimit: z.object({ requests: z.number().int().min(1).max(100000), perSeconds: z.number().int().min(1).max(86400) }).default(d.rateLimit),
+  secrets: z.array(z.string()).default(['api_key']),
+});
+const country2 = z.string().regex(/^[A-Z]{2}$/, 'Two-letter country code');
+
+export const BuiltinLiteApiFlightsSchema = z.object({
+  ...liteApiCommon(LITEAPI_FLIGHTS_DEFAULTS),
+  maxStops: z.union([z.literal(0), z.literal(1), z.literal(2)]).default(LITEAPI_FLIGHTS_DEFAULTS.maxStops),
+  offerLimit: z.number().int().min(1).max(200).default(LITEAPI_FLIGHTS_DEFAULTS.offerLimit),
+  pointOfSale: country2.default(LITEAPI_FLIGHTS_DEFAULTS.pointOfSale),
+  childAge: z.number().int().min(2).max(11).default(LITEAPI_FLIGHTS_DEFAULTS.childAge),
+  infantAge: z.number().int().min(0).max(1).default(LITEAPI_FLIGHTS_DEFAULTS.infantAge),
+  prebookMode: z.enum(['auto', 'sdk', 'bypass']).default(LITEAPI_FLIGHTS_DEFAULTS.prebookMode),
+});
+
+export const BuiltinLiteApiHotelsSchema = z.object({
+  ...liteApiCommon(LITEAPI_HOTELS_DEFAULTS),
+  hotelLimit: z.number().int().min(1).max(300).default(LITEAPI_HOTELS_DEFAULTS.hotelLimit),
+  supplierTimeoutSec: z.number().int().min(2).max(25).default(LITEAPI_HOTELS_DEFAULTS.supplierTimeoutSec),
+  guestNationality: country2.default(LITEAPI_HOTELS_DEFAULTS.guestNationality),
+  respectSuggestedPrice: z.boolean().default(LITEAPI_HOTELS_DEFAULTS.respectSuggestedPrice),
+});
+
 /** Built-in adapters an admin can add. Amadeus and Sabre join this list once their contracts and API access exist. */
-export const BUILTINS = ['travelpayouts', 'duffel'] as const;
+export const BUILTINS = ['travelpayouts', 'duffel', 'liteapi_flights', 'liteapi_hotels'] as const;
 export type BuiltinKind = (typeof BUILTINS)[number];
+/** Category and id prefix of each built-in adapter. */
+export const BUILTIN_INFO: Record<BuiltinKind, { category: 'flights' | 'hotels'; prefix: string }> = {
+  travelpayouts: { category: 'flights', prefix: 'tp' }, duffel: { category: 'flights', prefix: 'df' },
+  liteapi_flights: { category: 'flights', prefix: 'laf' }, liteapi_hotels: { category: 'hotels', prefix: 'lah' },
+};
+export const builtinCategory = (builtin: string | null) => BUILTIN_INFO[builtin as BuiltinKind]?.category ?? 'flights';
 
 export function parseConnectorDefinition(row: Pick<ConnectorRow, 'kind' | 'builtin' | 'definition'>): any {
   const raw = JSON.parse(row.definition);
   if (row.kind === 'builtin' && row.builtin === 'travelpayouts') return BuiltinTravelpayoutsSchema.parse(raw);
   if (row.kind === 'builtin' && row.builtin === 'duffel') return BuiltinDuffelSchema.parse(raw);
+  if (row.kind === 'builtin' && row.builtin === 'liteapi_flights') return BuiltinLiteApiFlightsSchema.parse(raw);
+  if (row.kind === 'builtin' && row.builtin === 'liteapi_hotels') return BuiltinLiteApiHotelsSchema.parse(raw);
   if (row.kind === 'builtin') throw new Error(`Unknown built-in adapter ${row.builtin}`);
   return ConnectorDefinitionSchema.parse(raw) as ConnectorDefinition;
 }
@@ -158,6 +199,13 @@ export function validateConnectorInput(kind: "generic" | "builtin", builtin: str
     if (!r.success) return { ok: false, errors: r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`) };
     const errs: string[] = [];
     if (r.data.supplierTimeoutMs >= r.data.timeoutMs) errs.push('supplierTimeoutMs must be lower than timeoutMs, so Duffel answers with the offers it has before GraceLink gives up');
+    return { ok: errs.length === 0, errors: errs, definition: r.data };
+  }
+  if (kind === 'builtin' && (builtin === 'liteapi_flights' || builtin === 'liteapi_hotels')) {
+    const r = (builtin === 'liteapi_flights' ? BuiltinLiteApiFlightsSchema : BuiltinLiteApiHotelsSchema).safeParse(input);
+    if (!r.success) return { ok: false, errors: r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`) };
+    const errs: string[] = [];
+    if ('supplierTimeoutSec' in r.data && Number(r.data.supplierTimeoutSec) * 1000 >= r.data.timeoutMs) errs.push('supplierTimeoutSec must be lower than timeoutMs, so LiteAPI answers with the hotels it has before GraceLink gives up');
     return { ok: errs.length === 0, errors: errs, definition: r.data };
   }
   if (kind === 'builtin') {
@@ -188,7 +236,7 @@ export async function getConnector(db: Db, id: string): Promise<ConnectorRow | n
 export async function createConnector(db: Db, args: { id: string; kind: 'generic' | 'builtin'; builtin: string | null; definition: any; enabled?: boolean; userId?: string; note?: string }): Promise<ConnectorRow> {
   const t = now();
   const def = args.definition;
-  const category = args.kind === 'builtin' ? 'flights' : def.category;
+  const category = args.kind === 'builtin' ? builtinCategory(args.builtin) : def.category;
   const priority = args.kind === 'builtin' ? def.priority : def.limits.priority;
   await db.batch([
     { sql: 'INSERT INTO connectors(id,kind,builtin,name,category,enabled,definition,version,priority,postback_token,created_at,updated_at) VALUES(?,?,?,?,?,?,?,1,?,?,?,?)', params: [args.id, args.kind, args.builtin, def.name, category, args.enabled ? 1 : 0, JSON.stringify(def), priority, randomToken(24), t, t] },
@@ -201,7 +249,7 @@ export async function updateConnectorDefinition(db: Db, row: ConnectorRow, def: 
   const t = now();
   const v = row.version + 1;
   const priority = row.kind === 'builtin' ? def.priority : def.limits.priority;
-  const category = row.kind === 'builtin' ? 'flights' : def.category;
+  const category = row.kind === 'builtin' ? builtinCategory(row.builtin) : def.category;
   await db.batch([
     { sql: 'UPDATE connectors SET definition=?, name=?, category=?, priority=?, version=?, updated_at=? WHERE id=?', params: [JSON.stringify(def), def.name, category, priority, v, t, row.id] },
     { sql: 'INSERT INTO connector_versions(connector_id,version,definition,note,created_by,created_at) VALUES(?,?,?,?,?,?)', params: [row.id, v, JSON.stringify(def), note ?? null, userId, t] },
@@ -237,9 +285,17 @@ export function duffelBase(env?: Env): string {
   return env?.ENVIRONMENT === 'development' && env.DEV_DUFFEL_BASE ? env.DEV_DUFFEL_BASE.replace(/\/$/, '') : DUFFEL_API;
 }
 
+/** LiteAPI's hosts; local development only may point them at a mock (DEV_LITEAPI_BASE). */
+export function liteApiBases(env?: Env): [api: string, book: string] {
+  const dev = env?.ENVIRONMENT === 'development' && env.DEV_LITEAPI_BASE ? env.DEV_LITEAPI_BASE.replace(/\/$/, '') : '';
+  return dev ? [dev, dev] : [LITEAPI_API, LITEAPI_BOOK];
+}
+
 export function buildAdapter(row: Pick<ConnectorRow, 'id' | 'kind' | 'builtin' | 'definition'>, definitionOverride?: any, env?: Env): ProviderAdapter {
   const def = definitionOverride ?? parseConnectorDefinition(row);
   if (row.kind === 'builtin' && row.builtin === 'duffel') return new DuffelAdapter(row.id, { ...DUFFEL_DEFAULTS, ...def }, duffelBase(env));
+  if (row.kind === 'builtin' && row.builtin === 'liteapi_flights') return new LiteApiFlightsAdapter(row.id, { ...LITEAPI_FLIGHTS_DEFAULTS, ...def }, ...liteApiBases(env));
+  if (row.kind === 'builtin' && row.builtin === 'liteapi_hotels') return new LiteApiHotelsAdapter(row.id, { ...LITEAPI_HOTELS_DEFAULTS, ...def }, ...liteApiBases(env));
   if (row.kind === 'builtin' && row.builtin === 'travelpayouts') {
     const cfg: TravelpayoutsConfig = { ...TRAVELPAYOUTS_DEFAULTS, ...def, liveSearch: { ...TRAVELPAYOUTS_DEFAULTS.liveSearch, ...def.liveSearch } };
     return new TravelpayoutsAdapter(row.id, cfg, def.name);
@@ -254,7 +310,7 @@ export function postbackConfig(row: ConnectorRow) {
 
 export function adapterLimits(adapter: ProviderAdapter): { maxBytes: number; retries: number } {
   if (adapter instanceof GenericConnector) return { maxBytes: adapter.def.limits.maxResponseBytes, retries: adapter.def.limits.retries };
-  // Duffel: never retry (an order or cancellation must not be sent twice); offer lists can be large
-  if (adapter instanceof DuffelAdapter) return { maxBytes: 8_000_000, retries: 0 };
+  // booking suppliers: never retry (an order or cancellation must not be sent twice); offer lists can be large
+  if (isBookingSupplier(adapter)) return { maxBytes: 8_000_000, retries: 0 };
   return { maxBytes: 3_000_000, retries: 1 };
 }

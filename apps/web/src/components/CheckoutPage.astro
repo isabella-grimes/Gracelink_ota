@@ -1,5 +1,5 @@
 ---
-/** Checkout for fares GraceLink sells itself. Everything is filled in by scripts/checkout.ts from /api/checkout/quote. */
+/** Checkout for flights and hotels GraceLink sells itself. Everything is filled in by scripts/checkout.ts from /api/checkout/quote. */
 import Base from '../layouts/Base.astro';
 import { makeT, type Locale } from '../lib/i18n';
 import { getContent } from '../lib/build-data';
@@ -15,35 +15,35 @@ const t = makeT(locale, content.translations?.[locale] || {});
     <p class="notice" data-message hidden role="status"></p>
     <p class="muted" data-loading role="status"><span class="spinner" aria-hidden="true"></span> {t('co.loading')}</p>
     <div class="notice err" data-gone hidden>
-      <p>{t('co.gone')}</p>
+      <p data-tc="co.gone">{t('co.gone')}</p>
       <a class="btn btn-ghost" href={locale === 'ar' ? '/ar/' : '/'}>{t('co.backToSearch')}</a>
     </div>
     <div class="co-layout">
       <form class="co-main" data-form hidden novalidate autocomplete="on">
-        <p class="notice warn" data-test hidden>{t('co.testMode')}</p>
-        <h2>{t('co.passengers')}</h2>
-        <p class="muted">{t('co.nameHint')}</p>
+        <p class="notice warn" data-test data-tc="co.testMode" hidden>{t('co.testMode')}</p>
+        <h2 data-tc="co.passengers">{t('co.passengers')}</h2>
+        <p class="muted" data-tc="co.nameHint">{t('co.nameHint')}</p>
         <div data-pax-list></div>
         <fieldset class="co-pax">
           <legend>{t('co.contact')}</legend>
-          <p class="muted">{t('co.contactHint')}</p>
-          <div class="fields co-grid">
+          <p class="muted" data-tc="co.contactHint">{t('co.contactHint')}</p>
+          <div class="fields co-grid co-contact">
             <div class="field" data-field="co-email"><label for="co-email">{t('co.email')}</label><input id="co-email" name="email" type="email" inputmode="email" autocomplete="email" dir="ltr" required maxlength="200" /><small class="field-err" id="co-email-err" hidden></small></div>
             <div class="field" data-field="co-phone"><label for="co-phone">{t('co.phone')}</label><input id="co-phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" dir="ltr" required maxlength="20" placeholder="+44 7350 490078" /><small class="field-err" id="co-phone-err" hidden></small></div>
           </div>
         </fieldset>
-        <label class="consent"><input type="checkbox" name="accept_terms" required /> <span>{t('co.terms')} <a data-terms-link href={locale === 'ar' ? '/ar/terms/' : '/terms/'} target="_blank" rel="noopener">{t('co.termsLink')}</a></span></label>
+        <label class="consent"><input type="checkbox" name="accept_terms" required /> <span><span data-tc="co.terms">{t('co.terms')}</span> <a data-terms-link href={locale === 'ar' ? '/ar/terms/' : '/terms/'} target="_blank" rel="noopener">{t('co.termsLink')}</a></span></label>
         <p class="form-error" role="alert" data-error hidden></p>
         <button class="btn btn-gold wide" type="submit" data-submit>{t('co.pay')}</button>
-        <p class="muted small">🔒 {t('co.payNote')}</p>
+        <p class="muted small">🔒 <span data-tc="co.payNote">{t('co.payNote')}</span></p>
       </form>
       <aside class="co-side" data-summary hidden aria-label={t('co.trip')}>
         <div class="co-card">
-          <h2>{t('co.trip')}</h2>
+          <h2 data-tc="co.trip">{t('co.trip')}</h2>
           <div data-trip></div>
           <div data-conditions class="co-cond"></div>
           <div class="co-total">
-            <span>{t('co.total')}<small>{t('co.allIn')}</small></span>
+            <span>{t('co.total')}<small data-tc="co.allIn">{t('co.allIn')}</small></span>
             <strong data-total></strong>
           </div>
           <p class="muted small"><span data-charged></span> <span data-expires hidden></span></p>

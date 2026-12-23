@@ -18,7 +18,7 @@ const daysAgo = (n: number) => new Date(Date.now() - n * 86400000).toISOString()
 export const STATUS: Record<string, { label: string; tone: 'ok' | 'warn' | 'bad' | 'muted' | 'info' }> = {
   awaiting_payment: { label: 'Awaiting payment', tone: 'muted' },
   authorized: { label: 'Card authorised', tone: 'info' },
-  booking: { label: 'Ticketing', tone: 'info' },
+  booking: { label: 'Booking', tone: 'info' },
   confirmed: { label: 'Confirmed', tone: 'ok' },
   failed: { label: 'Failed', tone: 'bad' },
   expired: { label: 'Expired', tone: 'muted' },
@@ -114,21 +114,21 @@ export function SalesOverview() {
   return (
     <div>
       <header class="ph">
-        <div><h1>Sales</h1><p class="muted">Tickets GraceLink sold itself (paid by card on the site). Affiliate clicks and commission are under Revenue &amp; analytics.</p></div>
+        <div><h1>Sales</h1><p class="muted">Flights and hotels GraceLink sold itself (paid by card on the site). Affiliate clicks and commission are under Revenue &amp; analytics.</p></div>
         <a class="b" href="#/bookings">All bookings →</a>
       </header>
       <Range from={from} to={to} setFrom={setFrom} setTo={setTo} />
       <ErrorBox error={a.error} />
       {d && (
         <>
-          {totals.length === 0 && <div class="card empty"><strong>No confirmed sales in this period.</strong><p class="muted">Bookings appear here once the ticket is issued and the card is charged. Switch online booking on under <a href="#/selling">Selling &amp; pricing</a>.</p></div>}
+          {totals.length === 0 && <div class="card empty"><strong>No confirmed sales in this period.</strong><p class="muted">Bookings appear here once the booking is confirmed and the card is charged. Switch online booking on under <a href="#/selling">Selling &amp; pricing</a>.</p></div>}
           {totals.map((t) => {
             const refund = (d.refunds as any[]).find((r) => r.currency === t.currency);
             return (
               <section class="kpi-group">
                 <h2>{t.currency}</h2>
                 <div class="kpis">
-                  <div class="kpi"><span>Sales</span><strong>{money(t.sales, t.currency)}</strong><small>{t.bookings} bookings · {t.passengers} passengers</small></div>
+                  <div class="kpi"><span>Sales</span><strong>{money(t.sales, t.currency)}</strong><small>{t.bookings} bookings · {t.passengers} travellers</small></div>
                   <div class="kpi"><span>Gross margin</span><strong>{money(t.margin, t.currency)}</strong><small>{t.sales ? pct(t.margin / t.sales) : '—'} of sales</small></div>
                   <div class="kpi"><span>VAT in margin</span><strong>{money(t.vat, t.currency)}</strong><small>payable to HMRC</small></div>
                   <div class="kpi"><span>Card fees</span><strong>{money(t.fees, t.currency)}</strong><small>charged by Stripe</small></div>
@@ -140,7 +140,7 @@ export function SalesOverview() {
           })}
           <div class="kpis">
             <div class="kpi"><span>Checkouts started</span><strong>{d.checkouts}</strong><small>in this period</small></div>
-            <div class="kpi"><span>Checkout conversion</span><strong>{d.conversion == null ? '—' : pct(d.conversion)}</strong><small>started → ticketed</small></div>
+            <div class="kpi"><span>Checkout conversion</span><strong>{d.conversion == null ? '—' : pct(d.conversion)}</strong><small>started → confirmed</small></div>
             {(d.statuses as any[]).filter((s) => s.status === 'needs_attention' || s.status === 'failed').map((s) => (
               <a class="kpi link" href={`#/bookings?status=${s.status}`}><span>{STATUS[s.status].label}</span><strong>{s.n}</strong><small>view →</small></a>
             ))}
@@ -156,11 +156,17 @@ export function SalesOverview() {
                   {!d.routes.length && <tr><td colSpan={4} class="muted">No data</td></tr>}</tbody></table>
             </div>
             <div class="card flush">
+              <h3 class="pad">Top hotels</h3>
+              <table class="t"><thead><tr><th>Hotel</th><th class="n">Bookings</th><th class="n">Sales</th><th class="n">Margin</th></tr></thead>
+                <tbody>{(d.hotels as any[]).map((r) => <tr><td>{r.hotel}</td><td class="n">{r.bookings}</td><td class="n">{money(r.sales, r.currency)}</td><td class="n">{money(r.margin, r.currency)}</td></tr>)}
+                  {!d.hotels.length && <tr><td colSpan={4} class="muted">No data</td></tr>}</tbody></table>
+            </div>
+            <div class="card flush">
               <h3 class="pad">Airlines and suppliers</h3>
               <table class="t"><thead><tr><th>Airline</th><th class="n">Bookings</th><th class="n">Sales</th></tr></thead>
                 <tbody>{(d.airlines as any[]).map((r) => <tr><td>{r.airline}</td><td class="n">{r.bookings}</td><td class="n">{money(r.sales, r.currency)}</td></tr>)}
                   {(d.suppliers as any[]).map((r) => <tr class="muted"><td>Supplier: {r.supplier}</td><td class="n">{r.bookings}</td><td class="n">{money(r.sales, r.currency)}</td></tr>)}
-                  {!d.airlines.length && <tr><td colSpan={3} class="muted">No data</td></tr>}</tbody></table>
+                  {!d.airlines.length && !d.suppliers.length && <tr><td colSpan={3} class="muted">No data</td></tr>}</tbody></table>
             </div>
           </div>
         </>
@@ -188,7 +194,7 @@ export function Bookings({ query }: { query: URLSearchParams }) {
   useEffect(() => { load(); }, [status, from, to, page]);
   return (
     <div>
-      <header class="ph"><div><h1>Bookings</h1><p class="muted">Every checkout on the site, from payment to ticket.</p></div></header>
+      <header class="ph"><div><h1>Bookings</h1><p class="muted">Every checkout on the site, from payment to ticket or room.</p></div></header>
       {d && (
         <div class="seg-tabs" role="tablist">
           <button class={!status ? 'on' : ''} onClick={() => { setStatus(''); setPage(1); }}>All</button>
@@ -198,7 +204,7 @@ export function Bookings({ query }: { query: URLSearchParams }) {
         </div>
       )}
       <Range from={from} to={to} setFrom={setFrom} setTo={setTo}>
-        <label>Search <input type="search" placeholder="Reference, email, name, airline ref" value={q} onInput={(e) => setQ((e.target as HTMLInputElement).value)} onKeyDown={(e) => e.key === 'Enter' && load()} size={30} /></label>
+        <label>Search <input type="search" placeholder="Reference, email, name, airline or hotel ref" value={q} onInput={(e) => setQ((e.target as HTMLInputElement).value)} onKeyDown={(e) => e.key === 'Enter' && load()} size={30} /></label>
         <button class="b ghost sm" onClick={load}>Search</button>
       </Range>
       <ErrorBox error={a.error} />
@@ -208,7 +214,7 @@ export function Bookings({ query }: { query: URLSearchParams }) {
           <tbody>
             {(d?.bookings ?? []).map((b: any) => (
               <tr class="clickable" onClick={() => { location.hash = `#/bookings/${b.id}`; }}>
-                <td><a href={`#/bookings/${b.id}`} class="mono strong">{b.ref}</a>{b.test_mode ? <> <Badge tone="warn">test</Badge></> : null}{b.supplier_ref && <div class="muted small">PNR {b.supplier_ref}</div>}</td>
+                <td><a href={`#/bookings/${b.id}`} class="mono strong">{b.ref}</a>{b.test_mode ? <> <Badge tone="warn">test</Badge></> : null}{b.supplier_ref && <div class="muted small">{b.category === 'hotels' ? 'Hotel ref' : 'PNR'} {b.supplier_ref}</div>}</td>
                 <td><StatusBadge s={b.status} />{b.error && <div class="muted small trunc" title={b.error}>{b.error}</div>}</td>
                 <td>{b.summary}</td>
                 <td>{b.lead_name}<div class="muted small">{b.email}</div></td>
@@ -236,6 +242,9 @@ function Act({ label, busy, onClick, tone, confirmText }: { label: string; busy:
   return <button class={'b ' + (tone ?? '')} disabled={busy} onClick={() => { if (!confirmText || confirm(confirmText)) onClick(); }}>{label}</button>;
 }
 
+/** Where a supplier refund goes, in words. */
+const REFUND_TO: Record<string, string> = { balance: 'your supplier balance', account: 'the card or credit line you pay the supplier with', voucher: 'an airline voucher (not money)' };
+
 export function BookingDetail({ id, user }: { id: string; user: User }) {
   const [b, setB] = useState<any>(null);
   const [cancelQuote, setCancelQuote] = useState<any>(null);
@@ -256,6 +265,7 @@ export function BookingDetail({ id, user }: { id: string; user: User }) {
   const manager = can(user, 'manager');
   const refundable = b.sell_minor - b.refunded_minor;
   const charge = (b.payments as any[]).find((p) => p.kind === 'charge');
+  const hotel = b.category === 'hotels';
   const o = b.offer;
   return (
     <div>
@@ -280,20 +290,26 @@ export function BookingDetail({ id, user }: { id: string; user: User }) {
           <div class="card">
             <h2>Trip</h2>
             <table class="t facts compact"><tbody>
+              {hotel ? <>
+                <tr><th>Hotel</th><td>{o.hotel_name}{o.stars ? ` · ${o.stars}★` : ''}<div class="muted small">{[o.address, o.city].filter(Boolean).join(', ')}</div></td></tr>
+                <tr><th>Stay</th><td>{o.check_in} → {o.check_out}</td></tr>
+                <tr><th>Room</th><td>{[o.rooms ? `${o.rooms} room(s), ${o.guests || o.rooms} guest(s)` : '', o.room_name, o.board].filter(Boolean).join(' · ')}</td></tr>
+              </> : <>
               <tr><th>Airline</th><td>{o.airline_name || o.airline} {o.flight_number}</td></tr>
               <tr><th>Outbound</th><td>{o.origin} → {o.destination} · {o.depart_at?.replace('T', ' ')}{o.stops != null ? ` · ${o.stops === 0 ? 'direct' : o.stops + ' stop(s)'}` : ''}</td></tr>
               {o.return_depart_at && <tr><th>Return</th><td>{o.destination} → {o.origin} · {o.return_depart_at.replace('T', ' ')}</td></tr>}
               {o.baggage && <tr><th>Baggage</th><td>{o.baggage}</td></tr>}
-              <tr><th>Airline reference</th><td class="mono">{b.supplier_ref || '—'}</td></tr>
-              <tr><th>Fare rules</th><td>{(b.conditions as string[]).join(' · ') || '—'}</td></tr>
+              </>}
+              <tr><th>{hotel ? 'Hotel confirmation' : 'Airline reference'}</th><td class="mono">{b.supplier_ref || '—'}</td></tr>
+              <tr><th>{hotel ? 'Cancellation and hotel rules' : 'Fare rules'}</th><td>{(b.conditions as string[]).join(' · ') || '—'}</td></tr>
             </tbody></table>
           </div>
           <div class="card">
-            <h2>Passengers {b.pii_erased && <Badge>passport data erased</Badge>}</h2>
-            <table class="t compact"><thead><tr><th>Name</th><th>Type</th>{manager && <><th>Born</th><th>Passport</th></>}<th>E-ticket</th></tr></thead>
+            <h2>{hotel ? 'Guests' : 'Passengers'} {b.pii_erased && <Badge>passport data erased</Badge>}</h2>
+            <table class="t compact"><thead><tr><th>Name</th><th>Type</th>{manager && !hotel && <><th>Born</th><th>Nationality</th><th>Passport</th></>}{!hotel && <th>E-ticket</th>}</tr></thead>
               <tbody>{(b.passengers as any[]).map((p, i) => (
-                <tr><td>{p.name}</td><td>{p.type.replace(/_/g, ' ')}</td>{manager && <><td>{p.born_on || '—'}</td><td class="mono">{p.passport ? `${p.passport.number} · ${p.passport.country} · exp ${p.passport.expires_on}` : '—'}</td></>}
-                  <td class="mono">{(b.tickets as any[]).filter((t) => t.passenger === i).map((t) => t.number).join(', ') || '—'}</td></tr>
+                <tr><td>{p.name}</td><td>{p.type.replace(/_/g, ' ')}</td>{manager && !hotel && <><td>{p.born_on || '—'}</td><td>{p.nationality || '—'}</td><td class="mono">{p.passport ? `${p.passport.number} · ${p.passport.country} · exp ${p.passport.expires_on}` : '—'}</td></>}
+                  {!hotel && <td class="mono">{(b.tickets as any[]).filter((t) => t.passenger === i).map((t) => t.number).join(', ') || '—'}</td>}</tr>
               ))}</tbody></table>
             <p class="muted small">Contact: {b.email} · {b.phone}</p>
           </div>
@@ -306,7 +322,7 @@ export function BookingDetail({ id, user }: { id: string; user: User }) {
           <div class="card flush">
             <h3 class="pad">Invoices and credit notes</h3>
             <table class="t compact"><tbody>{(b.invoices as any[]).map((i) => <tr><td><a href={`${BASE}/invoices/${i.id}/html`} target="_blank" rel="noopener" class="mono">{i.number}</a></td><td>{i.kind === 'invoice' ? 'Invoice' : 'Credit note'}</td><td>{i.issued_on}</td><td class="n">{money(i.total_minor, i.currency)}</td></tr>)}
-              {!b.invoices.length && <tr><td class="muted">Issued automatically when the ticket is issued.</td></tr>}</tbody></table>
+              {!b.invoices.length && <tr><td class="muted">Issued automatically when the booking is confirmed.</td></tr>}</tbody></table>
           </div>
           <div class="card flush">
             <h3 class="pad">Journal entries</h3>
@@ -321,26 +337,27 @@ export function BookingDetail({ id, user }: { id: string; user: User }) {
               <h2>Actions</h2>
               <div class="stack">
                 {(b.status === 'awaiting_payment' || b.status === 'authorized' || b.status === 'expired') && (
-                  <div><Act label="Check payment and continue" busy={a.busy} onClick={() => act('advance', {}, () => setMsg('Checked with Stripe.'))} /><p class="muted small">Asks Stripe whether the customer paid, then orders the ticket.</p></div>
+                  <div><Act label="Check payment and continue" busy={a.busy} onClick={() => act('advance', {}, () => setMsg('Checked with Stripe.'))} /><p class="muted small">Asks Stripe whether the customer paid, then books with the supplier.</p></div>
                 )}
-                {b.supplier_order_id && <div><Act label="Refresh from airline" busy={a.busy} onClick={() => act('sync', {}, () => setMsg('Synced with the supplier.'))} /></div>}
+                {b.supplier_order_id && <div><Act label={hotel ? 'Refresh from hotel supplier' : 'Refresh from airline'} busy={a.busy} onClick={() => act('sync', {}, () => setMsg('Synced with the supplier.'))} /></div>}
                 {b.status === 'needs_attention' && (
                   <fieldset>
                     <legend>Resolve</legend>
-                    <p class="muted small">Look for an order with reference <span class="mono">{b.ref}</span> in the supplier dashboard. If there is one, attach it and the card is charged. If there is none, release the card hold.</p>
-                    <div class="row"><input class="grow mono" placeholder="Supplier order id, e.g. ord_…" value={orderId} onInput={(e) => setOrderId((e.target as HTMLInputElement).value)} />
+                    <p class="muted small">Ask the supplier first. If it cannot tell, look for an order with reference <span class="mono">{b.ref}</span> in the supplier dashboard. If there is one, attach it and the card is charged. If there is none, release the card hold.</p>
+                    {(b.supplier_order_id || b.supplier === 'liteapi_hotels') && <Act label="Ask the supplier and finish" busy={a.busy} tone="primary" confirmText="Ask the supplier about this booking? If it is confirmed there, the customer's card is charged." onClick={() => act('resolve', {}, (r) => setMsg(r.result?.message || 'Checked with the supplier.'))} />}
+                    <div class="row"><input class="grow mono" placeholder="Supplier order or booking id" value={orderId} onInput={(e) => setOrderId((e.target as HTMLInputElement).value)} />
                       <Act label="Attach and charge" busy={a.busy || !orderId} tone="primary" confirmText="Attach this order and charge the customer's card?" onClick={() => act('attach-order', { order_id: orderId.trim() }, () => setMsg('Order attached.'))} /></div>
-                    {!b.supplier_order_id && <Act label="Release card hold (no ticket)" busy={a.busy} tone="danger" confirmText="Release the card authorisation and close this booking as failed?" onClick={() => act('release', {}, () => setMsg('Card hold released.'))} />}
+                    {!b.supplier_order_id && <Act label="Release card hold (not booked)" busy={a.busy} tone="danger" confirmText="Release the card authorisation and close this booking as failed?" onClick={() => act('release', {}, () => setMsg('Card hold released.'))} />}
                   </fieldset>
                 )}
                 {(b.status === 'confirmed' || b.status === 'needs_attention') && b.supplier_order_id && (
                   <fieldset>
-                    <legend>Cancel with the airline</legend>
+                    <legend>{hotel ? 'Cancel the hotel booking' : 'Cancel with the airline'}</legend>
                     {!cancelQuote ? <Act label="Get cancellation quote" busy={a.busy} onClick={() => act('cancel-quote', {}, (r) => setCancelQuote(r.result))} /> : (
                       <>
-                        <p>The airline refunds <strong>{money(cancelQuote.refund_minor, cancelQuote.currency || b.supplier_currency)}</strong> to <strong>{cancelQuote.refund_to || '—'}</strong>{cancelQuote.expires_at ? `, quote valid until ${fmtDate(Date.parse(cancelQuote.expires_at))}` : ''}.</p>
-                        <p class="muted small">This cancels the tickets. Refund the customer separately below.</p>
-                        <div class="row"><Act label="Confirm cancellation" busy={a.busy} tone="danger" confirmText="Cancel the airline booking? This cannot be undone." onClick={() => act('cancel-confirm', { quote_id: cancelQuote.quote_id }, () => { setCancelQuote(null); setMsg('Airline booking cancelled.'); })} />
+                        <p>The supplier refunds <strong>{money(cancelQuote.refund_minor, cancelQuote.currency || b.supplier_currency)}</strong> to <strong>{REFUND_TO[cancelQuote.refund_to] || cancelQuote.refund_to || '—'}</strong>{cancelQuote.expires_at ? `, quote valid until ${fmtDate(Date.parse(cancelQuote.expires_at))}` : ''}.</p>
+                        <p class="muted small">This cancels the {hotel ? 'room' : 'tickets'}. {cancelQuote.estimated ? 'The refund is an estimate until the cancellation is done. ' : ''}Refund the customer separately below.</p>
+                        <div class="row"><Act label="Confirm cancellation" busy={a.busy} tone="danger" confirmText={`Cancel the ${hotel ? 'hotel' : 'airline'} booking? This cannot be undone.`} onClick={() => act('cancel-confirm', { quote_id: cancelQuote.quote_id }, (r) => { setCancelQuote(null); setMsg(r.result?.pending ? 'Cancellation requested. The airline has not confirmed it yet: use Refresh later.' : 'Booking cancelled with the supplier.'); })} />
                           <button class="b ghost" onClick={() => setCancelQuote(null)}>Keep booking</button></div>
                       </>
                     )}
@@ -400,7 +417,7 @@ export function Invoices() {
   return (
     <div>
       <header class="ph">
-        <div><h1>Invoices</h1><p class="muted">Issued automatically: an invoice when a ticket is issued, a credit note for each refund. Numbers are sequential with no gaps; documents are never edited.</p></div>
+        <div><h1>Invoices</h1><p class="muted">Issued automatically: an invoice when a booking is confirmed, a credit note for each refund. Numbers are sequential with no gaps; documents are never edited.</p></div>
         <a class="b" href={`${BASE}/invoices?format=csv&from=${from}&to=${to}${kind ? `&kind=${kind}` : ''}`}>Download CSV</a>
       </header>
       <Range from={from} to={to} setFrom={setFrom} setTo={setTo}>

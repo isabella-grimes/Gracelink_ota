@@ -10,7 +10,7 @@ ALLOWED_ORIGINS=http://localhost:4321
 DEV_ALLOW_PRIVATE_NETWORK=false
 # Send Tamreer (Muqeem visa check) calls to the mock server instead of vv.muqeem.sa. Needs DEV_ALLOW_PRIVATE_NETWORK=true.
 # DEV_TAMREER_BASE=http://localhost:8790
-# Try direct booking (search → checkout → pay → ticket → invoice) without real accounts: fake Duffel and
-# Stripe served by the dev API under /__mock. Needs DEV_ALLOW_PRIVATE_NETWORK=true. In the admin panel use
-# Duffel token duffel_test_localmock, Stripe secret key sk_test_localmock1234 and any webhook secret (whsec_ + 10 characters).
+# Try direct booking (search → checkout → pay → ticket → invoice) without real accounts: fake Duffel,
+# LiteAPI and Stripe served by the dev API under /__mock. Needs DEV_ALLOW_PRIVATE_NETWORK=true. In the admin panel use
+# Duffel token duffel_test_localmock, LiteAPI key sand_localmock, Stripe secret key sk_test_localmock1234 and any webhook secret (whsec_ + 10 characters).
 # DEV_BOOKING_MOCK=true

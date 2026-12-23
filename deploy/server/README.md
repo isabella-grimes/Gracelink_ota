@@ -52,7 +52,7 @@ For development and testing, use a subdomain such as `test.gracelinktravel.com`.
 - The repository on the server: `git clone https://github.com/isabella-grimes/Gracelink_ota.git`. The repository is public, so no key is needed. If you make it private later, use a deploy key.
 - At least 2 GB of RAM (or 1 GB plus swap) and 5 GB of free disk. The first build downloads Node packages and builds the site.
 - Ports 80 and 443 open to the internet (unless another web server on the machine already handles them).
-- Outgoing HTTPS allowed, so the server can reach your partner APIs, Duffel and Stripe.
+- Outgoing HTTPS allowed, so the server can reach your partner APIs, Duffel, LiteAPI and Stripe.
 
 The installer below sets up Docker itself; the manual steps follow after it.
 
@@ -111,6 +111,7 @@ Everything is done in the admin panel, with no code and no redeploy. Keys are st
 | What | Where in the admin | For testing |
 | --- | --- | --- |
 | Flights you sell and ticket yourself | **Booking suppliers → Duffel** | An access token starting `duffel_test_` books test flights only |
+| Hotels and flights you sell yourself through LiteAPI | **Booking suppliers → LiteAPI** | A key starting `sand_` uses the sandbox; one key covers both |
 | Card payments for those bookings | **Payments** (super admin) | Stripe **test** keys (`sk_test_…`). In Stripe → Developers → Webhooks, add `https://<your domain>/api/payments/stripe/webhook` with the 4 events listed on the Payments page |
 | Any flight, hotel, car, tour, insurance, eSIM or transfer API (REST, GraphQL, JSON or XML) | **All connectors → + New connector**, or **Hotel APIs** | Choose environment "sandbox" and the partner's sandbox address |
 | Referral partners: Travelpayouts, LiteAPI, Viator, GetYourGuide | **Partner APIs → Connect** | Your key; LiteAPI and Viator have test keys or a test environment |

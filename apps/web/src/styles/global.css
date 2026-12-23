@@ -575,6 +575,9 @@ section.block { padding-block: clamp(2.5rem, 6vw, 4.5rem); }
 .co-side { order: -1; } /* phones: see the trip and price before the form */
 .co-leg { padding: .5rem 0; border-top: 1px dashed var(--line); }
 .co-leg:first-of-type { border-top: 0; }
+.co-stay { display: flex; gap: 1.5rem; flex-wrap: wrap; }
+.co-stay-p { margin: .35rem 0; overflow-wrap: anywhere; }
+.co-hotel-img { width: 100%; height: 150px; object-fit: cover; border-radius: 12px; margin-bottom: .6rem; }
 .co-leg-h { font-size: .8rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
 .co-cond h3 { font-size: .9rem; margin: .75rem 0 .25rem; }
 .co-cond ul, .bk-cond ul { margin: 0; padding-inline-start: 1.1rem; font-size: .88rem; color: var(--muted); }
@@ -602,6 +605,7 @@ section.block { padding-block: clamp(2.5rem, 6vw, 4.5rem); }
 @media (min-width: 720px) {
   .co-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .co-pax .co-grid { grid-template-columns: 7rem repeat(2, minmax(0, 1fr)); }
+  .co-pax .co-grid.co-contact { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .co-pax .co-doc .co-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (min-width: 980px) {

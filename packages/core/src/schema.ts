@@ -102,6 +102,12 @@ export interface NormalizedOffer {
   check_in?: string;
   check_out?: string;
   price_per_night?: number;
+  room_name?: string;
+  board?: string; // e.g. "Room Only", "Breakfast included"
+  rooms?: number;
+  guests?: number;
+  /** taxes and fees the guest pays at the hotel, on top of `price` */
+  pay_at_hotel?: { description: string; amount: number; currency: string }[];
 
   // other categories
   location?: string;

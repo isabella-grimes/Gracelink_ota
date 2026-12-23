@@ -1,7 +1,7 @@
 # GraceLink Travel & Tourism: online travel agency and metasearch
 
 GraceLink Travel is two things on one site, run by Grace Link Travel & Tourism Company Ltd. (UK):
-- **An online travel agency.** Customers book and pay for flights on gracelinktravel.com. GraceLink orders the tickets from a booking supplier (Duffel is built in; Amadeus and Sabre slot in once their contracts exist), takes the payment by card through Stripe, issues the invoice, and keeps the books.
+- **An online travel agency.** Customers book and pay for flights and hotels on gracelinktravel.com. GraceLink orders the tickets and rooms from a booking supplier (Duffel for flights and LiteAPI for flights and hotels are built in; Amadeus and Sabre slot in once their contracts exist), takes the payment by card through Stripe, issues the invoice, and keeps the books.
 - **A metasearch site.** Results from affiliate partners are shown next to GraceLink's own fares; the traveller is redirected to the partner to book, and GraceLink earns commission. Partners are connected from the admin panel without code changes or redeploys; Travelpayouts (Aviasales) is built in.
 
 The admin panel has sales reports, bookings with staff actions, invoices and credit notes, double-entry accounting with VAT and profit-and-loss reports, pricing rules, and everything for partners and site content.
@@ -11,7 +11,7 @@ apps/web       Public site (Astro, static) + admin panel (Preact SPA at /admin) 
 apps/api       Backend (Hono on a Cloudflare Worker) + D1 database          → Cloudflare Workers
 packages/core  Shared engine: normalized schema, templates, JSONPath/XPath mapping,
                SSRF-safe HTTP, auth (API key/Bearer/Basic/OAuth2/HMAC), generic connector,
-               Travelpayouts and Duffel adapters, merge/de-dupe/sort,
+               Travelpayouts, Duffel and LiteAPI adapters, merge/de-dupe/sort,
                booking domain (pricing, money, invoices, double-entry accounting, Stripe)
 examples/      Connector export files used in the guide below
 ```
@@ -27,7 +27,7 @@ Browser ──► Cloudflare Pages (static pages + /admin)
                                                                               │      bookings, payments, invoices, ledger)
                                                                               ├─ Cache API (search + provider caches)
                                                                               ├─ partner APIs (parallel, rate-limited, time-boxed)
-                                                                              ├─ Duffel (fares, orders, cancellations)
+                                                                              ├─ Duffel, LiteAPI (prices, orders, cancellations)
                                                                               ├─ Stripe (checkout, capture, refunds) ◄── webhook
                                                                               └─ Cloudflare Email Service (booking confirmations)
 ```
@@ -55,7 +55,7 @@ npm run mock --workspace apps/api   # optional: fake hotel partner on :8790 (nee
 #   it also mocks Tamreer (Muqeem visa checks): set DEV_TAMREER_BASE=http://localhost:8790 in apps/api/.dev.vars, then use App ID TestApp1 / App Key test-app-key-123
 ```
 
-To try direct booking without real Duffel or Stripe accounts, set `DEV_ALLOW_PRIVATE_NETWORK=true` and `DEV_BOOKING_MOCK=true` in `apps/api/.dev.vars`. The dev API then serves a fake Duffel and a fake Stripe under `/__mock`. In the admin panel, save the Duffel token `duffel_test_localmock` (Booking suppliers → Duffel) and the Stripe secret key `sk_test_localmock1234` with any webhook secret of the form `whsec_` plus 10 characters (Payments). Then switch on online booking under Selling & pricing. The fake Stripe page has a "Pay" button that confirms at once. The mock only runs when `ENVIRONMENT=development`.
+To try direct booking without real Duffel, LiteAPI or Stripe accounts, set `DEV_ALLOW_PRIVATE_NETWORK=true` and `DEV_BOOKING_MOCK=true` in `apps/api/.dev.vars`. The dev API then serves a fake Duffel, LiteAPI and Stripe under `/__mock`. In the admin panel, save the Duffel token `duffel_test_localmock` (Booking suppliers → Duffel), the LiteAPI key `sand_localmock` (Booking suppliers → LiteAPI) and the Stripe secret key `sk_test_localmock1234` with any webhook secret of the form `whsec_` plus 10 characters (Payments). Then switch on online booking under Selling & pricing. The fake Stripe page has a "Pay" button that confirms at once. The mock only runs when `ENVIRONMENT=development`.
 
 Open http://localhost:4321/admin/, enter the `SETUP_TOKEN` from `.dev.vars`, and create the super admin.
 
@@ -94,7 +94,7 @@ Secrets (set with `wrangler secret put`, never in files):
 
 Bindings: D1 database `DB`, Rate Limiting `RL_PUBLIC` (60 requests/minute per IP on public endpoints, on top of the admin-configurable per-minute search limit), Email Service `EMAIL` (`send_email`), cron `*/15 * * * *`.
 
-Partner, Duffel and Stripe credentials are **not** environment variables. They are entered in the admin panel, encrypted, shown masked, and never sent to the browser.
+Partner, Duffel, LiteAPI and Stripe credentials are **not** environment variables. They are entered in the admin panel, encrypted, shown masked, and never sent to the browser.
 
 ### Site (`apps/web`)
 
@@ -240,7 +240,7 @@ Open `https://gracelinktravel.com/admin/`, enter `SETUP_TOKEN` and create the su
 2. **Settings**: check currencies and replace the placeholder exchange rates (only SAR/USD is a real peg).
 3. **Content**: review contacts, popular routes (shown as related routes on route pages) and destinations (their own pages), add Travelpayouts widget script URLs if you want widgets, then **Rebuild site**. The home page no longer lists deals, popular routes or destinations; deals saved in the admin are kept but not shown.
 4. **Users & audit**: add managers (manage connectors, content, settings, bookings) and viewers (read-only).
-5. **Direct selling** (to sell tickets yourself): Duffel, Stripe, company and VAT details, pricing, then switch on online booking. See [Direct selling](#direct-selling-own-ota).
+5. **Direct selling** (to sell tickets and rooms yourself): Duffel and/or LiteAPI, Stripe, company and VAT details, pricing, then switch on online booking. See [Direct selling](#direct-selling-own-ota).
 6. **GraceLink fares** (optional): flights your own team issues, booked over WhatsApp. See [GraceLink fares](#gracelink-fares-flights-issued-by-your-team-booked-over-whatsapp).
 7. **Visa services** (optional): KSA exit/re-entry and related requests, sent to your team on WhatsApp, and instant visa checks through Muqeem's Tamreer API. See [Visa services](#visa-services-ksa-visa-requests-on-whatsapp-and-instant-visa-checks).
 8. **Hotel APIs** (optional): connect hotel partners: LiteAPI from **Partner APIs**, or any other hotel API with the wizard. See [Hotel APIs](#hotel-apis).
@@ -249,17 +249,18 @@ Updating an existing deployment: run `npm run db:migrate:remote` in `apps/api` b
 
 ## Direct selling (own OTA)
 
-GraceLink sells flights itself: the customer pays GraceLink, GraceLink buys the ticket from a booking supplier and keeps the difference as its margin.
+GraceLink sells flights and hotels itself: the customer pays GraceLink, GraceLink buys the ticket or room from a booking supplier and keeps the difference as its margin.
 
 ### How a booking goes
 
-1. Search results show GraceLink's own fares (from Duffel) marked "Sold by GraceLink" with a **Book now** button, next to partner results with **Book on [partner]**.
-2. **Checkout** (`/checkout/`): the fare is re-priced with Duffel, the customer enters passengers (names as in the passport; passport details when the airline needs them), contact details and accepts the terms.
+1. Search results show GraceLink's own offers (from Duffel and LiteAPI) marked "Sold by GraceLink" with a **Book now** button, next to partner results with **Book on [partner]**.
+2. **Checkout** (`/checkout/`): the price is checked again with the supplier, the customer enters passengers (names as in the passport; passport details when the airline needs them) or one lead guest per hotel room, contact details and accepts the terms.
 3. **Payment**: the customer pays on Stripe's own page. The card is only **authorised** (held), not charged yet. Card numbers never reach GraceLink.
-4. **Ticketing**: when Stripe reports the authorisation (webhook), GraceLink orders the ticket from Duffel.
-   - Duffel confirms: the card is charged, the invoice is issued, the sale is entered in the books and the customer gets a confirmation email.
-   - Duffel refuses (fare gone, price changed): the hold on the card is released. The customer pays nothing.
-   - The outcome is unclear (timeout, network error): the booking goes to **Needs attention** and nobody is charged until a person checks Duffel. GraceLink never orders twice by guessing.
+4. **Booking**: when Stripe reports the authorisation (webhook), GraceLink orders the ticket or room from the supplier.
+   - The supplier confirms: the card is charged, the invoice is issued, the sale is entered in the books and the customer gets a confirmation email.
+   - The supplier refuses (sold out, higher price, worse hotel cancellation terms or meals): the hold on the card is released. The customer pays nothing.
+   - The outcome is unclear (timeout, network error): the booking goes to **Needs attention** and nobody is charged until a person checks. For LiteAPI, **Ask the supplier and finish** looks the booking up by reference. GraceLink never orders twice by guessing.
+   - The supplier has the order but the airline has not confirmed it yet (LiteAPI flights): the card stays on hold and GraceLink keeps asking. After a day it goes to **Needs attention**.
 5. **Manage booking** (`/booking/`): the customer sees the booking, tickets and invoice with the booking reference (GL + 8 characters) and their email.
 
 Each booking moves through these statuses, each move checked against the current one so two processes can never both act on a booking:
@@ -277,25 +278,44 @@ Each booking moves through these statuses, each move checked against the current
 
 ### Setting it up
 
-1. **Booking suppliers → Duffel → Open connector.** Save an access token from the Duffel dashboard (Developers → Access tokens). A `duffel_test_` token books test flights only; use it until the whole flow works. Run **Test request**, then switch it on. For real tickets you need a live token and enough money in your Duffel balance.
+1. **A booking supplier**, one or both:
+   - **LiteAPI (flights and hotels):** see [LiteAPI as a booking supplier](#liteapi-as-a-booking-supplier).
+   - **Duffel (flights): Booking suppliers → Duffel → Open connector.** Save an access token from the Duffel dashboard (Developers → Access tokens). A `duffel_test_` token books test flights only; use it until the whole flow works. Run **Test request**, then switch it on. For real tickets you need a live token and enough money in your Duffel balance.
 2. **Payments.** Super admins save the Stripe **secret key** and **webhook signing secret**. In the Stripe dashboard (Developers → Webhooks), add the endpoint shown on that page, `https://gracelinktravel.com/api/payments/stripe/webhook`, with these events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.expired`, `refund.updated`. **Test Stripe** checks the key.
 3. **Selling & pricing → Company.** Legal name, address, company number and VAT number as they should appear on invoices. Default: Grace Link Travel & Tourism Company Ltd., base currency GBP.
-4. **Selling & pricing → Pricing.** A default markup (percentage, fixed amount per booking or per passenger) and optional rules by airline, route, cabin or supplier, checked in order. The preview shows the customer price, your margin and VAT for any fare.
+4. **Selling & pricing → Pricing.** A default markup (percentage, fixed amount per booking, or per passenger or room) and optional rules by airline, route, cabin or supplier, checked in order. The preview shows the customer price, your margin and VAT for any price.
 5. **VAT.** Choose how VAT applies to your margin: "none", or "margin includes VAT" at a rate you set (as in the UK Tour Operators' Margin Scheme). **Your accountant decides which applies**; nothing here is tax advice. VAT can be shown on invoices only once a VAT number is saved.
 6. **Invoices.** Invoice and credit-note prefixes (numbers run without gaps: `GLT-2026-000001`), footer, terms, the terms link shown at checkout, how long passport details are kept after the trip (default 90 days), and the currencies customers can pay in.
 7. **Selling & pricing → Online booking: on.** The checklist above the switch shows anything still missing.
 
 ### Running the business in the admin panel
 
-- **Sales overview:** sales, margin, VAT, card fees, refunds and net margin per currency for any date range; checkouts and conversion; daily sales; top routes, airlines and suppliers.
+- **Sales overview:** sales, margin, VAT, card fees, refunds and net margin per currency for any date range; checkouts and conversion; daily sales; top routes, hotels, airlines and suppliers.
 - **Bookings:** every booking by status, with search. A booking shows its trip, passengers (passport numbers masked), payments, invoices, journal entries and full history. Managers can:
   - retry or re-check a booking with the supplier;
-  - resolve **Needs attention** by attaching the supplier order (then the card is charged) or releasing the card hold;
-  - cancel with the airline: GraceLink first shows Duffel's refund quote, then confirms it;
+  - resolve **Needs attention** by asking the supplier (LiteAPI), attaching the supplier order (then the card is charged) or releasing the card hold;
+  - cancel with the airline or hotel: GraceLink first shows the supplier's refund quote, then confirms it;
   - refund all or part of the payment through Stripe, which issues a credit note;
   - resend the confirmation email and add notes for the team.
 - **Invoices:** invoices and credit notes, printable, with CSV export.
 - **Accounting:** double-entry books in each currency. Every sale, card fee, refund and supplier cost is posted automatically, once (a repeated event cannot post twice). Reports: profit and loss, VAT, trial balance (shows whether the books balance). Also: journal with CSV export, manual journal entries (must balance) and reversals, and your own accounts next to the standard ones.
+
+### LiteAPI as a booking supplier
+
+One LiteAPI (Nuitee) key sells both flights and hotels through GraceLink's own checkout.
+
+1. **Booking suppliers → LiteAPI → Set up hotels.** Paste a sandbox key (`sand_…` or `sandbox_…`), keep "Save the same key for LiteAPI flights too" ticked, and press **Save key**.
+2. Press **Test request**, then switch the connector on. Do the same under **Set up flights**.
+3. Make a full test booking on the site with Stripe test keys. Sandbox bookings are marked "Test fare" and nothing real is booked.
+4. To go live: replace the key with your `prod_…` key and save a payment card in the LiteAPI dashboard (or choose "LiteAPI credit line" if you signed for one). Flights must also be activated on your LiteAPI account.
+
+Good to know:
+- **Money:** the customer pays you through Stripe. LiteAPI charges your saved card or credit line for the cost price, so the books show it under *Suppliers payable* until you record paying that card.
+- **Price floor:** with "Never sell below LiteAPI's suggested selling price" on, a hotel is never sold below that price, even if your markup is lower.
+- **Fees at the hotel:** taxes the guest pays on arrival are shown in results, at checkout and on the booking.
+- **Flight payment mode:** leave it on *Automatic* unless LiteAPI support says your account needs another setting.
+- **Not covered yet:** hotel searches with children (LiteAPI needs their ages) and multi-city flights. LiteAPI does not list e-ticket numbers, so the airline reference is shown instead.
+- This is separate from the [LiteAPI hotels](#liteapi-hotels) partner connection, which sends travellers to LiteAPI's own booking site. Switch on one of the two for hotels, otherwise the same hotel can appear twice.
 
 ### Who can do what
 
@@ -310,7 +330,8 @@ Passenger details are encrypted in the database. Managers see birth dates and th
 ### More suppliers
 
 Every booking supplier implements one interface (`BookingSupplier` in `packages/core/src/booking/supplier.ts`): get and re-price an offer, create an order, read an order, quote a cancellation and confirm it. The checkout, payments, invoices and accounting work the same for every supplier.
-- **Duffel:** built in.
+- **Duffel:** flights, built in.
+- **LiteAPI:** flights and hotels, built in.
 - **Amadeus:** Amadeus closed its Self-Service APIs in July 2026; booking needs an Amadeus Enterprise agreement, which comes with its own API access and documentation.
 - **Sabre:** needs a Sabre agency agreement and a Pseudo City Code (PCC).
 
@@ -492,6 +513,8 @@ The page lists your hotel APIs with health, calls, errors and an on/off switch, 
 **Before any hotel API is on:** travellers can still search hotels. The results page then says online prices are coming soon and offers **Send my request on WhatsApp**, which opens WhatsApp to your contact number with the city, dates, adults and rooms filled in. The same happens for car rentals and tour packages (with the pick-up and drop-off dates, or the dates and travellers), and for any category searched while it has no partner switched on.
 
 ## LiteAPI hotels
+
+> To sell LiteAPI rooms and flights on GraceLink's own checkout, use [LiteAPI as a booking supplier](#liteapi-as-a-booking-supplier) instead. This section is the referral version.
 
 LiteAPI (by Nuitee) sells hotel rooms through a hosted white-label booking site and pays you a margin on each booking. The connector is ready to import: `examples/connectors/liteapi-hotels.json`.
 

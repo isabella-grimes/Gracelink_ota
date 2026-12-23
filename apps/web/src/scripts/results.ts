@@ -2,6 +2,7 @@
 import { sortOffers, type SortKey } from '@gracelink/core/merge';
 import type { NormalizedOffer, SearchResponse } from '@gracelink/core/schema';
 import { addDays, api, dateLabel, duration, esc, getCurrency, getJson, locale, localeHref, money, t, timeOf } from './common';
+import { cancelBadge, payAtHotel, tc } from './stay';
 
 const AIRLINE_LOGO = (code: string) => `https://pics.avs.io/56/56/${encodeURIComponent(code)}.png`;
 
@@ -90,7 +91,7 @@ function sideHtml(o: NormalizedOffer) {
     <div class="amount">${esc(money(price, cur))}${nightly ? ` <small>${esc(t('results.total'))}</small>` : ''}</div>
     ${nightly ? `<div class="partner">${esc(money(price / nightly, cur))} ${esc(t('results.perNight'))}</div>` : ''}
     ${book}
-    ${o.direct ? `<div class="partner">${esc(t('results.directNote'))}${o.direct.test_mode ? ` <span class="badge warn">${esc(t('results.testFare'))}</span>` : ''}</div>` : ''}
+    ${o.direct ? `<div class="partner">${esc(tc(o.category, 'results.directNote'))}${o.direct.test_mode ? ` <span class="badge warn">${esc(t('results.testFare'))}</span>` : ''}</div>` : ''}
     ${own ? `<div class="partner">${esc(t('results.whatsappNote'))}</div>` : ''}
     ${o.alternatives?.length ? `<div class="partner">${esc(t('results.alsoOn', { n: o.alternatives.length }))}: ${o.alternatives.slice(0, 3).map((a) => `<a href="${api(`/go/${encodeURIComponent(state.resp!.search_id)}/${encodeURIComponent(a.offer_id)}`)}"${a.direct ? ' rel="nofollow"' : ' target="_blank" rel="nofollow sponsored noopener"'}>${esc(a.provider_name)} ${esc(money(a.price, cur))}</a>`).join(' · ')}</div>` : ''}
     ${o.subtitle === 'cached' ? `<span class="badge warn" title="${esc(t('results.cached'))}">${esc(t('results.cached'))}</span>` : ''}
@@ -129,9 +130,12 @@ function hotelCard(o: NormalizedOffer) {
     <div class="hotel">
       ${o.image ? `<img src="${esc(o.image)}" alt="" width="160" height="120" loading="lazy" decoding="async">` : '<div></div>'}
       <div>
-        <h3 style="margin:0 0 .2rem;font-size:1.1rem">${esc(o.hotel_name || o.title || '')}</h3>
+        <h3 style="margin:0 0 .2rem;font-size:1.1rem"><bdi>${esc(o.hotel_name || o.title || '')}</bdi></h3>
         ${stars ? `<div class="stars" aria-label="${o.stars} stars">${stars}</div>` : ''}
-        <div class="c" style="color:var(--muted);font-size:.9rem">${esc([o.address, o.city].filter(Boolean).join(', '))}</div>
+        <div class="c" style="color:var(--muted);font-size:.9rem"><bdi>${esc([o.address, o.city].filter(Boolean).join(', '))}</bdi></div>
+        ${o.room_name || o.board ? `<div style="margin-top:.3rem;font-size:.9rem"><bdi>${esc([o.room_name, o.board].filter(Boolean).join(' · '))}</bdi></div>` : ''}
+        ${o.direct ? cancelBadge(o) : ''}
+        ${o.pay_at_hotel?.length ? `<div class="c" style="color:var(--muted);font-size:.85rem">${esc(payAtHotel(o))}</div>` : ''}
         ${o.rating != null ? `<p style="margin:.4rem 0 0"><span class="badge ok">${o.rating.toFixed(1)}/10</span> ${o.reviews ? `<span class="c" style="color:var(--muted);font-size:.85rem">(${o.reviews})</span>` : ''}</p>` : ''}
       </div>
     </div>
@@ -199,7 +203,7 @@ function renderList() {
   const cat = state.resp!.query.category;
   $('[data-result-count]').textContent = t('results.count', { n: list.length });
   const note = document.querySelector('[data-redirect-note]');
-  if (note) note.textContent = t(state.resp!.offers.some((o) => o.direct || o.alternatives?.some((a) => a.direct)) ? 'results.redirectNoteDirect' : state.resp!.offers.some((o) => o.own_booking) ? 'results.redirectNoteOwn' : 'results.redirectNote');
+  if (note) note.textContent = t(state.resp!.offers.some((o) => o.direct || o.alternatives?.some((a) => a.direct)) ? (cat === 'hotels' ? 'results.redirectNoteDirect.h' : 'results.redirectNoteDirect') : state.resp!.offers.some((o) => o.own_booking) ? 'results.redirectNoteOwn' : 'results.redirectNote');
   // "fastest" only means something where offers have a duration
   $('[data-sort-fastest]').hidden = !(cat === 'flights' || cat === 'transfers' || all.some((o) => o.duration));
   // sort button sub-labels: cheapest price / fastest duration for each sort

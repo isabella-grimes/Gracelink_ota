@@ -13,7 +13,10 @@ export interface PriceContext {
   origin?: string;
   destination?: string;
   cabin?: string;
+  /** passengers on a flight, rooms in a hotel */
   passengers: number;
+  /** the supplier's lowest allowed public selling price: never sell below it */
+  minSellMinor?: number;
 }
 
 export interface SellPrice {
@@ -44,6 +47,7 @@ export function priceOffer(setup: SellSetup, supplierMinor: number, currency: st
   let markup = Math.round((supplierMinor * r.percent) / 100) + Math.round(r.fixed * unit) + Math.round(r.perPassenger * unit) * Math.max(1, c.passengers);
   if (r.minMarkup > 0) markup = Math.max(markup, Math.round(r.minMarkup * unit));
   if (r.maxMarkup > 0) markup = Math.min(markup, Math.round(r.maxMarkup * unit));
+  if (c.minSellMinor) markup = Math.max(markup, c.minSellMinor - supplierMinor);
   let sell = supplierMinor + markup;
   if (setup.roundUp && unit > 1) {
     const rounded = Math.ceil(sell / unit) * unit;
@@ -71,7 +75,7 @@ export function priceDirectOffers(offers: NormalizedOffer[], setup: SellSetup, q
     const s = o._supplier;
     const p = priceOffer(setup, s.supplier_amount_minor, s.supplier_currency, {
       supplier: o.direct.supplier, airline: o.airline, origin: o.origin, destination: o.destination, cabin: o.cabin ?? q.cabin,
-      passengers: s.supplier_passenger_ids.length || q.adults + q.children + q.infants,
+      passengers: s.supplier_passenger_ids.length || q.adults + q.children + q.infants, minSellMinor: s.min_sell_minor,
     });
     out.push({ ...o, price: Number(fromMinor(p.sell_minor, p.currency)), currency: p.currency, _supplier: { ...s, markup_minor: p.markup_minor, rule_id: p.rule_id } });
   }

@@ -5,16 +5,18 @@
  *         ─► "authorized" (webhook, return page or cron) ─► "booking" (one worker wins a compare-and-set)
  *         ─► supplier order (ticket issued) ─► capture the card ─► "confirmed" ─► invoice, journal, email
  *
+ * Supplier has the order but the airline has not confirmed it yet ─► stays "booking" with the order id;
+ * the page and the cron job ask again until it is confirmed (then the card is charged) or refused.
  * Supplier refused ─► authorisation released, "failed" (customer never charged).
  * Outcome unknown (timeout) ─► "needs_attention": nothing is released or retried automatically;
  * a person checks the supplier and uses the admin actions. Every step is idempotent, so the
  * webhook, the return page and the cron job can all push a booking forward safely.
  */
 import {
-  assertBalanced, canMove, checkInvoice, checkPassengers, costEntry, exponent, feeEntry, fromMinor, isBookingSupplier, PassengerInputSchema, ContactInputSchema,
+  assertBalanced, canMove, checkInvoice, checkPassengers, costEntry, exponent, feeEntry, fromMinor, isBookingSupplier, isGuest, isPrepaidSupplier, ContactInputSchema, TravellerInputSchema,
   priceOffer, publicOffer, refundEntry, saleEntry, SupplierRefusedError, supplierRefundEntry, UnknownOutcomeError, sha256Hex,
   type AdapterContext, type BookableAdapter, type BookingStatus, type CancelQuote, type InvoiceDoc, type InvoiceLine, type JournalEntry, type NormalizedOffer,
-  type PassengerInput, type SellSetup, type SupplierOffer,
+  type SellSetup, type SupplierOffer, type SupplierOrder, type TravellerInput,
 } from '@gracelink/core';
 import { z } from 'zod';
 import type { AppContext } from './platform';
@@ -36,7 +38,12 @@ export interface BookingRow {
   expires_at: number; created_at: number; updated_at: number; confirmed_at: number | null; cancelled_at: number | null;
 }
 
-type StoredPassenger = PassengerInput & { supplier_passenger_id: string };
+type StoredPassenger = TravellerInput & { supplier_passenger_id: string };
+
+/** Words that differ between a flight and a hotel stay. */
+const who = (category: string) => (category === 'hotels' ? 'hotel' : 'airline');
+const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+const issued = (category: string) => (category === 'hotels' ? 'Room booked' : 'Ticket issued');
 
 /** A problem to show the customer (status code + message); anything else is an internal error. */
 export class CheckoutError extends Error {
@@ -83,10 +90,10 @@ async function readPassengers(app: AppContext, b: BookingRow): Promise<StoredPas
 
 async function supplierFor(app: AppContext, connectorId: string): Promise<{ adapter: BookableAdapter; ctx: AdapterContext; flush: () => void }> {
   const row = await getConnector(app.db, connectorId);
-  if (!row || !row.enabled) throw new SupplierRefusedError('This airline connection is switched off right now.', 'supplier_off');
+  if (!row || !row.enabled) throw new SupplierRefusedError('This booking connection is switched off right now.', 'supplier_off');
   const adapter = buildAdapter(row, undefined, app.env);
   if (!isBookingSupplier(adapter)) throw new SupplierRefusedError('This connection cannot book.', 'not_bookable');
-  const ctx = makeContext(app, adapter, await loadSecrets(app, row.id), { noBodies: true });
+  const ctx = makeContext(app, adapter, await loadSecrets(app, row.id), { noBodies: true, timeoutMs: adapter.bookingTimeoutMs });
   const flush = () => { if (ctx.exchanges.length) app.defer(writeProviderLogs(app, null, ctx.exchanges.splice(0).map((x) => ({ ...x, connector_id: row.id })), false)); };
   return { adapter, ctx, flush };
 }
@@ -96,18 +103,32 @@ async function supplierFor(app: AppContext, connectorId: string): Promise<{ adap
 export interface Quote {
   search_id: string;
   offer_id: string;
+  category: string;
   offer: Omit<NormalizedOffer, '_supplier'>;
   sell_minor: number;
   currency: string;
   price_changed: boolean;
   passenger_types: string[];
   documents_required: boolean;
+  nationality_required: boolean;
+  /** the only nationalities the airline accepts on this fare, when it limits them */
+  nationalities?: string[];
   conditions: string[];
   expires_at?: string;
   first_departure: string;
   last_departure: string;
   test_mode: boolean;
   terms_url: string;
+}
+
+/** The re-checked offer as shown to the customer: a re-check may leave out details the search had. */
+function mergeOffer(stored: NormalizedOffer, fresh: NormalizedOffer): NormalizedOffer {
+  if (stored.category === 'hotels') {
+    const known = Object.fromEntries(Object.entries(fresh).filter(([, v]) => v !== undefined));
+    const { alternatives: _a, display_price: _p, display_currency: _c, own_booking: _o, pay_at_hotel: _t, ...rest } = stored;
+    return { ...rest, ...known } as NormalizedOffer;
+  }
+  return { ...fresh, duration: fresh.duration ?? stored.duration, return_duration: fresh.return_duration ?? stored.return_duration };
 }
 
 async function quoteInternal(app: AppContext, searchId: string, offerId: string): Promise<{ quote: Quote; supplier: SupplierOffer; setup: SellSetup; stored: NormalizedOffer; markup: number; vat: number; rule?: string }> {
@@ -122,19 +143,19 @@ async function quoteInternal(app: AppContext, searchId: string, offerId: string)
     so = await adapter.getOffer(sup.supplier_offer_id, ctx);
   } catch (e) {
     if (e instanceof SupplierRefusedError) throw new CheckoutError(e.message, 409, e.code || 'offer_gone');
-    throw new CheckoutError('We could not reach the airline. Please try again in a moment.', 503, 'supplier_unavailable');
+    throw new CheckoutError(`We could not reach the ${who(stored.offer.category)}. Please try again in a moment.`, 503, 'supplier_unavailable');
   } finally { flush(); }
   if (!setup.checkout.chargeCurrencies.includes(so.currency) || exponent(so.currency) !== 2) throw new CheckoutError('This fare cannot be paid online.', 409, 'currency');
   const offer = stored.offer;
   const p = priceOffer(setup, so.amount_minor, so.currency, {
-    supplier: so.offer.direct?.supplier || 'duffel', airline: so.offer.airline, origin: so.offer.origin, destination: so.offer.destination, cabin: so.offer.cabin ?? stored.query.cabin, passengers: so.passenger_ids.length,
+    supplier: adapter.supplier, airline: so.offer.airline, origin: so.offer.origin, destination: so.offer.destination, cabin: so.offer.cabin ?? stored.query.cabin, passengers: so.passenger_ids.length, minSellMinor: so.min_sell_minor,
   });
   const shown = Math.round(offer.price * 10 ** exponent(offer.currency));
   const quote: Quote = {
-    search_id: searchId, offer_id: offerId,
-    offer: publicOffer({ ...so.offer, id: offer.id, price: Number(fromMinor(p.sell_minor, p.currency)), currency: p.currency, provider_name: offer.provider_name }),
+    search_id: searchId, offer_id: offerId, category: offer.category,
+    offer: publicOffer({ ...mergeOffer(offer, so.offer), id: offer.id, price: Number(fromMinor(p.sell_minor, p.currency)), currency: p.currency, provider_name: offer.provider_name }),
     sell_minor: p.sell_minor, currency: p.currency, price_changed: shown !== p.sell_minor || offer.currency !== p.currency,
-    passenger_types: so.passenger_types, documents_required: so.documents_required, conditions: so.conditions, expires_at: so.expires_at,
+    passenger_types: so.passenger_types, documents_required: so.documents_required, nationality_required: !!so.nationality_required, nationalities: so.nationalities, conditions: so.conditions, expires_at: so.expires_at,
     first_departure: so.first_departure, last_departure: so.last_departure, test_mode: so.test_mode, terms_url: setup.checkout.termsUrl,
   };
   return { quote, supplier: so, setup, stored: offer, markup: p.markup_minor, vat: p.vat_minor, rule: p.rule_id };
@@ -150,20 +171,36 @@ export const BookInput = z.object({
   s: z.string().regex(/^[a-z0-9]{4,40}$/i),
   o: z.string().regex(/^[a-z0-9]{4,60}$/i),
   expected: z.object({ amount_minor: z.number().int().positive(), currency: z.string().regex(/^[A-Z]{3}$/) }),
-  passengers: z.array(PassengerInputSchema).min(1).max(9),
+  passengers: z.array(TravellerInputSchema).min(1).max(9),
   contact: ContactInputSchema,
   accept_terms: z.literal(true),
   locale: z.enum(['en', 'ar']).default('en'),
 });
 export type BookInputT = z.infer<typeof BookInput>;
 
-function summaryOf(o: Pick<NormalizedOffer, 'origin' | 'destination' | 'depart_at' | 'return_depart_at'>, passengers: number): string {
+function summaryOf(o: Omit<NormalizedOffer, '_supplier'>, passengers: number): string {
   const d = (iso?: string) => (iso ? new Date(iso.slice(0, 10) + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '');
+  if (o.category === 'hotels') {
+    const n = (count: number, word: string) => `${count} ${word}${count > 1 ? 's' : ''}`;
+    return `${(o.hotel_name || 'Hotel').slice(0, 90)} · ${d(o.check_in)} – ${d(o.check_out)} · ${n(o.rooms || passengers, 'room')}${o.guests ? `, ${n(o.guests, 'guest')}` : ''}`;
+  }
   return `${o.origin} → ${o.destination} · ${d(o.depart_at)}${o.return_depart_at ? ` – ${d(o.return_depart_at)}` : ''} · ${passengers} passenger${passengers > 1 ? 's' : ''}`;
 }
 
 function siteUrl(app: AppContext): string {
   return (app.env.PUBLIC_SITE_URL || 'https://gracelinktravel.com').replace(/\/$/, '');
+}
+
+/** Problems with the travellers for this offer, as messages for the customer (empty = fine). */
+function checkTravellers(ps: TravellerInput[], quote: Quote, today: string): string[] {
+  if (quote.category === 'hotels') return ps.length === quote.passenger_types.length && ps.every(isGuest) ? [] : [`Enter one lead guest for each room (${quote.passenger_types.length})`];
+  const flyers = ps.filter((p): p is Exclude<TravellerInput, { type: 'guest' }> => !isGuest(p));
+  const problems = checkPassengers(flyers, quote.passenger_types, quote.first_departure, quote.last_departure, quote.documents_required, today);
+  flyers.forEach((p, i) => {
+    if (quote.nationality_required && !p.nationality) problems.push(`Passenger ${i + 1}: nationality is required for this flight`);
+    else if (quote.nationalities?.length && p.nationality && !quote.nationalities.includes(p.nationality)) problems.push(`Passenger ${i + 1}: the airline does not sell this fare to passengers with this nationality`);
+  });
+  return problems;
 }
 
 /** Creates the booking and a Stripe Checkout page (card authorised only). Returns where to send the customer. */
@@ -176,21 +213,24 @@ export async function startCheckout(app: AppContext, input: BookInputT): Promise
     throw new CheckoutError('The price has changed. Please check the new price.', 409, 'price_changed', { quote });
   }
   const today = new Date().toISOString().slice(0, 10);
-  const problems = checkPassengers(input.passengers, quote.passenger_types, quote.first_departure, quote.last_departure, quote.documents_required, today);
+  const problems = checkTravellers(input.passengers, quote, today);
   if (problems.length) throw new CheckoutError(problems[0], 422, 'passengers', { problems });
 
   const id = shortId('bk');
   const ref = newRef();
   const token = randomToken(24);
-  const stored: StoredPassenger[] = input.passengers.map((p, i) => ({ ...p, supplier_passenger_id: supplier.passenger_ids[i] }));
+  const stored = input.passengers.map((p, i) => ({ ...p, supplier_passenger_id: supplier.passenger_ids[i] })) as StoredPassenger[];
+  const hotel = quote.category === 'hotels';
+  const summary = summaryOf(quote.offer, input.passengers.length);
+  const people = hotel ? quote.offer.guests || input.passengers.length : input.passengers.length;
   const lead = input.passengers.find((p) => p.type === 'adult') ?? input.passengers[0];
   const t = now();
   const expiresAt = t + 31 * 60_000; // Stripe Checkout lasts at least 30 minutes
   await app.db.run(`INSERT INTO bookings(id,ref,status,category,connector_id,supplier,test_mode,search_id,offer_id,supplier_offer_id,offer,summary,passengers_enc,passenger_count,lead_name,email,phone,
       currency,sell_minor,supplier_minor,supplier_currency,markup_minor,vat_minor,rule_id,access_hash,conditions,first_departure,last_departure,expires_at,created_at,updated_at)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    id, ref, 'awaiting_payment', 'flights', q.stored._supplier!.connector_id, supplier.offer.direct?.supplier || 'duffel', supplier.test_mode ? 1 : 0, input.s, input.o, supplier.supplier_offer_id,
-    JSON.stringify(quote.offer), summaryOf(quote.offer, input.passengers.length), await encryptSecret(JSON.stringify(stored), app.env.ENCRYPTION_KEY, aad(id)), input.passengers.length,
+    id, ref, 'awaiting_payment', quote.category, q.stored._supplier!.connector_id, supplier.offer.direct!.supplier, supplier.test_mode ? 1 : 0, input.s, input.o, supplier.supplier_offer_id,
+    JSON.stringify(quote.offer), summary, await encryptSecret(JSON.stringify(stored), app.env.ENCRYPTION_KEY, aad(id)), people,
     `${lead.given_name} ${lead.family_name}`.slice(0, 120), input.contact.email, input.contact.phone,
     quote.currency, quote.sell_minor, supplier.amount_minor, supplier.currency, q.markup, q.vat, q.rule ?? null, await sha256Hex(token), JSON.stringify(quote.conditions),
     quote.first_departure, quote.last_departure, expiresAt, t, t);
@@ -205,7 +245,7 @@ export async function startCheckout(app: AppContext, input: BookInputT): Promise
       customer_email: input.contact.email,
       locale: 'auto',
       expires_at: Math.floor(expiresAt / 1000),
-      line_items: [{ quantity: 1, price_data: { currency: quote.currency.toLowerCase(), unit_amount: quote.sell_minor, product_data: { name: `Flight ${summaryOf(quote.offer, input.passengers.length)}`.slice(0, 250) } } }],
+      line_items: [{ quantity: 1, price_data: { currency: quote.currency.toLowerCase(), unit_amount: quote.sell_minor, product_data: { name: `${hotel ? 'Hotel' : 'Flight'} ${summary}`.slice(0, 250) } } }],
       payment_intent_data: { capture_method: 'manual', description: `GraceLink booking ${ref}`, metadata: { booking_id: id, ref } },
       metadata: { booking_id: id, ref },
       success_url: `${siteUrl(app)}${prefix}/booking/?ref=${ref}&paid=1`,
@@ -246,8 +286,13 @@ export async function advanceBooking(app: AppContext, bookingId: string, actor =
     b = (await getBooking(app, bookingId))!;
   }
   if (b.status === 'authorized') {
-    if (!(await moveBooking(app, b, 'booking', {}, actor, 'ordering with the airline'))) return getBooking(app, bookingId);
+    if (!(await moveBooking(app, b, 'booking', {}, actor, `ordering with the ${who(b.category)}`))) return getBooking(app, bookingId);
     await orderWithSupplier(app, b, actor);
+    b = (await getBooking(app, bookingId))!;
+  }
+  // ordered, but not confirmed yet (or the worker stopped right after ordering)
+  if (b.status === 'booking' && b.supplier_order_id && now() - b.updated_at > 15_000) {
+    await resumeOrder(app, b, actor);
     b = (await getBooking(app, bookingId))!;
   }
   return b;
@@ -285,34 +330,113 @@ async function orderWithSupplier(app: AppContext, b: BookingRow, actor: string) 
   } catch (e) {
     sup?.flush();
     // nothing was ordered yet: release the card and tell the customer
-    const msg = e instanceof SupplierRefusedError ? e.message : 'We could not reach the airline to confirm this fare.';
+    const msg = e instanceof SupplierRefusedError ? e.message : `We could not reach the ${who(b.category)} to confirm this price.`;
     await releaseAndFail(app, b, msg, actor);
     return;
   }
   if (current.currency !== b.supplier_currency || current.amount_minor > b.supplier_minor) {
     sup.flush();
-    await releaseAndFail(app, b, `The airline price changed before the ticket was issued (now ${fromMinor(current.amount_minor, current.currency)} ${current.currency}). Your card was not charged.`, actor);
+    await releaseAndFail(app, b, `The ${who(b.category)} price changed before the booking was made (now ${fromMinor(current.amount_minor, current.currency)} ${current.currency}). Your card was not charged.`, actor);
     return;
   }
+  if (b.category === 'hotels') {
+    // the room must still be what the customer agreed to
+    const seen = JSON.parse(b.offer) as NormalizedOffer;
+    const worse = seen.direct?.refundable === true && current.refundable === false ? 'cancellation terms' : (seen.board || '') !== (current.offer.board || '') ? 'meals included' : null;
+    if (worse) {
+      sup.flush();
+      await releaseAndFail(app, b, `The hotel changed the ${worse} before the booking was made. Your card was not charged.`, actor);
+      return;
+    }
+  }
+  let order: SupplierOrder;
   try {
-    const order = await sup.adapter.createOrder({
-      supplier_offer_id: b.supplier_offer_id, amount_minor: current.amount_minor, currency: current.currency, passengers,
+    order = await sup.adapter.createOrder({
+      supplier_offer_id: b.supplier_offer_id, amount_minor: current.amount_minor, currency: current.currency, session_id: current.session_id,
+      passengers: passengers.filter((p): p is Exclude<StoredPassenger, { type: 'guest' }> => !isGuest(p)), guests: passengers.filter(isGuest),
       contact: { email: b.email, phone: b.phone }, reference: b.ref,
     }, sup.ctx);
-    await app.db.run('UPDATE bookings SET supplier_order_id=?, supplier_ref=?, tickets=?, supplier_minor=?, updated_at=? WHERE id=?',
-      order.order_id, order.booking_reference || null, JSON.stringify(order.tickets.map((t) => ({ number: t.number, passenger: t.passenger_index }))), order.amount_minor || current.amount_minor, now(), b.id);
-    Object.assign(b, { supplier_order_id: order.order_id, supplier_ref: order.booking_reference, supplier_minor: order.amount_minor || current.amount_minor });
-    await bookingEvent(app, b.id, actor, 'supplier', `Airline booking ${order.booking_reference || order.order_id} created, ${order.tickets.length} ticket(s)`, { order_id: order.order_id });
+    await saveOrder(app, b, order, current.amount_minor);
+    await bookingEvent(app, b.id, actor, 'supplier', order.pending ? `Sent to the ${who(b.category)} (${order.order_id}), waiting for its confirmation`
+      : `${cap(who(b.category))} booking ${order.booking_reference || order.order_id} created${order.tickets.length ? `, ${order.tickets.length} ticket(s)` : ''}`, { order_id: order.order_id });
   } catch (e) {
     if (e instanceof SupplierRefusedError) { await releaseAndFail(app, b, e.message, actor); return; }
     const unknown = e instanceof UnknownOutcomeError ? e.message : `Unexpected error: ${(e as Error).message}`;
-    await moveBooking(app, b, 'needs_attention', { error: `Airline booking outcome unknown: ${unknown}. Check the supplier before releasing or capturing the payment.`.slice(0, 500) }, actor);
+    await moveBooking(app, b, 'needs_attention', { error: `${cap(who(b.category))} booking outcome unknown: ${unknown}. Check the supplier before releasing or capturing the payment.`.slice(0, 500) }, actor);
     return;
   } finally { sup.flush(); }
+  if (order.pending) return; // the card stays on hold; resumeOrder() takes it from here
   await captureAndConfirm(app, b, actor);
 }
 
-/** Charge the authorised card (the ticket is issued). */
+/** Record what the supplier says about an order on its booking. */
+async function saveOrder(app: AppContext, b: BookingRow, o: SupplierOrder, fallbackMinor = b.supplier_minor) {
+  const cost = o.amount_minor > 0 && o.currency === b.supplier_currency ? o.amount_minor : fallbackMinor;
+  const tickets = JSON.stringify(o.tickets.map((t) => ({ number: t.number, passenger: t.passenger_index })));
+  await app.db.run('UPDATE bookings SET supplier_order_id=?, supplier_ref=?, tickets=?, supplier_minor=?, updated_at=? WHERE id=?', o.order_id, o.booking_reference || null, tickets, cost, now(), b.id);
+  Object.assign(b, { supplier_order_id: o.order_id, supplier_ref: o.booking_reference || null, tickets, supplier_minor: cost });
+}
+
+/** the card hold lasts about 7 days; after a day without an answer a person takes over */
+const PENDING_LIMIT_MS = 24 * 3600_000;
+
+/** An order the supplier has, on a booking whose card is not charged yet: finish it, or keep waiting. */
+async function resumeOrder(app: AppContext, b: BookingRow, actor: string): Promise<'waiting' | 'done'> {
+  // one worker asks at a time
+  const t = now();
+  const mine = await app.db.run('UPDATE bookings SET updated_at=? WHERE id=? AND status=? AND updated_at=?', t, b.id, b.status, b.updated_at);
+  if (mine.changes !== 1) return 'waiting';
+  b.updated_at = t;
+  let o: SupplierOrder | null = null;
+  let why = `the ${who(b.category)} has not confirmed it`;
+  try {
+    const sup = await supplierFor(app, b.connector_id);
+    try { o = await sup.adapter.getOrder(b.supplier_order_id!, sup.ctx); } finally { sup.flush(); }
+  } catch (e) { why = `the supplier could not be asked (${(e as Error).message})`; }
+  if (o?.cancelled) {
+    await bookingEvent(app, b.id, actor, 'supplier', `The ${who(b.category)} did not confirm order ${o.order_id}`);
+    await releaseAndFail(app, b, `The ${who(b.category)} did not confirm this booking.`, actor);
+    return 'done';
+  }
+  if (o && !o.pending) {
+    await saveOrder(app, b, o);
+    await bookingEvent(app, b.id, actor, 'supplier', `${cap(who(b.category))} booking ${o.booking_reference || o.order_id} confirmed`);
+    await captureAndConfirm(app, b, actor);
+    return 'done';
+  }
+  if (b.status === 'booking' && now() - b.created_at > PENDING_LIMIT_MS) {
+    await moveBooking(app, b, 'needs_attention', { error: `Order ${b.supplier_order_id} is still open after a day: ${why}. The card is on hold, not charged.`.slice(0, 500) }, actor);
+  }
+  return 'waiting';
+}
+
+/** Staff: ask the supplier what happened to a booking that needs attention, and finish it if the answer is clear. */
+export async function resolveWithSupplier(app: AppContext, b: BookingRow, user: { email: string }): Promise<string> {
+  if (b.status !== 'needs_attention') throw new CheckoutError('Only bookings that need attention can be resolved');
+  const charge = await app.db.first<{ status: string }>("SELECT status FROM payments WHERE booking_id=? AND kind='charge'", b.id);
+  if (!b.supplier_order_id) {
+    const sup = await supplierFor(app, b.connector_id);
+    let o: SupplierOrder | null;
+    try {
+      if (!sup.adapter.findOrder) throw new CheckoutError('This supplier cannot be searched by reference. Check its dashboard.', 409, 'supplier');
+      o = await sup.adapter.findOrder(b.ref, sup.ctx);
+    } catch (e) { throw e instanceof CheckoutError ? e : new CheckoutError((e as Error).message, 409, 'supplier'); }
+    finally { sup.flush(); }
+    if (!o) return `The supplier has no booking with reference ${b.ref}. If that stays so, release the card hold.`;
+    await saveOrder(app, b, o);
+    await bookingEvent(app, b.id, user.email, 'supplier', `Order ${o.order_id} found at the supplier`);
+  }
+  if (charge?.status !== 'authorized') throw new CheckoutError('The card on this booking is not on hold any more. Use the refund and cancel actions.', 409, 'payment');
+  const fresh = (await getBooking(app, b.id))!;
+  const r = await resumeOrder(app, fresh, user.email);
+  if (r === 'waiting') return `The ${who(b.category)} has not confirmed this booking yet. Try again later.`;
+  const after = (await getBooking(app, b.id))!.status;
+  return after === 'confirmed' ? 'The supplier confirmed the booking and the card was charged.'
+    : after === 'failed' ? 'The supplier did not confirm the booking. The card hold was released.'
+    : 'The supplier answered, but the booking still needs attention. See the history for the reason.';
+}
+
+/** Charge the authorised card (the ticket is issued, or the room booked). */
 export async function captureAndConfirm(app: AppContext, b: BookingRow, actor: string): Promise<boolean> {
   let pi: PaymentIntent;
   try {
@@ -320,17 +444,17 @@ export async function captureAndConfirm(app: AppContext, b: BookingRow, actor: s
     pi = await stripe<PaymentIntent>(app, 'POST', `/v1/payment_intents/${b.stripe_payment_intent}/capture`, { expand: ['latest_charge.balance_transaction'] }, `capture-${b.id}`);
   } catch (e) {
     const why = e instanceof StripeError || e instanceof StripeUnknownError ? e.message : String(e);
-    if (b.status === 'booking') await moveBooking(app, b, 'needs_attention', { error: `Ticket issued but the card could not be charged: ${why}`.slice(0, 500) }, actor);
+    if (b.status === 'booking') await moveBooking(app, b, 'needs_attention', { error: `${issued(b.category)} but the card could not be charged: ${why}`.slice(0, 500) }, actor);
     else await bookingEvent(app, b.id, actor, 'payment', `Capture failed: ${why}`);
     return false;
   }
   if (pi.status !== 'succeeded') {
-    if (b.status === 'booking') await moveBooking(app, b, 'needs_attention', { error: `Ticket issued but the payment is ${pi.status}` }, actor);
+    if (b.status === 'booking') await moveBooking(app, b, 'needs_attention', { error: `${issued(b.category)} but the payment is ${pi.status}` }, actor);
     return false;
   }
   const fee = stripeFee(pi);
   await app.db.run("UPDATE payments SET status='captured', fee_minor=?, updated_at=? WHERE booking_id=? AND kind='charge'", fee?.amount ?? null, now(), b.id);
-  const ok = await moveBooking(app, b, 'confirmed', { confirmed_at: now(), fee_minor: fee?.amount ?? null, error: null }, actor, 'ticket issued and payment taken');
+  const ok = await moveBooking(app, b, 'confirmed', { confirmed_at: now(), fee_minor: fee?.amount ?? null, error: null }, actor, `${issued(b.category).toLowerCase()} and payment taken`);
   if (ok) {
     if (fee) await bookingEvent(app, b.id, 'system', 'payment', `Card fee ${fromMinor(fee.amount, fee.currency)} ${fee.currency}`, { fee_currency: fee.currency });
     await finalizeConfirmed(app, b, fee);
@@ -349,7 +473,7 @@ export async function finalizeConfirmed(app: AppContext, b: BookingRow, fee?: { 
   const invoice = await issueInvoice(app, b, setup, date);
   const ref = { booking_id: b.id, memo: `Booking ${b.ref}` };
   await postJournal(app, saleEntry(date, { sell: b.sell_minor, supplier: b.supplier_minor, vat, currency: b.currency }, { ...ref, invoice_id: invoice?.id }), `sale:${b.id}`);
-  await postJournal(app, costEntry(date, b.supplier_minor, b.supplier_currency, ref), `cost:${b.id}`);
+  await postJournal(app, costEntry(date, b.supplier_minor, b.supplier_currency, { ...ref, prepaid: isPrepaidSupplier(b.supplier) }), `cost:${b.id}`);
   if (fee && fee.amount > 0) await postJournal(app, feeEntry(date, fee.amount, fee.currency, ref), `fee:${b.id}`);
   const sent = await app.db.first('SELECT 1 AS x FROM booking_events WHERE booking_id=? AND type=? AND message LIKE ?', b.id, 'email', 'Confirmation%');
   if (!sent) await sendBookingEmail(app, b, 'confirmed', invoice?.number);
@@ -408,7 +532,7 @@ export async function issueInvoice(app: AppContext, b: BookingRow, setup: SellSe
   const doc: InvoiceDoc = {
     kind: 'invoice', number: '', issued_on: issuedOn, currency: b.currency, company: setup.company,
     customer: { name: b.lead_name, email: b.email, phone: b.phone }, booking_ref: b.ref, supplier_ref: b.supplier_ref ?? undefined,
-    lines: invoiceLines(b, setup, b.sell_minor, vat, `Air travel: ${b.summary}`),
+    lines: invoiceLines(b, setup, b.sell_minor, vat, `${b.category === 'hotels' ? 'Hotel stay' : 'Air travel'}: ${b.summary}`),
     total: b.sell_minor, vat_total: vat, paid: { method: 'card', amount: b.sell_minor, on: issuedOn },
     vat_note: setup.vat.note || undefined, footer: setup.invoices.footer || undefined, terms: setup.invoices.terms || undefined,
   };
@@ -471,7 +595,7 @@ export async function refundCustomer(app: AppContext, b: BookingRow, amount: num
 }
 
 export async function quoteSupplierCancel(app: AppContext, b: BookingRow): Promise<CancelQuote> {
-  if (!b.supplier_order_id) throw new CheckoutError('There is no airline booking to cancel');
+  if (!b.supplier_order_id) throw new CheckoutError('There is no supplier booking to cancel');
   const sup = await supplierFor(app, b.connector_id);
   try { return await sup.adapter.quoteCancel(b.supplier_order_id, sup.ctx); }
   catch (e) { throw new CheckoutError((e as Error).message, 409, 'supplier'); }
@@ -479,7 +603,7 @@ export async function quoteSupplierCancel(app: AppContext, b: BookingRow): Promi
 }
 
 export async function confirmSupplierCancel(app: AppContext, b: BookingRow, quoteId: string, user: { id: string; email: string }): Promise<CancelQuote> {
-  if (!b.supplier_order_id) throw new CheckoutError('There is no airline booking to cancel');
+  if (!b.supplier_order_id) throw new CheckoutError('There is no supplier booking to cancel');
   const sup = await supplierFor(app, b.connector_id);
   let q: CancelQuote;
   try { q = await sup.adapter.confirmCancel(quoteId, b.supplier_order_id, sup.ctx); }
@@ -488,22 +612,42 @@ export async function confirmSupplierCancel(app: AppContext, b: BookingRow, quot
     throw new CheckoutError((e as Error).message, 409, 'supplier');
   } finally { sup.flush(); }
   const date = new Date().toISOString().slice(0, 10);
-  if (q.refund_minor > 0 && q.refund_to === 'balance') {
-    await postJournal(app, supplierRefundEntry(date, q.refund_minor, q.currency, { booking_id: b.id, memo: `Airline refund ${b.ref}` }), `supplier_refund:${q.quote_id}`, user.id);
+  if (q.pending) {
+    await bookingEvent(app, b.id, user.email, 'supplier', `Cancellation requested; the ${who(b.category)} has not confirmed it yet. Refresh the booking later to see the result.`);
+    return q;
   }
-  await bookingEvent(app, b.id, user.email, 'supplier', `Airline booking cancelled; airline refund ${fromMinor(q.refund_minor, q.currency || b.supplier_currency)} ${q.currency} to ${q.refund_to || 'n/a'}`);
+  const charge = await app.db.first<{ status: string }>("SELECT status FROM payments WHERE booking_id=? AND kind='charge'", b.id);
+  if (charge?.status === 'authorized') {
+    // the customer was never charged and no cost was posted: free the card instead of leaving it on hold
+    const lost = b.supplier_minor - q.refund_minor;
+    await bookingEvent(app, b.id, user.email, 'supplier', `${cap(who(b.category))} booking cancelled before the customer was charged${lost > 0 ? `; the supplier keeps ${fromMinor(lost, b.supplier_currency)} ${b.supplier_currency}: record this cost under Accounting` : ''}`);
+    await releaseAndFail(app, b, 'Cancelled with the supplier before payment was taken', user.email);
+    return q;
+  }
+  if (q.refund_minor > 0 && (q.refund_to === 'balance' || q.refund_to === 'account')) {
+    await postJournal(app, supplierRefundEntry(date, q.refund_minor, q.currency, { booking_id: b.id, memo: `Supplier refund ${b.ref}`, prepaid: q.refund_to === 'balance' }), `supplier_refund:${b.supplier_order_id}`, user.id);
+  }
+  await bookingEvent(app, b.id, user.email, 'supplier', `${cap(who(b.category))} booking cancelled; supplier refund ${fromMinor(q.refund_minor, q.currency || b.supplier_currency)} ${q.currency} to ${q.refund_to || 'n/a'}`);
   if (b.status === 'confirmed' || b.status === 'needs_attention') await moveBooking(app, b, 'cancelled', { cancelled_at: now() }, user.email);
   return q;
 }
 
-/** Re-read the airline order (tickets, cancellation) after a change made outside GraceLink. */
-export async function syncSupplierOrder(app: AppContext, b: BookingRow, user: { email: string }) {
-  if (!b.supplier_order_id) throw new CheckoutError('There is no airline booking to sync');
+/** Re-read the supplier's order (tickets, cancellation) after a change made outside GraceLink. */
+export async function syncSupplierOrder(app: AppContext, b: BookingRow, user: { id: string; email: string }) {
+  if (!b.supplier_order_id) throw new CheckoutError('There is no supplier booking to sync');
   const sup = await supplierFor(app, b.connector_id);
   try {
     const o = await sup.adapter.getOrder(b.supplier_order_id, sup.ctx);
     await app.db.run('UPDATE bookings SET supplier_ref=?, tickets=?, updated_at=? WHERE id=?', o.booking_reference || b.supplier_ref, JSON.stringify(o.tickets.map((t) => ({ number: t.number, passenger: t.passenger_index }))), now(), b.id);
-    await bookingEvent(app, b.id, user.email, 'supplier', `Synced with the airline: ${o.tickets.length} ticket(s)${o.cancelled ? ', cancelled at the airline' : ''}`);
+    await bookingEvent(app, b.id, user.email, 'supplier', `Synced with the ${who(b.category)}: ${o.cancelled ? 'cancelled' : o.pending ? 'not confirmed yet' : 'confirmed'}${o.tickets.length ? `, ${o.tickets.length} ticket(s)` : ''}`);
+    if (o.cancelled && b.status === 'confirmed') {
+      // cancelled at the supplier (a request that was still open, or done outside GraceLink)
+      if (o.refund_minor && o.refund_currency) {
+        await postJournal(app, supplierRefundEntry(new Date().toISOString().slice(0, 10), o.refund_minor, o.refund_currency, { booking_id: b.id, memo: `Supplier refund ${b.ref}`, prepaid: isPrepaidSupplier(b.supplier) }), `supplier_refund:${b.supplier_order_id}`, user.id);
+        await bookingEvent(app, b.id, user.email, 'supplier', `Supplier refund ${fromMinor(o.refund_minor, o.refund_currency)} ${o.refund_currency} recorded. Check that it came back as money and not as an airline voucher.`);
+      } else await bookingEvent(app, b.id, user.email, 'supplier', 'The supplier did not report a refund amount. If money comes back, record it under Accounting.');
+      await moveBooking(app, b, 'cancelled', { cancelled_at: now() }, user.email, 'cancelled at the supplier');
+    }
     return o;
   } catch (e) { throw new CheckoutError((e as Error).message, 409, 'supplier'); }
   finally { sup.flush(); }
@@ -512,16 +656,16 @@ export async function syncSupplierOrder(app: AppContext, b: BookingRow, user: { 
 /** needs_attention resolved by a person who found the order at the supplier: record it, then capture. */
 export async function attachOrderAndCapture(app: AppContext, b: BookingRow, orderId: string, user: { email: string }) {
   if (b.status !== 'needs_attention') throw new CheckoutError('Only bookings that need attention can be completed this way');
-  if (!/^[A-Za-z0-9_]{1,80}$/.test(orderId)) throw new CheckoutError('Invalid order id');
+  if (!/^[A-Za-z0-9_-]{1,80}$/.test(orderId)) throw new CheckoutError('Invalid order id');
   const sup = await supplierFor(app, b.connector_id);
   let o;
   try { o = await sup.adapter.getOrder(orderId, sup.ctx); }
   catch (e) { throw new CheckoutError(`The supplier does not know this order: ${(e as Error).message}`, 409, 'supplier'); }
   finally { sup.flush(); }
-  await app.db.run('UPDATE bookings SET supplier_order_id=?, supplier_ref=?, tickets=?, supplier_minor=?, updated_at=? WHERE id=?',
-    o.order_id, o.booking_reference, JSON.stringify(o.tickets.map((t) => ({ number: t.number, passenger: t.passenger_index }))), o.amount_minor || b.supplier_minor, now(), b.id);
-  Object.assign(b, { supplier_order_id: o.order_id, supplier_ref: o.booking_reference, supplier_minor: o.amount_minor || b.supplier_minor });
-  await bookingEvent(app, b.id, user.email, 'supplier', `Airline order ${o.order_id} attached by staff`);
+  if (o.cancelled) throw new CheckoutError('That order is cancelled at the supplier', 409, 'supplier');
+  if (o.pending) throw new CheckoutError(`The ${who(b.category)} has not confirmed that order yet`, 409, 'supplier');
+  await saveOrder(app, b, o);
+  await bookingEvent(app, b.id, user.email, 'supplier', `Supplier order ${o.order_id} attached by staff`);
   const charge = await app.db.first<{ status: string }>("SELECT status FROM payments WHERE booking_id=? AND kind='charge'", b.id);
   if (charge?.status === 'captured') return moveBooking(app, b, 'confirmed', { confirmed_at: now(), error: null }, user.email).then(async (ok) => { if (ok) await finalizeConfirmed(app, b); return ok; });
   return captureAndConfirm(app, b, user.email);
@@ -530,8 +674,8 @@ export async function attachOrderAndCapture(app: AppContext, b: BookingRow, orde
 /** needs_attention with no ticket: release the card authorisation and close the booking. */
 export async function releaseAuthorization(app: AppContext, b: BookingRow, user: { email: string }) {
   if (b.status !== 'needs_attention') throw new CheckoutError('Only bookings that need attention can be released');
-  if (b.supplier_order_id) throw new CheckoutError('This booking has an airline order: cancel it with the airline first');
-  await releaseAndFail(app, b, 'Released by staff: no ticket was issued', user.email);
+  if (b.supplier_order_id) throw new CheckoutError('This booking has a supplier order: cancel it with the supplier first');
+  await releaseAndFail(app, b, `Released by staff: ${b.category === 'hotels' ? 'no room was booked' : 'no ticket was issued'}`, user.email);
 }
 
 // ---------------- customer view ----------------
@@ -541,6 +685,7 @@ export async function checkAccess(app: AppContext, b: BookingRow, token?: string
   return !!email && timingSafeEqual(email.trim().toLowerCase(), b.email);
 }
 
+const HOTEL_STATUS_TEXT: Partial<Record<BookingStatus, string>> = { authorized: 'Payment received, booking your room', booking: 'Booking your room' };
 const STATUS_TEXT: Record<BookingStatus, string> = {
   awaiting_payment: 'Waiting for payment',
   authorized: 'Payment received, issuing your ticket',
@@ -560,7 +705,7 @@ export async function publicBooking(app: AppContext, b: BookingRow) {
   } catch { /* erased after the retention period */ }
   const invoice = b.status === 'confirmed' || b.status === 'cancelled' ? await app.db.first<{ id: string; number: string }>("SELECT id, number FROM invoices WHERE booking_id=? AND kind='invoice'", b.id) : null;
   return {
-    ref: b.ref, status: b.status, status_text: STATUS_TEXT[b.status], summary: b.summary, offer: JSON.parse(b.offer),
+    ref: b.ref, category: b.category, status: b.status, status_text: (b.category === 'hotels' && HOTEL_STATUS_TEXT[b.status]) || STATUS_TEXT[b.status], summary: b.summary, offer: JSON.parse(b.offer),
     total: { amount_minor: b.sell_minor, currency: b.currency }, airline_ref: b.status === 'confirmed' ? b.supplier_ref : null,
     passengers, conditions: b.conditions ? JSON.parse(b.conditions) : [], test_mode: !!b.test_mode, created_at: b.created_at,
     invoice: invoice ? { number: invoice.number } : null,
@@ -579,7 +724,7 @@ export async function sendBookingEmail(app: AppContext, b: BookingRow, kind: 'co
   const total = `${fromMinor(b.sell_minor, b.currency)} ${b.currency}`;
   const subject = kind === 'confirmed' ? `Your booking ${b.ref} is confirmed` : `Your booking ${b.ref} could not be completed`;
   const lines = kind === 'confirmed'
-    ? [`Your flight is booked: ${b.summary}.`, `Airline booking reference: ${b.supplier_ref || 'see your booking page'}.`, `Total paid: ${total}.${invoiceNumber ? ` Invoice ${invoiceNumber}.` : ''}`, `View your booking: ${link} (use the email address you booked with).`]
+    ? [`Your ${b.category === 'hotels' ? 'hotel' : 'flight'} is booked: ${b.summary}.`, `${b.category === 'hotels' ? 'Hotel confirmation number' : 'Airline booking reference'}: ${b.supplier_ref || 'see your booking page'}.`, `Total paid: ${total}.${invoiceNumber ? ` Invoice ${invoiceNumber}.` : ''}`, `View your booking: ${link} (use the email address you booked with).`]
     : [`We could not complete your booking ${b.summary}.`, `Your card was not charged; the hold on your card has been released.`, b.error ? `Reason: ${b.error}` : '', `If you need help, reply to this email or contact us on WhatsApp.`];
   const text = ['GraceLink Travel', '', ...lines.filter(Boolean), '', 'GraceLink Travel & Tourism'].join('\n');
   const html = `<div style="font-family:Arial,sans-serif;max-width:560px;color:#141a2e"><h2 style="color:#0e1735">GraceLink Travel</h2>${lines.filter(Boolean).map((l) => `<p>${escHtml(l)}</p>`).join('')}<p style="color:#5d6578;font-size:12px">GraceLink Travel &amp; Tourism</p></div>`;
@@ -602,9 +747,18 @@ export async function bookingHousekeeping(app: AppContext) {
   await runEach(await app.db.all<{ id: string }>("SELECT id FROM bookings WHERE status='awaiting_payment' AND stripe_session_id IS NOT NULL AND (expires_at<? OR updated_at<?) LIMIT 25", t, t - 3 * 60_000));
   await runEach(await app.db.all<{ id: string }>("SELECT id FROM bookings WHERE status='authorized' AND updated_at<? LIMIT 10", t - 2 * 60_000));
   await app.db.run("UPDATE bookings SET status='failed', updated_at=?, error='Payment page was never opened' WHERE status='awaiting_payment' AND stripe_session_id IS NULL AND created_at<?", t, t - 60 * 60_000);
+  // orders the airline or hotel has not confirmed yet
+  await runEach(await app.db.all<{ id: string }>("SELECT id FROM bookings WHERE status='booking' AND supplier_order_id IS NOT NULL AND updated_at<? ORDER BY updated_at LIMIT 25", t - 45_000));
   // a worker that died mid-order: a person must check the supplier
-  for (const b of await app.db.all<BookingRow>("SELECT * FROM bookings WHERE status='booking' AND updated_at<? LIMIT 10", t - 15 * 60_000)) {
-    await moveBooking(app, b, 'needs_attention', { error: 'Ordering with the airline did not finish. Check the supplier for an order with this reference.' }, 'cron');
+  for (const b of await app.db.all<BookingRow>("SELECT * FROM bookings WHERE status='booking' AND supplier_order_id IS NULL AND updated_at<? LIMIT 10", t - 15 * 60_000)) {
+    // the supplier may have the order although the answer never arrived
+    try {
+      const sup = await supplierFor(app, b.connector_id);
+      let o: SupplierOrder | null = null;
+      try { o = sup.adapter.findOrder ? await sup.adapter.findOrder(b.ref, sup.ctx) : null; } finally { sup.flush(); }
+      if (o) { await saveOrder(app, b, o); await bookingEvent(app, b.id, 'cron', 'supplier', `Order ${o.order_id} found at the supplier`); continue; }
+    } catch (e) { console.error('looking up the order failed', b.id, e); }
+    await moveBooking(app, b, 'needs_attention', { error: `Ordering with the ${who(b.category)} did not finish. Check the supplier for an order with this reference.` }, 'cron');
   }
   // confirmed bookings missing their invoice or journal (e.g. a crash after capture)
   for (const b of await app.db.all<BookingRow>("SELECT * FROM bookings WHERE status='confirmed' AND (NOT EXISTS (SELECT 1 FROM invoices i WHERE i.booking_id=bookings.id AND i.kind='invoice') OR NOT EXISTS (SELECT 1 FROM journal_entries j WHERE j.source_key='sale:'||bookings.id)) LIMIT 10")) {
@@ -615,7 +769,7 @@ export async function bookingHousekeeping(app: AppContext) {
   const cutoff = new Date(t - setup.checkout.passportRetentionDays * 86400_000).toISOString().slice(0, 10);
   for (const b of await app.db.all<BookingRow>('SELECT * FROM bookings WHERE pii_purged_at IS NULL AND passengers_enc IS NOT NULL AND last_departure IS NOT NULL AND last_departure<? AND status IN (\'confirmed\',\'cancelled\') LIMIT 50', cutoff)) {
     try {
-      const names = (await readPassengers(app, b)).map((p) => ({ type: p.type, title: p.title, given_name: p.given_name, family_name: p.family_name, gender: p.gender, born_on: '', supplier_passenger_id: '' }));
+      const names = (await readPassengers(app, b)).map((p) => ({ type: p.type, title: p.title, given_name: p.given_name, family_name: p.family_name, ...(isGuest(p) ? {} : { gender: p.gender, born_on: '' }), supplier_passenger_id: '' }));
       await app.db.run('UPDATE bookings SET passengers_enc=?, pii_purged_at=? WHERE id=?', await encryptSecret(JSON.stringify(names), app.env.ENCRYPTION_KEY, aad(b.id)), t, b.id);
     } catch (e) { console.error('purge failed', b.id, e); }
   }

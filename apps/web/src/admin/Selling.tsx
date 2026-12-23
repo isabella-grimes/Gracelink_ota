@@ -23,7 +23,7 @@ function MarkupFields({ r, set, cur }: { r: Pick<MarkupRule, 'percent' | 'fixed'
     <div class="grid g4">
       <Field label="Percent of fare" hint="0–50"><Num value={r.percent} min={0} max={50} step={0.1} onInput={(v) => set('percent', v)} /></Field>
       <Field label={`Fixed per booking (${cur})`}><Num value={r.fixed} min={0} step={0.5} onInput={(v) => set('fixed', v)} /></Field>
-      <Field label={`Per passenger (${cur})`}><Num value={r.perPassenger} min={0} step={0.5} onInput={(v) => set('perPassenger', v)} /></Field>
+      <Field label={`Per passenger or room (${cur})`}><Num value={r.perPassenger} min={0} step={0.5} onInput={(v) => set('perPassenger', v)} /></Field>
       <Field label={`Minimum markup (${cur})`} hint="0 = none"><Num value={r.minMarkup} min={0} step={1} onInput={(v) => set('minMarkup', v)} /></Field>
       <Field label={`Maximum markup (${cur})`} hint="0 = no cap"><Num value={r.maxMarkup} min={0} step={1} onInput={(v) => set('maxMarkup', v)} /></Field>
     </div>
@@ -41,11 +41,12 @@ function Preview({ s }: { s: SellSetup }) {
   return (
     <div class="card preview">
       <h2>Price check</h2>
-      <p class="muted small">Try a supplier fare to see what the traveller pays with the rules above (unsaved changes included).</p>
+      <p class="muted small">Try a supplier price to see what the traveller pays with the rules above (unsaved changes included).</p>
       <div class="grid g4">
-        <Field label="Supplier fare (all passengers)"><input inputMode="decimal" value={p.fare} onInput={(e) => setP({ ...p, fare: (e.target as HTMLInputElement).value })} /></Field>
+        <Field label="Supplier price (whole booking)"><input inputMode="decimal" value={p.fare} onInput={(e) => setP({ ...p, fare: (e.target as HTMLInputElement).value })} /></Field>
         <Field label="Currency"><Select value={p.currency} onChange={(v) => setP({ ...p, currency: v })} options={['GBP', 'USD', 'EUR', 'SAR']} /></Field>
-        <Field label="Passengers"><Num value={p.passengers} min={1} max={9} onInput={(v) => setP({ ...p, passengers: Math.max(1, Math.min(9, v || 1)) })} /></Field>
+        <Field label="Supplier"><Select value={p.supplier} onChange={(v) => setP({ ...p, supplier: v })} options={[['duffel', 'Duffel'], ['liteapi_flights', 'LiteAPI flights'], ['liteapi_hotels', 'LiteAPI hotels']]} /></Field>
+        <Field label="Passengers (or rooms)"><Num value={p.passengers} min={1} max={9} onInput={(v) => setP({ ...p, passengers: Math.max(1, Math.min(9, v || 1)) })} /></Field>
         <Field label="Cabin"><Select value={p.cabin} onChange={(v) => setP({ ...p, cabin: v })} options={[...CABINS]} /></Field>
         <Field label="Airline (2 letters)"><input class="mono" maxLength={2} value={p.airline} onInput={(e) => setP({ ...p, airline: (e.target as HTMLInputElement).value.toUpperCase() })} /></Field>
         <Field label="From"><input class="mono" maxLength={3} value={p.origin} onInput={(e) => setP({ ...p, origin: (e.target as HTMLInputElement).value.toUpperCase() })} /></Field>
@@ -78,11 +79,10 @@ export function Selling({ tab, user }: { tab?: string; user: User }) {
   const dirty = JSON.stringify(s) !== JSON.stringify(d.setup);
   const set = <K extends keyof SellSetup>(k: K, v: SellSetup[K]) => { setS({ ...s, [k]: v }); setSaved(''); };
   const save = (next = s) => a.run(async () => { const r = await put('/selling', next); setD({ ...d, setup: r.setup }); setS(r.setup); setSaved('Saved.'); });
-  const duffel = d.suppliers.find((x: any) => x.id === 'duffel');
-  const supplierReady = duffel?.connectors.some((c: any) => c.enabled);
+  const supplierReady = d.suppliers.some((x: any) => x.connectors.some((c: any) => c.enabled));
   const checks = [
     { ok: d.stripe.ready, label: 'Card payments set up', href: '#/payments', fix: 'Add your Stripe keys' },
-    { ok: supplierReady, label: 'A booking supplier is connected and enabled', href: '#/suppliers', fix: 'Connect Duffel' },
+    { ok: supplierReady, label: 'A booking supplier is connected and enabled', href: '#/suppliers', fix: 'Connect Duffel or LiteAPI' },
     { ok: !!s.company.address.trim(), label: 'Company address for invoices', href: '#/selling/company', fix: 'Add it' },
     { ok: s.vat.treatment === 'none' || !!s.company.vatNumber.trim(), label: 'VAT number (needed when VAT applies)', href: '#/selling/company', fix: 'Add it' },
   ];
@@ -93,7 +93,7 @@ export function Selling({ tab, user }: { tab?: string; user: User }) {
   return (
     <div>
       <header class="ph">
-        <div><h1>Selling &amp; pricing</h1><p class="muted">Sell flights directly on gracelinktravel.com: travellers pay GraceLink by card, GraceLink books and pays the supplier.</p></div>
+        <div><h1>Selling &amp; pricing</h1><p class="muted">Sell flights and hotels directly on gracelinktravel.com: travellers pay GraceLink by card, GraceLink books and pays the supplier.</p></div>
         <div class="row">{s.enabled ? <Badge tone="ok">Online booking on</Badge> : <Badge>Online booking off</Badge>}{d.stripe.mode === 'test' && <Badge tone="warn">Stripe test mode</Badge>}</div>
       </header>
       <nav class="tabs-a">
@@ -109,7 +109,7 @@ export function Selling({ tab, user }: { tab?: string; user: User }) {
           <div class="card hero-switch">
             <div class="grow">
               <h2>Online booking</h2>
-              <p class="muted">When on, flights from your booking suppliers show a <strong>Book now</strong> button. Travellers enter passenger details, pay by card and get their e-ticket from GraceLink. Affiliate partners keep their own <strong>Book on …</strong> buttons.</p>
+              <p class="muted">When on, flights and hotels from your booking suppliers show a <strong>Book now</strong> button. Travellers enter their details, pay by card and get their e-ticket or hotel confirmation from GraceLink. Affiliate partners keep their own <strong>Book on …</strong> buttons.</p>
             </div>
             <Toggle checked={s.enabled} disabled={!manager || a.busy} onChange={(v) => { const next = { ...s, enabled: v }; setS(next); save(next); }} label={s.enabled ? 'On' : 'Off'} />
           </div>
@@ -135,7 +135,7 @@ export function Selling({ tab, user }: { tab?: string; user: User }) {
           </div>
           <div class="card">
             <div class="row between"><h2>Rules</h2>{manager && <button class="b sm" onClick={() => set('markupRules', [...rules, { id: `rule-${Date.now().toString(36)}`, active: true, label: '', suppliers: [], airlines: [], origins: [], destinations: [], cabins: [], percent: 0, fixed: 0, perPassenger: 0, minMarkup: 0, maxMarkup: 0 }])}>Add rule</button>}</div>
-            <p class="muted small">The first active rule that matches a fare sets its markup. Empty lists match anything.</p>
+            <p class="muted small">The first active rule that matches a fare sets its markup. Empty lists match anything. A rule with airlines, cabins or "From" never matches a hotel; use the supplier <code>LITEAPI_HOTELS</code> for hotel rules. Hotels are never sold below the supplier's suggested price when that is switched on.</p>
             {rules.length === 0 && <p class="muted">No rules yet: every fare uses the default markup.</p>}
             <div class="stack">
               {rules.map((r, i) => {
@@ -308,7 +308,7 @@ export function Suppliers() {
   useEffect(() => { a.run(async () => setD(await get('/selling'))); }, []);
   return (
     <div>
-      <header class="ph"><div><h1>Booking suppliers</h1><p class="muted">Suppliers GraceLink books and tickets through when it sells directly. Affiliate partners (Travelpayouts and others) are under Connectors.</p></div></header>
+      <header class="ph"><div><h1>Booking suppliers</h1><p class="muted">Suppliers GraceLink books flights and hotels through when it sells directly. Affiliate partners (Travelpayouts and others) are under Connectors.</p></div></header>
       <ErrorBox error={a.error} />
       <div class="supplier-grid">
         {(d?.suppliers ?? []).map((s: any) => (
@@ -323,8 +323,8 @@ export function Suppliers() {
                 <a class="conn-row" href={`#/connectors/${c.id}`}><span class="grow">{c.name}</span>{c.enabled ? <Badge tone="ok">enabled</Badge> : <Badge>disabled</Badge>}<HealthBadge status={c.health} /></a>
               ))}</div>
             )}
-            <div class="row">
-              {s.status === 'built_in' && <a class="b primary" href={s.connectors[0] ? `#/connectors/${s.connectors[0].id}` : '#/connectors'}>{s.connectors[0] ? 'Open connector' : 'Set up'}</a>}
+            <div class="row wrap">
+              {s.connectors.length > 1 ? s.connectors.map((c: any) => <a class="b primary" href={`#/connectors/${c.id}`}>{c.category === 'hotels' ? 'Set up hotels' : 'Set up flights'}</a>) : s.status === 'built_in' && <a class="b primary" href={s.connectors[0] ? `#/connectors/${s.connectors[0].id}` : '#/connectors'}>{s.connectors[0] ? 'Open connector' : 'Set up'}</a>}
               <a class="b ghost" href={s.docs} target="_blank" rel="noopener noreferrer">Documentation ↗</a>
             </div>
           </article>

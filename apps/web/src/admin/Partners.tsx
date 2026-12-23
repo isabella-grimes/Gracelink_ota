@@ -160,8 +160,8 @@ export default function Partners({ user, open }: { user: User; open?: string }) 
               <button class="b" disabled={a.busy} onClick={() => fileRef.current?.click()}>Choose file…</button>
             </div>
             <div class="card option">
-              <strong>Selling tickets yourself</strong>
-              <p class="small">Duffel, and later Amadeus and Sabre, are booking suppliers: you sell and issue the ticket instead of sending the traveller to a partner.</p>
+              <strong>Selling it yourself</strong>
+              <p class="small">Duffel (flights) and LiteAPI (flights and hotels) are booking suppliers: you sell and the customer pays you, instead of being sent to a partner.</p>
               <a class="b" href="#/suppliers">Booking suppliers</a>
             </div>
           </div>

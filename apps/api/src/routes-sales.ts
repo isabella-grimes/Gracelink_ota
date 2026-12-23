@@ -13,7 +13,7 @@ import type { AppContext } from './platform';
 import { deleteAppSecret, setAppSecret } from './app-secrets';
 import {
   advanceBooking, attachOrderAndCapture, bookingEvent, CheckoutError, confirmSupplierCancel, getBooking, loadInvoiceDoc, postJournal, quoteSupplierCancel,
-  refundCustomer, refundedSoFar, releaseAuthorization, sendBookingEmail, syncSupplierOrder, type BookingRow,
+  refundCustomer, resolveWithSupplier, refundedSoFar, releaseAuthorization, sendBookingEmail, syncSupplierOrder, type BookingRow,
 } from './booking';
 import { audit, listConnectors, now, setPrivateSetting } from './repo';
 import { decryptSecret } from './security';
@@ -98,10 +98,10 @@ salesRoutes.post('/payments/stripe/test', role('manager'), async (c) => {
 
 salesRoutes.get('/selling', async (c) => {
   const app = c.get('app');
-  const connectors = (await listConnectors(app.db)).filter((r) => r.kind === 'builtin' && r.builtin === 'duffel');
+  const connectors = (await listConnectors(app.db)).filter((r) => r.kind === 'builtin');
   return c.json({
     setup: await getSellSetup(app.db),
-    suppliers: SUPPLIER_CATALOG.map((s) => ({ ...s, connectors: connectors.filter((r) => r.builtin === s.id).map((r) => ({ id: r.id, name: r.name, enabled: !!r.enabled, health: r.health_status, health_message: r.health_message })) })),
+    suppliers: SUPPLIER_CATALOG.map((s) => ({ ...s, connectors: connectors.filter((r) => (s.builtins ?? [s.id]).includes(r.builtin ?? '')).map((r) => ({ id: r.id, name: r.name, category: r.category, enabled: !!r.enabled, health: r.health_status, health_message: r.health_message })) })),
     stripe: await stripeStatus(app),
   });
 });
@@ -121,7 +121,7 @@ salesRoutes.put('/selling', role('manager'), async (c) => {
 
 // ---------------- bookings ----------------
 
-const BOOKING_LIST_COLS = 'id, ref, status, supplier, test_mode, summary, lead_name, email, currency, sell_minor, supplier_minor, markup_minor, fee_minor, supplier_ref, error, created_at, confirmed_at';
+const BOOKING_LIST_COLS = 'id, ref, status, category, supplier, test_mode, summary, lead_name, email, currency, sell_minor, supplier_minor, markup_minor, fee_minor, supplier_ref, error, created_at, confirmed_at';
 
 salesRoutes.get('/bookings', async (c) => {
   const app = c.get('app');
@@ -152,7 +152,7 @@ async function bookingDetail(app: AppContext, b: BookingRow, role: Role) {
       // passport numbers are only ever shown masked; viewers see names only
       passengers = list.map((p) => ({
         type: p.type, name: `${String(p.title || '').toUpperCase()} ${p.given_name} ${p.family_name}`,
-        ...(RANK[role] >= RANK.manager ? { born_on: p.born_on || null, gender: p.gender, passport: p.document ? { number: '••••' + String(p.document.number).slice(-4), country: p.document.issuing_country, expires_on: p.document.expires_on } : null } : {}),
+        ...(RANK[role] >= RANK.manager ? { born_on: p.born_on || null, gender: p.gender ?? null, nationality: p.nationality ?? null, passport: p.document ? { number: '••••' + String(p.document.number).slice(-4), country: p.document.issuing_country, expires_on: p.document.expires_on } : null } : {}),
       }));
     } catch { passengers = []; }
   }
@@ -185,7 +185,7 @@ salesRoutes.post('/bookings/:id/:action', role('manager'), async (c) => {
       case 'sync': result = await syncSupplierOrder(app, b, user); break;
       case 'cancel-quote': result = await quoteSupplierCancel(app, b); break;
       case 'cancel-confirm': {
-        const p = z.object({ quote_id: z.string().regex(/^[A-Za-z0-9_]{1,80}$/) }).safeParse(input);
+        const p = z.object({ quote_id: z.string().regex(/^[A-Za-z0-9_.-]{1,100}$/) }).safeParse(input);
         if (!p.success) return c.json({ error: 'quote_id is required' }, 400);
         result = await confirmSupplierCancel(app, b, p.data.quote_id, user);
         break;
@@ -202,6 +202,7 @@ salesRoutes.post('/bookings/:id/:action', role('manager'), async (c) => {
         result = await attachOrderAndCapture(app, b, p.data.order_id, user);
         break;
       }
+      case 'resolve': result = { message: await resolveWithSupplier(app, b, user) }; break;
       case 'release': await releaseAuthorization(app, b, user); break;
       case 'resend-email':
         if (b.status !== 'confirmed' && b.status !== 'failed') return c.json({ error: 'Only confirmed or failed bookings have an email to resend' }, 400);
@@ -365,16 +366,17 @@ salesRoutes.get('/sales/summary', async (c) => {
   const app = c.get('app');
   const r = range(c, 30);
   const span = [r.fromMs, r.toMs];
-  const [totals, statuses, daily, routes, airlines, suppliers, refunds, started] = await Promise.all([
+  const [totals, statuses, daily, routes, airlines, hotels, suppliers, refunds, started] = await Promise.all([
     app.db.all("SELECT currency, COUNT(*) AS bookings, SUM(passenger_count) AS passengers, SUM(sell_minor) AS sales, SUM(supplier_minor) AS cost, SUM(sell_minor - supplier_minor) AS margin, SUM(vat_minor) AS vat, SUM(COALESCE(fee_minor,0)) AS fees FROM bookings WHERE status IN ('confirmed','cancelled') AND confirmed_at>=? AND confirmed_at<? GROUP BY currency", ...span),
     app.db.all('SELECT status, COUNT(*) AS n FROM bookings WHERE created_at>=? AND created_at<? GROUP BY status', ...span),
     app.db.all("SELECT strftime('%Y-%m-%d', confirmed_at/1000, 'unixepoch') AS day, currency, COUNT(*) AS bookings, SUM(sell_minor) AS sales, SUM(sell_minor - supplier_minor) AS margin FROM bookings WHERE status IN ('confirmed','cancelled') AND confirmed_at>=? AND confirmed_at<? GROUP BY day, currency ORDER BY day", ...span),
-    app.db.all("SELECT json_extract(offer,'$.origin') || '-' || json_extract(offer,'$.destination') AS route, currency, COUNT(*) AS bookings, SUM(sell_minor) AS sales, SUM(sell_minor - supplier_minor) AS margin FROM bookings WHERE status IN ('confirmed','cancelled') AND confirmed_at>=? AND confirmed_at<? GROUP BY route, currency ORDER BY bookings DESC LIMIT 15", ...span),
-    app.db.all("SELECT COALESCE(json_extract(offer,'$.airline_name'), json_extract(offer,'$.airline')) AS airline, currency, COUNT(*) AS bookings, SUM(sell_minor) AS sales FROM bookings WHERE status IN ('confirmed','cancelled') AND confirmed_at>=? AND confirmed_at<? GROUP BY airline, currency ORDER BY bookings DESC LIMIT 15", ...span),
+    app.db.all("SELECT json_extract(offer,'$.origin') || '-' || json_extract(offer,'$.destination') AS route, currency, COUNT(*) AS bookings, SUM(sell_minor) AS sales, SUM(sell_minor - supplier_minor) AS margin FROM bookings WHERE category='flights' AND status IN ('confirmed','cancelled') AND confirmed_at>=? AND confirmed_at<? GROUP BY route, currency ORDER BY bookings DESC LIMIT 15", ...span),
+    app.db.all("SELECT COALESCE(json_extract(offer,'$.airline_name'), json_extract(offer,'$.airline')) AS airline, currency, COUNT(*) AS bookings, SUM(sell_minor) AS sales FROM bookings WHERE category='flights' AND status IN ('confirmed','cancelled') AND confirmed_at>=? AND confirmed_at<? GROUP BY airline, currency ORDER BY bookings DESC LIMIT 15", ...span),
+    app.db.all("SELECT json_extract(offer,'$.hotel_name') AS hotel, currency, COUNT(*) AS bookings, SUM(sell_minor) AS sales, SUM(sell_minor - supplier_minor) AS margin FROM bookings WHERE category='hotels' AND status IN ('confirmed','cancelled') AND confirmed_at>=? AND confirmed_at<? GROUP BY hotel, currency ORDER BY bookings DESC LIMIT 15", ...span),
     app.db.all("SELECT supplier, currency, COUNT(*) AS bookings, SUM(sell_minor) AS sales, SUM(sell_minor - supplier_minor) AS margin FROM bookings WHERE status IN ('confirmed','cancelled') AND confirmed_at>=? AND confirmed_at<? GROUP BY supplier, currency", ...span),
     app.db.all("SELECT currency, COUNT(*) AS n, SUM(amount_minor) AS amount FROM payments WHERE kind='refund' AND status IN ('succeeded','pending') AND created_at>=? AND created_at<? GROUP BY currency", ...span),
     app.db.first<{ n: number }>('SELECT COUNT(*) AS n FROM bookings WHERE created_at>=? AND created_at<?', ...span),
   ]);
   const confirmed = (statuses as { status: string; n: number }[]).filter((s) => s.status === 'confirmed' || s.status === 'cancelled').reduce((a, s) => a + s.n, 0);
-  return c.json({ range: { from: r.from, to: r.to }, totals, statuses, daily, routes, airlines, suppliers, refunds, checkouts: started?.n ?? 0, conversion: started?.n ? confirmed / started.n : null });
+  return c.json({ range: { from: r.from, to: r.to }, totals, statuses, daily, routes, airlines, hotels, suppliers, refunds, checkouts: started?.n ?? 0, conversion: started?.n ? confirmed / started.n : null });
 });

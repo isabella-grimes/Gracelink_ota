@@ -1,0 +1,22 @@
+/** Hotel stays GraceLink sells itself: wording and small pieces shared by results, checkout and booking pages. */
+import type { NormalizedOffer } from '@gracelink/core/schema';
+import { esc, t } from './common';
+
+/** Text for a flight, or its hotel wording ("….h"). */
+export const tc = (category: string | undefined, key: string, vars?: Record<string, string | number>) => t(category === 'hotels' ? `${key}.h` : key, vars);
+
+/** Taxes and fees the hotel collects itself, e.g. "AED 16.50 (Tourism fee)". */
+export function payAtHotel(o: NormalizedOffer): string {
+  if (!o.pay_at_hotel?.length) return '';
+  const lang = document.documentElement.lang === 'ar' ? 'ar-SA-u-nu-latn' : 'en-GB';
+  return t('results.payAtHotel', { amounts: o.pay_at_hotel.slice(0, 4).map((x) => `${new Intl.NumberFormat(lang, { style: 'currency', currency: x.currency }).format(x.amount)} (${x.description})`).join(', ') });
+}
+
+/** "Free cancellation until …" / "Non-refundable" for a hotel stay GraceLink sells itself. */
+export function cancelBadge(o: NormalizedOffer): string {
+  if (o.direct?.refundable === false) return `<span class="badge">${esc(t('results.nonRefundable'))}</span>`;
+  const until = o.direct?.free_cancel_until;
+  if (!until || Date.parse(until) <= Date.now()) return '';
+  const date = new Date(until).toLocaleDateString(document.documentElement.lang === 'ar' ? 'ar-SA-u-ca-gregory-nu-latn' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+  return `<span class="badge ok">${esc(t('results.freeCancel', { date }))}</span>`;
+}

@@ -15,7 +15,9 @@ export interface DirectOfferPublic {
   documents_required: boolean;
   refundable?: boolean;
   changeable?: boolean;
-  /** passenger types the supplier priced, in order: adult | child | infant_without_seat */
+  /** hotels: cancelling is free until then (ISO time) */
+  free_cancel_until?: string;
+  /** passenger types the supplier priced, in order: adult | child | infant_without_seat; for hotels one "guest" per room */
   passenger_types: string[];
   test_mode: boolean;
 }
@@ -30,6 +32,8 @@ export interface DirectOfferPrivate {
   supplier_passenger_ids: string[];
   markup_minor: number;
   rule_id?: string;
+  /** the supplier's lowest allowed public selling price */
+  min_sell_minor?: number;
 }
 
 // ---------------- traveller input ----------------
@@ -44,6 +48,8 @@ export const PassengerInputSchema = z.object({
   family_name: z.string().trim().regex(NAME, 'Use the Latin letters exactly as in the passport'),
   gender: z.enum(['m', 'f']),
   born_on: isoDate,
+  /** ISO 3166-1 alpha-2, when the supplier needs it */
+  nationality: z.string().regex(/^[A-Z]{2}$/, 'Two-letter country code').optional(),
   document: z.object({
     type: z.literal('passport').default('passport'),
     number: z.string().trim().regex(/^[A-Z0-9]{5,20}$/i, 'Passport number: 5–20 letters or digits').transform((s) => s.toUpperCase()),
@@ -52,6 +58,15 @@ export const PassengerInputSchema = z.object({
   }).optional(),
 });
 export type PassengerInput = z.infer<typeof PassengerInputSchema>;
+
+/** Hotels: the lead guest of one room. */
+export const GuestInputSchema = PassengerInputSchema.pick({ title: true, given_name: true, family_name: true }).extend({ type: z.literal('guest') });
+export type GuestInput = z.infer<typeof GuestInputSchema>;
+
+/** Who travels: passengers on a flight, or one lead guest per hotel room. */
+export const TravellerInputSchema = z.discriminatedUnion('type', [PassengerInputSchema.extend({ type: z.literal('adult') }), PassengerInputSchema.extend({ type: z.literal('child') }), PassengerInputSchema.extend({ type: z.literal('infant_without_seat') }), GuestInputSchema]);
+export type TravellerInput = z.infer<typeof TravellerInputSchema>;
+export const isGuest = <T extends { type: string }>(p: T): p is Extract<T, { type: 'guest' }> => p.type === 'guest';
 
 export const ContactInputSchema = z.object({
   email: z.string().trim().toLowerCase().email().max(200),
