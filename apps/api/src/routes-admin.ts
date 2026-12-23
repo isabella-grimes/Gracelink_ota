@@ -1,4 +1,5 @@
 /** Admin API. Session cookie + CSRF header + role checks on every route. */
+import { fitPreview } from './preview';
 import { Hono, type Context, type Next } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { z } from 'zod';
@@ -393,7 +394,9 @@ adminRoutes.post('/connectors/test', role('manager'), async (c) => {
       const raw = await adapter.search(q, ctx);
       const n = adapter.normalize(raw, q);
       const previews = adapter instanceof GenericConnector ? (raw.payloads as ParsedResponse[]).map((pp) => ({ format: pp.format, data: pp.preview })) : raw.payloads.map((pp) => ({ format: 'json', data: pp }));
-      result = { ok: true, offers: n.offers.slice(0, 50), offerCount: n.offers.length, warnings: n.warnings, providerError: n.providerError, previews: JSON.parse(maskText(JSON.stringify(previews).slice(0, 600_000), secrets) || '[]') };
+      const fitted = previews.map((pp) => fitPreview(pp.data, Math.floor(600_000 / previews.length)));
+      const small = previews.map((pp, i) => ({ format: pp.format, data: fitted[i].data }));
+      result = { ok: true, offers: n.offers.slice(0, 50), offerCount: n.offers.length, warnings: n.warnings, providerError: n.providerError, previews: JSON.parse(maskText(JSON.stringify(small), secrets) || '[]'), previewCut: fitted.some((f) => f.cut) };
       // booking suppliers (Duffel, LiteAPI) sell on GraceLink checkout, so there is no partner link to build
       if (isBookingSupplier(adapter)) result.bookedOnCheckout = true;
       else if (n.offers[0]) {

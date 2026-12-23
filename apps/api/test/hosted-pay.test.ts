@@ -7,6 +7,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp, scheduled } from '../src/app';
 import { bookingHousekeeping } from '../src/booking';
 import { MemoryCache, type AppContext, type Env } from '../src/platform';
+import { fitPreview } from '../src/preview';
 import { deviceOf, isBot, maskIp } from '../src/visitor';
 import { NodeDb } from '../dev/node-db';
 import { createBookingMock } from '../dev/mock-booking';
@@ -21,13 +22,18 @@ const flush = async () => { while (pending.length) await Promise.all(pending.spl
 const KEY = 'sand_test_key_123456', PK = 'pk_test_LiteApiMockPublishable123';
 const mock = createBookingMock({ base: 'https://mock.test', liteApiKey: KEY, stripeKey: 'sk_test_unused000000' });
 const lite = mock.liteapi;
-let slow: Promise<void> | null = null;
+let slow: Promise<void> | null = null, bulky = false;
 globalThis.fetch = vi.fn(async (input: any, init: any = {}) => {
   const u = new URL(typeof input === 'string' ? input : input.url);
   if (u.hostname === 'cloudflare-dns.com') return new Response(JSON.stringify({ Answer: u.searchParams.get('type') === 'A' ? [{ type: 1, data: '93.184.216.34' }] : [] }), { headers: { 'content-type': 'application/json' } });
   if (u.hostname === 'slow.example') { await slow; return new Response(JSON.stringify({ items: [] }), { headers: { 'content-type': 'application/json' } }); }
   if (!/^(api|book)\.liteapi\.travel$/.test(u.hostname)) throw new Error(`unexpected host ${u.hostname}`);
-  return (await mock.handle(new Request('https://mock.test/liteapi' + u.pathname + u.search, { method: init.method, headers: init.headers, body: init.body })))!;
+  const res = (await mock.handle(new Request('https://mock.test/liteapi' + u.pathname + u.search, { method: init.method, headers: init.headers, body: init.body })))!;
+  if (!bulky || !u.pathname.endsWith('/flights/rates')) return res;
+  // like a real busy route: several megabytes
+  const j = (await res.json()) as any;
+  const all = j.data.flatMap((d: any) => d.journeys);
+  return new Response(JSON.stringify({ ...j, data: [{ journeys: Array.from({ length: 400 }, (_, i) => ({ ...all[i % all.length], padding: 'x'.repeat(25_000) })) }] }), { headers: { 'content-type': 'application/json' } });
 }) as typeof fetch;
 
 const UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.0 Mobile/15E148 Safari/604.1';
@@ -216,6 +222,31 @@ describe('flight paid to LiteAPI', () => {
     expect((await row(x.ref)).commission_minor).toBeNull();
     expect(await journal((await row(x.ref)).id)).toEqual([]);
     lite.flightFee = 0;
+  });
+});
+
+describe('very long answers', () => {
+  it('can be tested in the admin and are searched in full', async () => {
+    bulky = true;
+    try {
+      const definition = (await call('GET', '/api/admin/connectors')).json.connectors.find((c: any) => c.id === 'liteapi_flights_main').definition;
+      const t = await call('POST', '/api/admin/connectors/test', { kind: 'builtin', builtin: 'liteapi_flights', connectorId: 'liteapi_flights_main', definition });
+      expect(t.json.error).toBeUndefined();
+      expect(t.json).toMatchObject({ ok: true, previewCut: true });
+      expect(t.json.exchanges[0].bytes).toBeGreaterThan(8_000_000);
+      expect(t.json.offerCount).toBeGreaterThan(20);
+      expect(t.json.previews[0].data.journeys.length).toBeGreaterThan(0);
+      expect(JSON.stringify(t.json.previews).length).toBeLessThan(610_000);
+    } finally { bulky = false; }
+  });
+
+  it('are shortened without breaking them', () => {
+    const small = { a: [1, 2, 3] };
+    expect(fitPreview(small, 100)).toEqual({ data: small, cut: false });
+    const big = fitPreview({ list: Array.from({ length: 5000 }, (_, i) => ({ id: i, text: 'y'.repeat(200) })) }, 50_000);
+    expect(big.cut).toBe(true);
+    expect(big.data!.list[0]).toEqual({ id: 0, text: 'y'.repeat(200) });
+    expect(fitPreview({ s: Object.fromEntries(Array.from({ length: 900 }, (_, i) => ['k' + i, 'z'.repeat(80)])) }, 1000)).toEqual({ data: null, cut: true });
   });
 });
 

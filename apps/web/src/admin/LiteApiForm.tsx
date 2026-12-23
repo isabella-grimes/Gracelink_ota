@@ -110,7 +110,7 @@ export default function LiteApiForm({ conn, user, onSaved }: { conn: any; meta: 
         <h3>Limits</h3>
         <div class="grid g4">
           {hotels && <Field label="LiteAPI search time, seconds" hint="LiteAPI answers with the rates it has by then"><Num value={cfg.supplierTimeoutSec} min={2} max={25} onInput={(v) => set({ supplierTimeoutSec: v })} /></Field>}
-          <Field label="Search timeout, ms" hint={hotels ? 'Must be higher than the search time' : undefined}><Num value={cfg.timeoutMs} min={3000} max={30000} onInput={(v) => set({ timeoutMs: v })} /></Field>
+          <Field label="Search timeout, ms" hint={hotels ? 'Must be higher than the search time' : 'Live flight searches can take over 11 seconds'}><Num value={cfg.timeoutMs} min={3000} max={30000} onInput={(v) => set({ timeoutMs: v })} /></Field>
           <Field label="Cache seconds" hint="Prices are re-checked at checkout either way"><Num value={cfg.cacheSeconds} min={0} max={1200} onInput={(v) => set({ cacheSeconds: v })} /></Field>
           <Field label="Priority"><Num value={cfg.priority} min={0} max={100} onInput={(v) => set({ priority: v })} /></Field>
           <Field label="Rate limit (requests / seconds)"><div class="row"><Num value={cfg.rateLimit.requests} min={1} onInput={(v) => set({ rateLimit: { ...cfg.rateLimit, requests: v } })} /><span>/</span><Num value={cfg.rateLimit.perSeconds} min={1} onInput={(v) => set({ rateLimit: { ...cfg.rateLimit, perSeconds: v } })} /></div></Field>

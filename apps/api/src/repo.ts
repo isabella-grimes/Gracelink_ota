@@ -22,7 +22,7 @@ export const SettingsSchema = z.object({
   searchCacheSeconds: z.number().int().min(0).max(86400).default(600),
   providerOrdering: z.enum(['price', 'priority']).default('price'),
   maxResults: z.number().int().min(10).max(1000).default(300),
-  globalTimeoutMs: z.number().int().min(1000).max(30000).default(12000),
+  globalTimeoutMs: z.number().int().min(1000).max(30000).default(26000),
   logRetentionDays: z.number().int().min(1).max(365).default(30),
   logResponseBodies: z.boolean().default(true),
   /** days visitors' IP addresses and locations are kept; 0 = not logged at all */
@@ -316,6 +316,6 @@ export function postbackConfig(row: ConnectorRow) {
 export function adapterLimits(adapter: ProviderAdapter): { maxBytes: number; retries: number } {
   if (adapter instanceof GenericConnector) return { maxBytes: adapter.def.limits.maxResponseBytes, retries: adapter.def.limits.retries };
   // booking suppliers: never retry (an order or cancellation must not be sent twice); offer lists can be large
-  if (isBookingSupplier(adapter)) return { maxBytes: 8_000_000, retries: 0 };
+  if (isBookingSupplier(adapter)) return { maxBytes: 20_000_000, retries: 0 };
   return { maxBytes: 3_000_000, retries: 1 };
 }

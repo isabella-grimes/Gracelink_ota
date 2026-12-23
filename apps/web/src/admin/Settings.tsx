@@ -43,7 +43,7 @@ export default function Settings({ user }: { user: User }) {
           <Field label="Provider ordering" hint="How offers are ordered before the traveller picks a sort, and which provider wins a duplicate"><Select value={s.providerOrdering} options={[['price', 'Cheapest first'], ['priority', 'Connector priority first']]} onChange={(v) => set({ providerOrdering: v })} /></Field>
           <Field label="Max results per search"><Num value={s.maxResults} min={10} max={1000} onInput={(v) => set({ maxResults: v })} /></Field>
           <Field label="Search cache (seconds)" hint="Merged results of identical searches"><Num value={s.searchCacheSeconds} min={0} max={86400} onInput={(v) => set({ searchCacheSeconds: v })} /></Field>
-          <Field label="Overall search timeout (ms)" hint="Slower providers are skipped"><Num value={s.globalTimeoutMs} min={1000} max={30000} onInput={(v) => set({ globalTimeoutMs: v })} /></Field>
+          <Field label="Overall search timeout (ms)" hint="Slower providers are skipped. Results show as each one answers, so a high limit does not slow the others"><Num value={s.globalTimeoutMs} min={1000} max={30000} onInput={(v) => set({ globalTimeoutMs: v })} /></Field>
         </div>
         <h2>Protection and logs</h2>
         <div class="grid g4">

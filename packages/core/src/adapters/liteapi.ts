@@ -87,7 +87,8 @@ export interface LiteApiHotelsConfig extends CommonConfig {
 export const LITEAPI_FLIGHTS_DEFAULTS: LiteApiFlightsConfig = {
   name: 'LiteAPI flights', sellerName: 'GraceLink Travel', paymentMethod: 'ACC_CREDIT_CARD', publishableKey: '', marginPercent: null, fallbackCurrency: 'GBP',
   maxStops: 2, offerLimit: 60, pointOfSale: 'GB', childAge: 7, infantAge: 1, prebookMode: 'auto',
-  timeoutMs: 11000, cacheSeconds: 300, priority: 68, rateLimit: { requests: 300, perSeconds: 60 },
+  timeoutMs: 25000, // live searches have been seen to take from 1.5 to over 11 seconds
+  cacheSeconds: 300, priority: 68, rateLimit: { requests: 300, perSeconds: 60 },
 };
 
 export const LITEAPI_HOTELS_DEFAULTS: LiteApiHotelsConfig = {
