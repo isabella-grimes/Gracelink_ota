@@ -27,6 +27,8 @@ export interface InvoiceDoc {
   supplier_ref?: string; // airline booking reference (PNR)
   /** the invoice a credit note corrects */
   credits?: string;
+  /** a credit note whose refund failed: the number stays used, the document no longer counts */
+  voided_on?: string;
   lines: InvoiceLine[];
   total: number;
   vat_total: number;
@@ -74,7 +76,7 @@ th{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#5d6578}td
 .totals{margin-left:auto;width:320px;margin-top:14px}.totals div{display:flex;justify-content:space-between;padding:5px 0}
 .totals .grand{border-top:2px solid #0e1735;font-weight:800;font-size:17px;padding-top:9px}
 .tag{display:inline-block;padding:3px 10px;border-radius:99px;background:#e9f6ee;color:#156b3f;font-weight:700;font-size:12px}
-.tag.cn{background:#fdf0e6;color:#8a4b12}
+.tag.cn{background:#fdf0e6;color:#8a4b12}.tag.void{background:#fde8e8;color:#9b1c1c}
 footer{margin-top:30px;border-top:1px solid #e6e8ef;padding-top:14px}
 .print{text-align:center;color:#5d6578;font-size:12px;margin:0 0 24px}
 @media print{body{background:#fff}.doc{box-shadow:none;margin:0;padding:0;max-width:none}.print{display:none}}
@@ -89,7 +91,7 @@ footer{margin-top:30px;border-top:1px solid #e6e8ef;padding-top:14px}
   <div style="text-align:right"><h1>${esc(title)}</h1>
     <div><strong>${esc(d.number)}</strong></div><div class="muted">Issued ${esc(d.issued_on)}</div>
     ${d.credits ? `<div class="muted">Corrects invoice ${esc(d.credits)}</div>` : ''}
-    <div style="margin-top:8px">${d.kind === 'credit_note' ? '<span class="tag cn">Credit note</span>' : d.paid ? '<span class="tag">Paid</span>' : ''}</div>
+    <div style="margin-top:8px">${d.voided_on ? `<span class="tag void">VOID since ${esc(d.voided_on)}: the refund failed</span>` : d.kind === 'credit_note' ? '<span class="tag cn">Credit note</span>' : d.paid ? '<span class="tag">Paid</span>' : ''}</div>
   </div>
 </header>
 <section class="grid">

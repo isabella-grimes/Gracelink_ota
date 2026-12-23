@@ -262,11 +262,18 @@ export function Payments({ user }: { user: User }) {
       <div class="grid g2">
         <div class="card">
           <h2>1. Secret key</h2>
-          <p class="muted small">Stripe Dashboard → Developers → API keys. Use a <span class="mono">sk_test_…</span> key until you are ready to take real payments.</p>
+          <p class="muted small">Use a limited key, which starts with <span class="mono">rk_</span>. If it ever leaks, it can do far less harm than a full-access <span class="mono">sk_</span> key.</p>
+          <ol class="small" style="padding-inline-start:1.2rem">
+            <li>In Stripe, open <a href="https://dashboard.stripe.com/apikeys" target="_blank" rel="noopener">API keys</a>. Start in a sandbox or test mode until you are ready for real payments.</li>
+            <li>Create a secret key with custom permissions, and give it only these:
+              <ul style="padding-inline-start:1.2rem">{(d.permissions as string[]).map((p) => <li><strong>{p}</strong></li>)}</ul></li>
+            <li>Paste the key here, save, then press <strong>Test Stripe</strong> below. It tells you if a permission is missing.</li>
+          </ol>
+          {st.fullAccess && <div class="warn-box" style="margin-bottom:.6rem">The saved key has full access to your Stripe account. It works, but a limited key is safer: create one, save it here, then delete the old key in Stripe.</div>}
           {st.secretKey ? <p>Saved: <span class="mono">{st.secretKey}</span></p> : <p class="muted">Not set</p>}
           {admin && (
             <div class="row">
-              <input class="grow mono" type="password" autocomplete="off" placeholder={st.secretKey ? 'Replace key' : 'sk_test_… or sk_live_…'} value={keys.secretKey} onInput={(e) => setKeys({ ...keys, secretKey: (e.target as HTMLInputElement).value })} />
+              <input class="grow mono" type="password" autocomplete="off" placeholder={st.secretKey ? 'Replace key' : 'rk_test_… or rk_live_…'} value={keys.secretKey} onInput={(e) => setKeys({ ...keys, secretKey: (e.target as HTMLInputElement).value })} />
               <button class="b primary" disabled={!keys.secretKey || a.busy} onClick={() => a.run(async () => { const r = await put('/payments/stripe', { secretKey: keys.secretKey }); setD({ ...d, stripe: r.stripe }); setKeys({ ...keys, secretKey: '' }); })}>Save</button>
               {st.secretKey && <button class="b ghost danger" disabled={a.busy} onClick={() => confirm('Remove the Stripe secret key? Online booking stops taking payments.') && a.run(async () => { const r = await del('/payments/stripe/secretKey'); setD({ ...d, stripe: r.stripe }); })}>Remove</button>}
             </div>
@@ -276,7 +283,7 @@ export function Payments({ user }: { user: User }) {
           <h2>2. Webhook</h2>
           <p class="muted small">Stripe Dashboard → Developers → Webhooks → Add endpoint. Paste this URL and select these events, then copy the signing secret here.</p>
           <div class="row"><code class="grow copyable">{d.webhookUrl}</code><button class="b ghost sm" onClick={() => copy(d.webhookUrl)}>Copy</button></div>
-          <ul class="mono small">{(d.events as string[]).map((e) => <li>{e}</li>)}</ul>
+          <ul class="mono small" style="padding-inline-start:1.2rem;overflow-wrap:anywhere">{(d.events as string[]).map((e) => <li>{e}</li>)}</ul>
           {st.webhookSecret ? <p>Signing secret saved: <span class="mono">{st.webhookSecret}</span></p> : <p class="muted">Signing secret not set</p>}
           {admin && (
             <div class="row">

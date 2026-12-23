@@ -5,8 +5,9 @@ import { z } from 'zod';
 import type { AppContext } from './platform';
 import { getAppSecret } from './app-secrets';
 import {
-  advanceBooking, BookInput, bookingEvent, checkAccess, CheckoutError, completeHosted, getBooking, getBookingByRef, loadInvoiceDoc, moveBooking, publicBooking, quoteOffer, startCheckout,
+  advanceBooking, applyStripeRefund, BookInput, checkAccess, CheckoutError, completeHosted, getBooking, getBookingByRef, loadInvoiceDoc, moveBooking, publicBooking, quoteOffer, startCheckout,
 } from './booking';
+import { applyStripeDispute } from './disputes';
 import { now } from './repo';
 import { rateLimitAllow } from './search';
 import { hashIp } from './security';
@@ -144,11 +145,15 @@ checkoutRoutes.post('/payments/stripe/webhook', async (c) => {
       break;
     }
     default:
-      // refunds settle later: keep their status up to date
-      if (obj.object === 'refund' && typeof obj.id === 'string') {
-        const st = obj.status === 'succeeded' ? 'succeeded' : obj.status === 'failed' || obj.status === 'canceled' ? 'failed' : 'pending';
-        const r = await app.db.run("UPDATE payments SET status=?, updated_at=? WHERE provider_ref=? AND kind='refund'", st, now(), obj.id);
-        if (r.changes && bookingId) await bookingEvent(app, bookingId, 'stripe', 'payment', `Refund ${obj.id} is ${obj.status}`);
+      try {
+        // refunds made here or in the Stripe dashboard, settled or failed; and card disputes
+        if (obj.object === 'refund' && typeof obj.id === 'string') await applyStripeRefund(app, obj);
+        else if (obj.object === 'dispute') await applyStripeDispute(app, obj, Number.isSafeInteger(evt.created) ? evt.created : Math.floor(now() / 1000), evt.livemode !== false);
+      } catch (e) {
+        // not recorded: forget the event, so Stripe's retry is handled again
+        console.error('stripe event failed', evt.type, e);
+        await app.db.run('DELETE FROM webhook_events WHERE id=?', `stripe:${evt.id}`.slice(0, 120));
+        return c.json({ error: 'Try again' }, 500);
       }
   }
   return c.json({ ok: true });

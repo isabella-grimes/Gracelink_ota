@@ -644,8 +644,8 @@ export async function issueInvoice(app: AppContext, b: BookingRow, setup: SellSe
 }
 
 export async function loadInvoiceDoc(app: AppContext, id: string): Promise<InvoiceDoc | null> {
-  const r = await app.db.first<{ number: string; doc: string }>('SELECT number, doc FROM invoices WHERE id=?', id);
-  return r ? { ...(JSON.parse(r.doc) as InvoiceDoc), number: r.number } : null;
+  const r = await app.db.first<{ number: string; doc: string; voided_at: number | null }>('SELECT number, doc, voided_at FROM invoices WHERE id=?', id);
+  return r ? { ...(JSON.parse(r.doc) as InvoiceDoc), number: r.number, ...(r.voided_at ? { voided_on: new Date(r.voided_at).toISOString().slice(0, 10) } : {}) } : null;
 }
 
 // ---------------- refunds and cancellations (admin) ----------------
@@ -655,39 +655,121 @@ export async function refundedSoFar(app: AppContext, bookingId: string): Promise
   return r?.s ?? 0;
 }
 
-/** Refund the customer (part or all of the captured amount), with a credit note and journal entry. */
-export async function refundCustomer(app: AppContext, b: BookingRow, amount: number, reason: string, user: { id: string; email: string }): Promise<{ refund_id: string; credit_note: string }> {
+/** Refund the customer (part or all of the captured amount), with a credit note and journal entry. `seen`: the refunds the staff member's screen showed. */
+export async function refundCustomer(app: AppContext, b: BookingRow, amount: number, reason: string, user: { id: string; email: string }, seen?: number): Promise<{ refund_id: string; credit_note: string }> {
   if (b.pay_mode === 'supplier') throw new CheckoutError('The customer paid LiteAPI, not GraceLink: cancelling with the supplier refunds the card. For anything else, contact LiteAPI support.');
   if (b.status !== 'confirmed' && b.status !== 'cancelled' && b.status !== 'needs_attention') throw new CheckoutError('Only paid bookings can be refunded');
   const charge = await app.db.first<{ status: string }>("SELECT status FROM payments WHERE booking_id=? AND kind='charge'", b.id);
   if (charge?.status !== 'captured') throw new CheckoutError('This booking has no captured payment to refund');
   const done = await refundedSoFar(app, b.id);
+  if (seen !== undefined && seen !== done) throw new CheckoutError('A refund was recorded on this booking since you opened it. Reload the page before refunding again.', 409, 'stale');
   if (!Number.isSafeInteger(amount) || amount <= 0 || amount > b.sell_minor - done) throw new CheckoutError(`Refund must be between 0.01 and ${fromMinor(b.sell_minor - done, b.currency)} ${b.currency}`);
   const n = (await app.db.first<{ c: number }>("SELECT COUNT(*) AS c FROM payments WHERE booking_id=? AND kind='refund'", b.id))!.c + 1;
-  const refund = await stripe<{ id: string; status: string }>(app, 'POST', '/v1/refunds', { payment_intent: b.stripe_payment_intent, amount, reason: 'requested_by_customer', metadata: { booking_id: b.id, ref: b.ref } }, `refund-${b.id}-${n}-${amount}`);
+  let refund: StripeRefund;
+  try {
+    // the metadata lets the webhook finish the bookkeeping if this request dies half way
+    refund = await stripe<StripeRefund>(app, 'POST', '/v1/refunds', { payment_intent: b.stripe_payment_intent, amount, reason: 'requested_by_customer', metadata: { booking_id: b.id, ref: b.ref, note: reason.slice(0, 300), by: user.id } }, `refund-${b.id}-${n}-${amount}`);
+  } catch (e) {
+    if (e instanceof StripeUnknownError) throw new CheckoutError('Stripe did not answer, so the refund may or may not have been made. Wait a minute and reload this booking before trying again.', 503, 'unknown');
+    throw e;
+  }
   // a double-click sends the same idempotency key: Stripe returns the same refund, recorded once
-  const again = await app.db.first<{ id: string }>('SELECT id FROM payments WHERE provider_ref=?', refund.id);
-  if (again) throw new CheckoutError('This refund was already recorded', 409, 'duplicate');
-  await app.db.run('INSERT INTO payments(id,booking_id,provider,kind,status,amount_minor,currency,provider_ref,reason,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
-    shortId('pay'), b.id, 'stripe', 'refund', refund.status === 'succeeded' ? 'succeeded' : refund.status === 'failed' ? 'failed' : 'pending', amount, b.currency, refund.id, reason.slice(0, 300), user.email, now(), now());
+  const { credit_note } = await recordRefund(app, b, { ...refund, amount }, reason, user);
+  if (!credit_note) throw new CheckoutError('Stripe could not make this refund. Nothing was returned to the customer.', 409, 'refund_failed');
+  await app.db.run("UPDATE payments SET handled_at=? WHERE booking_id=? AND kind='refund' AND status='failed' AND handled_at IS NULL", now(), b.id);
+  return { refund_id: refund.id, credit_note };
+}
+
+export interface StripeRefund { id: string; status: string | null; amount: number; currency?: string; payment_intent?: string | null; metadata?: Record<string, string> }
+
+const STRIPE_REFUND_ID = /^[a-z]{2,6}_[A-Za-z0-9_]{4,80}$/;
+const refundState = (s: string | null | undefined) => (s === 'succeeded' ? 'succeeded' : s === 'failed' || s === 'canceled' ? 'failed' : 'pending');
+
+/**
+ * Put a Stripe refund in the books: payment row, credit note, journal entry. Every step is keyed on the
+ * refund id, so the admin action, the webhook and the scheduled job can all run it, in any order, and it
+ * is recorded once. A refund that already failed gets no credit note.
+ */
+async function recordRefund(app: AppContext, b: BookingRow, r: StripeRefund, reason: string, by: { id: string; email: string }): Promise<{ credit_note: string | null }> {
+  if (!(await app.db.first("SELECT id FROM payments WHERE provider_ref=? AND kind='refund'", r.id))) {
+    await app.db.run('INSERT OR IGNORE INTO payments(id,booking_id,provider,kind,status,amount_minor,currency,provider_ref,reason,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+      `pay_${r.id}`, b.id, 'stripe', 'refund', refundState(r.status), r.amount, b.currency, r.id, reason.slice(0, 300), by.email, now(), now());
+  }
+  const row = await app.db.first<{ status: string }>("SELECT status FROM payments WHERE provider_ref=? AND kind='refund'", r.id);
+  const booked = await app.db.first<{ number: string }>('SELECT i.number FROM journal_entries j JOIN invoices i ON i.id=j.invoice_id WHERE j.source_key=?', `refund:${r.id}`);
+  if (booked) return { credit_note: booked.number };
+  if (row?.status === 'failed') return { credit_note: null };
+
   const setup = await getSellSetup(app.db);
   const date = new Date().toISOString().slice(0, 10);
-  const vatBack = b.sell_minor > 0 ? Math.round((b.vat_minor * amount) / b.sell_minor) : 0;
+  const vatBack = b.sell_minor > 0 ? Math.round((b.vat_minor * r.amount) / b.sell_minor) : 0;
   const inv = await app.db.first<{ id: string; number: string }>("SELECT id, number FROM invoices WHERE booking_id=? AND kind='invoice'", b.id);
   const shownVat = setup.vat.showOnInvoice ? vatBack : 0;
   const doc: InvoiceDoc = {
     kind: 'credit_note', number: '', issued_on: date, currency: b.currency, company: setup.company,
     customer: { name: b.lead_name, email: b.email, phone: b.phone }, booking_ref: b.ref, supplier_ref: b.supplier_ref ?? undefined, credits: inv?.number,
-    lines: [{ description: `Refund: ${reason || b.summary}`, quantity: 1, amount, vat: shownVat, ...(shownVat ? { vat_rate: setup.vat.rate } : {}) }],
-    total: amount, vat_total: shownVat, paid: { method: 'refund to card', amount, on: date },
+    lines: [{ description: `Refund: ${reason || b.summary}`, quantity: 1, amount: r.amount, vat: shownVat, ...(shownVat ? { vat_rate: setup.vat.rate } : {}) }],
+    total: r.amount, vat_total: shownVat, paid: { method: 'refund to card', amount: r.amount, on: date },
     vat_note: setup.vat.note || undefined, footer: setup.invoices.footer || undefined,
   };
   checkInvoice(doc);
-  const cnId = shortId('inv');
-  const number = await nextNumberedInsert(app, 'credit_note', setup.invoices.creditPrefix, date, { id: cnId, booking_id: b.id, credits_id: inv?.id ?? null, currency: b.currency, total: amount, vat: shownVat, name: b.lead_name, email: b.email, doc, by: user.email });
-  await postJournal(app, refundEntry(date, amount, vatBack, b.currency, { booking_id: b.id, invoice_id: cnId, memo: `Refund ${b.ref}` }), `refund:${refund.id}`, user.id);
-  await bookingEvent(app, b.id, user.email, 'payment', `Refunded ${fromMinor(amount, b.currency)} ${b.currency} (credit note ${number})`, { refund_id: refund.id });
-  return { refund_id: refund.id, credit_note: number };
+  const cnId = `inv_${r.id}`;
+  const existing = () => app.db.first<{ number: string }>('SELECT number FROM invoices WHERE id=?', cnId);
+  let number = (await existing())?.number;
+  if (!number) {
+    try {
+      number = await nextNumberedInsert(app, 'credit_note', setup.invoices.creditPrefix, date, { id: cnId, booking_id: b.id, credits_id: inv?.id ?? null, currency: b.currency, total: r.amount, vat: shownVat, name: b.lead_name, email: b.email, doc, by: by.email });
+    } catch (e) {
+      number = (await existing())?.number; // another worker issued it
+      if (!number) throw e;
+    }
+  }
+  const posted = await postJournal(app, refundEntry(date, r.amount, vatBack, b.currency, { booking_id: b.id, invoice_id: cnId, memo: `Refund ${b.ref}` }), `refund:${r.id}`, by.id);
+  if (posted) await bookingEvent(app, b.id, by.email, 'payment', `Refunded ${fromMinor(r.amount, b.currency)} ${b.currency} (credit note ${number})`, { refund_id: r.id });
+  return { credit_note: number };
+}
+
+/** The refund did not reach the customer: mark its credit note void and reverse its journal entry (once). */
+async function undoRefund(app: AppContext, b: BookingRow, refundId: string) {
+  const je = await app.db.first<{ id: string; invoice_id: string | null }>('SELECT id, invoice_id FROM journal_entries WHERE source_key=?', `refund:${refundId}`);
+  await app.db.run("UPDATE invoices SET voided_at=? WHERE id IN (?,?) AND kind='credit_note' AND voided_at IS NULL", now(), `inv_${refundId}`, je?.invoice_id ?? '');
+  if (!je) return;
+  const lines = await app.db.all<{ account: string; debit: number; credit: number; currency: string }>('SELECT account, debit, credit, currency FROM journal_lines WHERE entry_id=? ORDER BY line', je.id);
+  await postJournal(app, {
+    date: new Date().toISOString().slice(0, 10), kind: 'refund', memo: `Refund failed ${b.ref}`, booking_id: b.id, invoice_id: je.invoice_id ?? undefined,
+    lines: lines.map((l) => ({ account: l.account, debit: l.credit, credit: l.debit, currency: l.currency, memo: 'Refund failed' })),
+  }, `refund_failed:${refundId}`, 'system', je.id);
+}
+
+/**
+ * A refund event from Stripe: made here, or by hand in the Stripe dashboard, or an older one that
+ * settled or failed. Events may arrive more than once and out of order.
+ */
+export async function applyStripeRefund(app: AppContext, r: StripeRefund): Promise<void> {
+  if (!STRIPE_REFUND_ID.test(r.id) || !Number.isSafeInteger(r.amount) || r.amount <= 0) return;
+  const known = await app.db.first<{ booking_id: string; status: string }>("SELECT booking_id, status FROM payments WHERE provider_ref=? AND kind='refund'", r.id);
+  const b = known ? await getBooking(app, known.booking_id)
+    : typeof r.payment_intent === 'string' ? await app.db.first<BookingRow>('SELECT * FROM bookings WHERE stripe_payment_intent=?', r.payment_intent) : null;
+  if (!b) return; // a Stripe payment that is not a booking here
+  if (!known) {
+    // Stripe also reports a released card hold as a refund: only money that was really taken can be refunded
+    const charge = await app.db.first<{ status: string }>("SELECT status FROM payments WHERE booking_id=? AND kind='charge'", b.id);
+    if (charge?.status !== 'captured') return;
+    if (String(r.currency).toUpperCase() !== b.currency) {
+      await bookingEvent(app, b.id, 'stripe', 'payment', `Refund ${r.id} is in ${String(r.currency).toUpperCase().slice(0, 3)}, not ${b.currency}: record it by hand under Accounting`);
+      return;
+    }
+  }
+  const state = refundState(r.status);
+  const ours = r.metadata?.booking_id === b.id;
+  const staff = ours && r.metadata?.by ? await app.db.first<{ id: string; email: string }>('SELECT id, email FROM users WHERE id=?', r.metadata.by) : null;
+  await recordRefund(app, b, r, (ours && r.metadata?.note) || 'Refunded in the Stripe dashboard', staff ?? { id: 'stripe', email: 'stripe' });
+  // "failed" is final; a late "pending" never undoes "succeeded"
+  const moved = await app.db.run("UPDATE payments SET status=?, updated_at=? WHERE provider_ref=? AND kind='refund' AND status<>? AND status<>'failed' AND NOT (status='succeeded' AND ?='pending')", state, now(), r.id, state, state);
+  if (state === 'failed') {
+    await undoRefund(app, b, r.id);
+    if (moved.changes || !known) await bookingEvent(app, b.id, 'stripe', 'payment', `Refund of ${fromMinor(r.amount, b.currency)} ${b.currency} FAILED: the money did not reach the customer. Its credit note is void.`, { refund_id: r.id });
+  } else if (moved.changes) await bookingEvent(app, b.id, 'stripe', 'payment', `Refund ${r.id} is ${state}`);
 }
 
 /** A payment the supplier took is refunded by the supplier, straight to the customer's card. */
@@ -885,6 +967,18 @@ export async function bookingHousekeeping(app: AppContext) {
   }
   for (const b of await app.db.all<BookingRow>("SELECT * FROM bookings WHERE status='confirmed' AND pay_mode='supplier' AND commission_minor>0 AND NOT EXISTS (SELECT 1 FROM journal_entries j WHERE j.source_key='sale:'||bookings.id) LIMIT 10")) {
     try { await finalizeConfirmed(app, b); } catch (e) { console.error('finalize failed', b.id, e); }
+  }
+  // refunds whose credit note, or whose reversal after a failure, was cut off half way
+  for (const r of await app.db.all<{ id: string; status: string; amount: number; booking_id: string; reason: string | null; created_by: string | null }>(`SELECT p.provider_ref AS id, p.status, p.amount_minor AS amount, p.booking_id, p.reason, p.created_by FROM payments p
+    WHERE p.kind='refund' AND p.provider='stripe' AND p.updated_at<? AND (
+      (p.status<>'failed' AND NOT EXISTS (SELECT 1 FROM journal_entries j WHERE j.source_key='refund:'||p.provider_ref))
+      OR (p.status='failed' AND EXISTS (SELECT 1 FROM journal_entries j WHERE j.source_key='refund:'||p.provider_ref) AND NOT EXISTS (SELECT 1 FROM journal_entries j WHERE j.source_key='refund_failed:'||p.provider_ref))
+    ) LIMIT 10`, t - 60_000)) {
+    try {
+      const b = await getBooking(app, r.booking_id);
+      if (b && r.status === 'failed') await undoRefund(app, b, r.id);
+      else if (b) await recordRefund(app, b, r, r.reason ?? '', { id: 'system', email: r.created_by ?? 'system' });
+    } catch (e) { console.error('refund bookkeeping failed', r.id, e); }
   }
   // personal data retention: passports and birth dates after the trip; everything for bookings that never happened
   const setup = await getSellSetup(app.db);

@@ -230,7 +230,7 @@ describe('direct selling: customer journey', () => {
     expect(row).toMatchObject({ status: 'awaiting_payment', sell_minor: 24700, supplier_minor: 22500, markup_minor: 2200, currency: 'GBP', email: 'adam.khan@example.com' });
     expect(row.passengers_enc).not.toContain('P1234567');
     expect(row.access_hash).not.toContain(booking.token);
-    const cs = mock.state.calls.find((c) => c.path === '/stripe/v1/checkout/sessions')!.body;
+    const cs = mock.state.calls.find((c) => c.path === '/stripe/v1/checkout/sessions' && c.body?.mode === 'payment')!.body;
     expect(cs).toMatchObject({ mode: 'payment', client_reference_id: bookingId, payment_intent_data: { capture_method: 'manual' } });
     expect(cs.line_items[0].price_data).toMatchObject({ currency: 'gbp', unit_amount: '24700' });
     expect(cs.success_url).toBe(`https://gracelink.example/booking/?ref=${booking.ref}&paid=1`);
@@ -440,6 +440,156 @@ describe('direct selling: when things go wrong', () => {
     expect(r.json.offers).toHaveLength(0);
     expect((await call('GET', '/api/checkout/quote?s=abcd1234&o=abcd1234', undefined, { auth: false })).status).toBe(503);
     await call('PUT', '/api/admin/selling', { ...sel.json.setup, enabled: true });
+  });
+});
+
+describe('Stripe: refunds made elsewhere, failed refunds and chargebacks', () => {
+  let b: Awaited<ReturnType<typeof bookOne>>;
+  let intent = '';
+  const event = (type: string, object: any, created = Math.floor(Date.now() / 1000)) => stripeWebhook({ id: `evt_${++evtSeq}`, type, created, livemode: false, data: { object } });
+  const refundObj = (id: string, amount: number, status = 'succeeded', over: any = {}) => ({ id, object: 'refund', amount, currency: 'gbp', payment_intent: intent, status, metadata: {}, ...over });
+  const detail = async () => (await call('GET', `/api/admin/bookings/${b.id}`)).json.booking;
+  const count = async (sql: string, ...p: unknown[]) => (await db.first<{ n: number }>(`SELECT COUNT(*) AS n FROM ${sql}`, ...p))!.n;
+  /** what the books say is in the Stripe account from this booking */
+  const clearing = async () => (await db.first<{ s: number }>("SELECT SUM(l.debit-l.credit) AS s FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE e.booking_id=? AND l.account='1100'", b.id))!.s;
+  let paidIn = 0;
+
+  beforeAll(async () => {
+    b = await bookOne();
+    await pay(b.id);
+    expect(await status(b.id)).toBe('confirmed');
+    intent = (await db.first<{ i: string }>('SELECT stripe_payment_intent AS i FROM bookings WHERE id=?', b.id))!.i;
+    paidIn = await clearing();
+  });
+
+  it('records a refund made in the Stripe dashboard once, with its credit note and journal entry', async () => {
+    expect((await event('refund.created', refundObj('re_dash1', 2500, 'pending'))).status).toBe(200);
+    expect((await event('refund.updated', refundObj('re_dash1', 2500))).status).toBe(200);
+    await event('refund.updated', refundObj('re_dash1', 2500, 'pending')); // late and out of order
+    const d = await detail();
+    expect(d.refunded_minor).toBe(2500);
+    const p = d.payments.filter((x: any) => x.kind === 'refund');
+    expect(p).toHaveLength(1);
+    expect(p[0]).toMatchObject({ provider_ref: 're_dash1', status: 'succeeded', amount_minor: 2500, reason: 'Refunded in the Stripe dashboard' });
+    expect(d.invoices.filter((i: any) => i.kind === 'credit_note')).toHaveLength(1);
+    expect(await clearing()).toBe(paidIn - 2500);
+  });
+
+  it('a refund that fails later voids the credit note, reverses the books and alerts staff', async () => {
+    await event('refund.failed', refundObj('re_dash1', 2500, 'failed'));
+    await event('refund.updated', refundObj('re_dash1', 2500, 'failed'));
+    await event('refund.updated', refundObj('re_dash1', 2500, 'succeeded')); // an old event cannot revive it
+    const d = await detail();
+    expect(d.refunded_minor).toBe(0);
+    const cn = d.invoices.find((i: any) => i.kind === 'credit_note');
+    expect(cn.voided_at).toBeGreaterThan(0);
+    expect((await call('GET', `/api/admin/invoices/${cn.id}/html`)).text).toContain('VOID since');
+    expect((await call('GET', '/api/admin/invoices?format=csv')).text).toMatch(new RegExp(`${cn.number}.*,void`));
+    expect(await clearing()).toBe(paidIn);
+    expect(d.events.filter((e: any) => /FAILED/.test(e.message))).toHaveLength(1);
+    expect((await call('GET', '/api/admin/bookings')).json.alerts.refunds).toMatchObject([{ booking_id: b.id, amount_minor: 2500 }]);
+    expect((await call('GET', '/api/admin/sales/summary')).json.alerts.refunds).toHaveLength(1);
+  });
+
+  it('refunding again clears the alert; an out-of-date screen cannot refund twice', async () => {
+    const stale = await call('POST', `/api/admin/bookings/${b.id}/refund`, { amount: '25.00', reason: 'second try', seen: 2500 });
+    expect(stale.status).toBe(409);
+    const r = await call('POST', `/api/admin/bookings/${b.id}/refund`, { amount: '25.00', reason: 'second try', seen: 0 });
+    expect(r.status, r.text).toBe(200);
+    expect(r.json.booking.refunded_minor).toBe(2500);
+    expect((await call('GET', '/api/admin/bookings')).json.alerts.refunds).toEqual([]);
+    // Stripe's own event about it changes nothing
+    const before = [await count('invoices'), await count('journal_entries'), await count('payments')];
+    await event('refund.created', mock.state.refunds.get(r.json.result.refund_id));
+    expect([await count('invoices'), await count('journal_entries'), await count('payments')]).toEqual(before);
+  });
+
+  it('staff can mark a failed refund as dealt with; a refund that never worked gets no credit note', async () => {
+    const notes = await count("invoices WHERE kind='credit_note'");
+    await event('refund.failed', refundObj('re_neverok', 1000, 'failed'));
+    expect(await count("invoices WHERE kind='credit_note'")).toBe(notes);
+    expect((await call('GET', '/api/admin/bookings')).json.alerts.refunds).toHaveLength(1);
+    expect((await call('POST', `/api/admin/bookings/${b.id}/refund-handled`)).status).toBe(200);
+    expect((await call('GET', '/api/admin/bookings')).json.alerts.refunds).toEqual([]);
+  });
+
+  it('finishes our own refund from the webhook when the request died, under the right name and reason', async () => {
+    const owner = (await db.first<{ id: string; email: string }>("SELECT id, email FROM users WHERE role='super_admin'"))!;
+    await event('refund.created', refundObj('re_ours', 700, 'succeeded', { metadata: { booking_id: b.id, note: 'Late meal', by: owner.id } }));
+    expect((await detail()).payments.find((x: any) => x.provider_ref === 're_ours')).toMatchObject({ reason: 'Late meal', created_by: owner.email });
+  });
+
+  it('repairs half-recorded refunds from the scheduled job', async () => {
+    const old = Date.now() - 5 * 60_000;
+    await db.run("INSERT INTO payments(id,booking_id,provider,kind,status,amount_minor,currency,provider_ref,created_at,updated_at) VALUES('pay_x',?,'stripe','refund','succeeded',300,'GBP','re_half',?,?)", b.id, old, old);
+    await bookingHousekeeping(ctx);
+    expect(await count("journal_entries WHERE source_key='refund:re_half'")).toBe(1);
+    await db.run("UPDATE payments SET status='failed', handled_at=1, updated_at=? WHERE provider_ref='re_half'", old);
+    await bookingHousekeeping(ctx);
+    await bookingHousekeeping(ctx);
+    expect(await count("journal_entries WHERE source_key='refund_failed:re_half'")).toBe(1);
+    expect(await count("invoices WHERE id='inv_re_half' AND voided_at IS NOT NULL")).toBe(1);
+    const report = await call('GET', '/api/admin/accounting/reports');
+    expect(report.status).toBe(200);
+    const sums = await db.all<{ d: number; c: number }>('SELECT SUM(debit) AS d, SUM(credit) AS c FROM journal_lines GROUP BY currency');
+    expect(sums.every((s) => s.d === s.c)).toBe(true);
+  });
+
+  it('never treats a released card hold, or a payment that is not ours, as a refund', async () => {
+    const h = await bookOne();
+    mock.state.failNextOrder = 'refused';
+    await pay(h.id);
+    expect(await status(h.id)).toBe('failed');
+    const pi = (await db.first<{ i: string }>('SELECT stripe_payment_intent AS i FROM bookings WHERE id=?', h.id))!.i;
+    const before = await count('payments');
+    await event('refund.created', refundObj('re_hold', h.sell, 'succeeded', { payment_intent: pi }));
+    await event('refund.created', refundObj('re_other', 100, 'succeeded', { payment_intent: 'pi_someoneelse' }));
+    expect(await count('payments')).toBe(before);
+    expect(await count('invoices WHERE booking_id=?', h.id)).toBe(0);
+  });
+
+  it('alerts on a chargeback with its deadline, and keeps the newest state', async () => {
+    const t = Math.floor(Date.now() / 1000);
+    const due = t + 7 * 86400;
+    const dispute = (st: string) => ({ id: 'du_test0001', object: 'dispute', amount: b.sell, currency: 'gbp', payment_intent: intent, reason: 'product_not_received', status: st, evidence_details: { due_by: due } });
+    expect((await event('charge.dispute.created', dispute('needs_response'), t)).status).toBe(200);
+    const list = await call('GET', '/api/admin/bookings');
+    expect(list.json.alerts.disputes).toMatchObject([{ id: 'du_test0001', ref: b.ref, due_by: due * 1000, live: 0, reason: 'product_not_received' }]);
+    expect((await detail()).events.some((e: any) => /disputed the card payment .*reply in Stripe before/.test(e.message))).toBe(true);
+    await event('charge.dispute.closed', dispute('lost'), t + 100);
+    await event('charge.dispute.updated', dispute('under_review'), t + 50); // older event, delivered late
+    const d = await detail();
+    expect(d.disputes).toMatchObject([{ status: 'lost' }]);
+    expect((await call('GET', '/api/admin/sales/summary')).json.alerts.disputes).toEqual([]);
+    // a dispute on a payment that is not a booking still shows
+    await event('charge.dispute.created', { ...dispute('needs_response'), id: 'du_test0002', payment_intent: 'pi_elsewhere' }, t);
+    expect((await call('GET', '/api/admin/bookings')).json.alerts.disputes).toMatchObject([{ id: 'du_test0002', booking_id: null, ref: null }]);
+    await event('charge.dispute.closed', { ...dispute('won'), id: 'du_test0002', payment_intent: 'pi_elsewhere' }, t + 1);
+  });
+
+  it('asks Stripe to send the event again when it could not be stored', async () => {
+    const run = db.run.bind(db);
+    const spy = vi.spyOn(db, 'run').mockImplementation(async (sql: string, ...p: any[]) => { if (/INSERT INTO disputes/.test(sql)) throw new Error('disk full'); return run(sql, ...p); });
+    const evt = { id: 'evt_retry', type: 'charge.dispute.created', created: 5, livemode: true, data: { object: { id: 'du_test0003', object: 'dispute', amount: 5, currency: 'gbp', payment_intent: null, reason: 'general', status: 'won' } } };
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect((await stripeWebhook(evt)).status).toBe(500);
+    spy.mockRestore(); quiet.mockRestore();
+    expect((await stripeWebhook(evt)).json).toEqual({ ok: true });
+    expect(await count("disputes WHERE id='du_test0003'")).toBe(1);
+  });
+
+  it('names the permissions a limited key is missing, without creating anything', async () => {
+    const sizes = () => [mock.state.sessions.size, mock.state.refunds.size, mock.state.intents.size];
+    const before = sizes();
+    mock.state.denied = new Set(['charge_write', 'balance_read']);
+    const r = await call('POST', '/api/admin/payments/stripe/test');
+    expect(r.json).toMatchObject({ ok: false, missing: ['Charges and Refunds: Write', 'Balance: Read'] });
+    mock.state.denied = new Set();
+    expect((await call('POST', '/api/admin/payments/stripe/test')).json).toMatchObject({ ok: true, missing: [] });
+    expect(sizes()).toEqual(before);
+    const p = await call('GET', '/api/admin/payments');
+    expect(p.json.stripe.fullAccess).toBe(true); // the test key is an sk_ key
+    expect(p.json.events).toEqual(expect.arrayContaining(['refund.created', 'refund.failed', 'charge.dispute.created', 'charge.dispute.closed']));
   });
 });
 

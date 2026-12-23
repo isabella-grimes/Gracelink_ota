@@ -103,6 +103,8 @@ export function createBookingMock(opts: BookingMockOptions) {
     sessions: new Map<string, MockSession>(),
     intents: new Map<string, MockIntent>(),
     refunds: new Map<string, any>(),
+    /** permissions the Stripe key lacks, e.g. 'charge_write' (a limited key) */
+    denied: new Set<string>(),
     idempotency: new Map<string, Response>(),
     /** tests set these to simulate failures */
     failNextOrder: null as null | 'timeout' | 'refused' | 'price',
@@ -199,6 +201,8 @@ export function createBookingMock(opts: BookingMockOptions) {
     const form = method === 'POST' ? parseStripeForm(await req.text()) : {};
     state.calls.push({ method, path: '/stripe' + path, body: form });
     const reply = (r: Response) => { if (key && r.status < 500) state.idempotency.set(key, r.clone()); return r; };
+    const needs = path === '/v1/balance' ? 'balance_read' : path.startsWith('/v1/checkout/') ? 'checkout_session_write' : path.startsWith('/v1/payment_intents') ? 'payment_intent_write' : 'charge_write';
+    if (state.denied.has(needs)) return stripeError(403, `The provided key does not have the required permissions for this endpoint. Having the '${needs}' permission would allow this request to continue.`);
     if (method === 'GET' && path === '/v1/balance') return json({ object: 'balance', livemode: false, available: [{ amount: 0, currency: 'gbp' }], pending: [] });
     if (method === 'POST' && path === '/v1/checkout/sessions') {
       const li = form.line_items?.[0]?.price_data;

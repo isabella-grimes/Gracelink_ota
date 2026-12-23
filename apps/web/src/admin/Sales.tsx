@@ -101,6 +101,40 @@ function fillDays(from: string, to: string, rows: { day: string; value: number }
   return out;
 }
 
+// ---------------- money alerts (chargebacks, failed refunds) ----------------
+
+const DISPUTE: Record<string, { label: string; tone: 'ok' | 'warn' | 'bad' }> = {
+  needs_response: { label: 'Reply needed', tone: 'bad' }, warning_needs_response: { label: 'Bank enquiry: reply needed', tone: 'bad' }, appeal_needs_response: { label: 'Appeal: reply needed', tone: 'bad' },
+  under_review: { label: 'Bank is deciding', tone: 'warn' }, warning_under_review: { label: 'Bank is deciding', tone: 'warn' }, appeal_under_review: { label: 'Bank is deciding', tone: 'warn' },
+  won: { label: 'Won', tone: 'ok' }, lost: { label: 'Lost', tone: 'bad' }, warning_closed: { label: 'Closed, no chargeback', tone: 'ok' }, prevented: { label: 'Prevented', tone: 'ok' },
+};
+const disputeLabel = (s: string) => DISPUTE[s] ?? { label: s.replace(/_/g, ' '), tone: 'warn' as const };
+const stripeLink = (d: any) => `https://dashboard.stripe.com/${d.live ? '' : 'test/'}${d.payment_intent ? `payments/${d.payment_intent}` : 'disputes'}`;
+
+function DisputeLine({ d }: { d: any }) {
+  const late = d.due_by && d.due_by < Date.now();
+  return (
+    <>
+      The customer's bank is disputing <strong>{money(d.amount_minor, d.currency)}</strong> ({d.reason.replace(/_/g, ' ')}).{' '}
+      {d.due_by ? <strong>{late ? `The deadline passed on ${fmtDate(d.due_by)}.` : `Reply before ${fmtDate(d.due_by)}.`}</strong> : 'Reply as soon as you can.'}{' '}
+      <a href={stripeLink(d)} target="_blank" rel="noopener">Send your evidence in Stripe →</a>
+    </>
+  );
+}
+
+function MoneyAlerts({ alerts }: { alerts?: { disputes: any[]; refunds: any[] } }) {
+  if (!alerts || (!alerts.disputes.length && !alerts.refunds.length)) return null;
+  return (
+    <div class="err" role="alert" style="margin-bottom:1rem">
+      <strong>Needs you now</strong>
+      <ul style="margin:.4rem 0 0;padding-inline-start:1.2rem">
+        {alerts.disputes.map((d) => <li>{d.booking_id ? <a class="mono" href={`#/bookings/${d.booking_id}`}>{d.ref}</a> : 'A Stripe payment that is not a booking here'}: <DisputeLine d={d} /></li>)}
+        {alerts.refunds.map((r) => <li><a class="mono" href={`#/bookings/${r.booking_id}`}>{r.ref}</a>: a refund of <strong>{money(r.amount_minor, r.currency)}</strong> failed, so the customer has not received it.</li>)}
+      </ul>
+    </div>
+  );
+}
+
 // ---------------- sales overview ----------------
 
 export function SalesOverview() {
@@ -119,6 +153,7 @@ export function SalesOverview() {
       </header>
       <Range from={from} to={to} setFrom={setFrom} setTo={setTo} />
       <ErrorBox error={a.error} />
+      <MoneyAlerts alerts={d?.alerts} />
       {d && (
         <>
           {totals.length === 0 && <div class="card empty"><strong>No confirmed sales in this period.</strong><p class="muted">Bookings appear here once the booking is confirmed and the card is charged. Switch online booking on under <a href="#/selling">Selling &amp; pricing</a>.</p></div>}
@@ -195,6 +230,7 @@ export function Bookings({ query }: { query: URLSearchParams }) {
   return (
     <div>
       <header class="ph"><div><h1>Bookings</h1><p class="muted">Every checkout on the site, from payment to ticket or room.</p></div></header>
+      <MoneyAlerts alerts={d?.alerts} />
       {d && (
         <div class="seg-tabs" role="tablist">
           <button class={!status ? 'on' : ''} onClick={() => { setStatus(''); setPage(1); }}>All</button>
@@ -266,6 +302,7 @@ export function BookingDetail({ id, user }: { id: string; user: User }) {
   const refundable = b.sell_minor - b.refunded_minor;
   const charge = (b.payments as any[]).find((p) => p.kind === 'charge');
   const hotel = b.category === 'hotels';
+  const failedRefunds = (b.payments as any[]).filter((p) => p.kind === 'refund' && p.status === 'failed' && !p.handled_at);
   // the customer paid LiteAPI: no capture, refund or invoice of our own
   const hosted = b.pay_mode === 'supplier';
   const o = b.offer;
@@ -279,6 +316,15 @@ export function BookingDetail({ id, user }: { id: string; user: User }) {
         </div>
       </header>
       {b.error && <div class={b.status === 'needs_attention' ? 'err' : 'warn-box'} style="margin-bottom:.8rem">{b.error}</div>}
+      {(b.disputes as any[]).filter((d) => d.status.endsWith('needs_response')).map((d) => (
+        <div class="err" role="alert" style="margin-bottom:.8rem"><DisputeLine d={d} /> Do not refund this payment as well: you could pay twice.</div>
+      ))}
+      {failedRefunds.map((p) => (
+        <div class="err" role="alert" style="margin-bottom:.8rem">
+          A refund of <strong>{money(p.amount_minor, p.currency)}</strong> failed: the customer has not received it, and its credit note is void. Refund again below, or pay the customer another way and record that under <a href="#/accounting">Accounting</a>.
+          {manager && <div style="margin-top:.5rem"><Act label="Dealt with, hide this" busy={a.busy} confirmText="Has the customer been paid another way?" onClick={() => act('refund-handled')} /></div>}
+        </div>
+      ))}
       {msg && <p class="okmsg">{msg}</p>}
       <ErrorBox error={a.error} />
       <div class="kpis">
@@ -325,9 +371,17 @@ export function BookingDetail({ id, user }: { id: string; user: User }) {
               <tbody>{(b.payments as any[]).map((p) => <tr><td>{p.kind}</td><td>{p.status}</td><td class="n">{money(p.amount_minor, p.currency)}</td><td class="mono small">{p.provider_ref}{p.reason && <div class="muted">{p.reason}</div>}</td><td class="nowrap">{fmtDate(p.created_at)}</td></tr>)}
                 {!b.payments.length && <tr><td colSpan={5} class="muted">No payment yet</td></tr>}</tbody></table>
           </div>
+          {b.disputes.length > 0 && (
+            <div class="card flush">
+              <h3 class="pad">Card disputes (chargebacks)</h3>
+              <table class="t compact"><thead><tr><th>Status</th><th>Reason</th><th class="n">Amount</th><th>Reply before</th><th></th></tr></thead>
+                <tbody>{(b.disputes as any[]).map((d) => <tr><td><Badge tone={disputeLabel(d.status).tone}>{disputeLabel(d.status).label}</Badge></td><td>{d.reason.replace(/_/g, ' ')}</td><td class="n">{money(d.amount_minor, d.currency)}</td><td class="nowrap">{d.due_by ? fmtDate(d.due_by) : '—'}</td><td><a href={stripeLink(d)} target="_blank" rel="noopener">Open in Stripe</a></td></tr>)}</tbody></table>
+              <p class="pad muted small">The books are not changed for a dispute. If you lose it, record the amount and Stripe's fee under <a href="#/accounting">Accounting</a>.</p>
+            </div>
+          )}
           <div class="card flush">
             <h3 class="pad">Invoices and credit notes</h3>
-            <table class="t compact"><tbody>{(b.invoices as any[]).map((i) => <tr><td><a href={`${BASE}/invoices/${i.id}/html`} target="_blank" rel="noopener" class="mono">{i.number}</a></td><td>{i.kind === 'invoice' ? 'Invoice' : 'Credit note'}</td><td>{i.issued_on}</td><td class="n">{money(i.total_minor, i.currency)}</td></tr>)}
+            <table class="t compact"><tbody>{(b.invoices as any[]).map((i) => <tr><td><a href={`${BASE}/invoices/${i.id}/html`} target="_blank" rel="noopener" class="mono">{i.number}</a></td><td>{i.kind === 'invoice' ? 'Invoice' : 'Credit note'}{i.voided_at ? <> <Badge>Void</Badge></> : null}</td><td>{i.issued_on}</td><td class="n">{money(i.total_minor, i.currency)}</td></tr>)}
               {!b.invoices.length && <tr><td class="muted">{hosted ? 'None: the customer paid LiteAPI, which is the seller on the card statement.' : 'Issued automatically when the booking is confirmed.'}</td></tr>}</tbody></table>
           </div>
           <div class="card flush">
@@ -378,7 +432,7 @@ export function BookingDetail({ id, user }: { id: string; user: User }) {
                     </div>
                     <div class="row"><Act label="Refund to card" busy={a.busy || !refund.amount || refund.reason.trim().length < 3} tone="primary"
                       confirmText={`Refund ${refund.amount} ${b.currency} to the customer's card? A credit note is issued.`}
-                      onClick={() => act('refund', refund, (r) => { setRefund({ amount: '', reason: '' }); setMsg(`Refunded. Credit note ${r.result.credit_note}.`); })} />
+                      onClick={() => act('refund', { ...refund, seen: b.refunded_minor }, (r) => { setRefund({ amount: '', reason: '' }); setMsg(`Refunded. Credit note ${r.result.credit_note}.`); })} />
                       <button class="b ghost sm" onClick={() => setRefund({ ...refund, amount: (refundable / 100).toFixed(2) })}>Full amount</button></div>
                   </fieldset>
                 )}
@@ -415,6 +469,7 @@ export function Invoices() {
   useEffect(() => { a.run(async () => setD(await get(`/invoices?from=${from}&to=${to}${kind ? `&kind=${kind}` : ''}`))); }, [from, to, kind]);
   const totals = new Map<string, { total: number; vat: number }>();
   for (const i of d?.invoices ?? []) {
+    if (i.voided_at) continue;
     const t = totals.get(i.currency) ?? { total: 0, vat: 0 };
     const sign = i.kind === 'credit_note' ? -1 : 1;
     t.total += sign * i.total_minor; t.vat += sign * i.vat_minor;
@@ -438,7 +493,7 @@ export function Invoices() {
             {(d?.invoices ?? []).map((i: any) => (
               <tr>
                 <td><a class="mono" href={`${BASE}/invoices/${i.id}/html`} target="_blank" rel="noopener">{i.number}</a></td>
-                <td>{i.kind === 'invoice' ? 'Invoice' : <Badge tone="warn">Credit note</Badge>}</td>
+                <td>{i.kind === 'invoice' ? 'Invoice' : <Badge tone="warn">Credit note</Badge>}{i.voided_at ? <> <Badge>Void</Badge></> : null}</td>
                 <td>{i.issued_on}</td>
                 <td>{i.customer_name}<div class="muted small">{i.customer_email}</div></td>
                 <td>{i.booking_id ? <a class="mono" href={`#/bookings/${i.booking_id}`}>{i.booking_ref}</a> : '—'}</td>

@@ -15,10 +15,11 @@ import {
   advanceBooking, attachOrderAndCapture, bookingEvent, CheckoutError, completeHosted, confirmSupplierCancel, getBooking, loadInvoiceDoc, postJournal, quoteSupplierCancel,
   refundCustomer, resolveWithSupplier, refundedSoFar, releaseAuthorization, sendBookingEmail, syncSupplierOrder, type BookingRow,
 } from './booking';
+import { bookingDisputes, moneyAlerts } from './disputes';
 import { audit, listConnectors, now, setPrivateSetting } from './repo';
 import { decryptSecret } from './security';
 import { getSellSetup, saveSellSetup } from './selling';
-import { stripe, STRIPE_SECRETS, stripeKeyMode, stripeStatus } from './stripe';
+import { STRIPE_PERMISSIONS, STRIPE_SECRETS, stripeKeyMode, stripeStatus, testStripeKey } from './stripe';
 
 type Role = 'super_admin' | 'manager' | 'viewer';
 interface SessionUser { id: string; email: string; role: Role }
@@ -48,13 +49,18 @@ function range(c: Context, days = 30) {
 
 // ---------------- payments (Stripe) ----------------
 
+const STRIPE_EVENTS = [
+  'checkout.session.completed', 'checkout.session.expired', 'checkout.session.async_payment_succeeded',
+  'refund.created', 'refund.updated', 'refund.failed', 'charge.dispute.created', 'charge.dispute.updated', 'charge.dispute.closed',
+];
+
 function webhookUrl(app: AppContext, c: Context) {
   return `${(app.env.PUBLIC_SITE_URL || new URL(c.req.url).origin).replace(/\/$/, '')}/api/payments/stripe/webhook`;
 }
 
 salesRoutes.get('/payments', async (c) => {
   const app = c.get('app');
-  return c.json({ stripe: await stripeStatus(app), webhookUrl: webhookUrl(app, c), events: ['checkout.session.completed', 'checkout.session.expired', 'checkout.session.async_payment_succeeded', 'refund.updated'] });
+  return c.json({ stripe: await stripeStatus(app), webhookUrl: webhookUrl(app, c), permissions: STRIPE_PERMISSIONS, events: STRIPE_EVENTS });
 });
 
 salesRoutes.put('/payments/stripe', role('super_admin'), async (c) => {
@@ -64,9 +70,10 @@ salesRoutes.put('/payments/stripe', role('super_admin'), async (c) => {
   const user = c.get('user');
   if (p.data.secretKey) {
     const mode = stripeKeyMode(p.data.secretKey);
-    if (!mode) return c.json({ error: 'That does not look like a Stripe secret key (sk_test_… or sk_live_…, or a restricted rk_… key)' }, 400);
+    if (!mode) return c.json({ error: 'That does not look like a Stripe secret key (rk_test_… or rk_live_…, or a full-access sk_… key)' }, 400);
     await setAppSecret(app, STRIPE_SECRETS.secretKey, p.data.secretKey, user.id);
     await setPrivateSetting(app.db, 'stripe_mode', mode);
+    await setPrivateSetting(app.db, 'stripe_key_kind', p.data.secretKey.startsWith('sk_') ? 'full' : 'limited');
     await audit(app.db, user, 'payments.stripe_key_set', 'payments', 'stripe', { mode }, null);
   }
   if (p.data.webhookSecret) {
@@ -89,8 +96,8 @@ salesRoutes.delete('/payments/stripe/:name', role('super_admin'), async (c) => {
 salesRoutes.post('/payments/stripe/test', role('manager'), async (c) => {
   const app = c.get('app');
   try {
-    const bal = await stripe<{ available?: { amount: number; currency: string }[]; livemode?: boolean }>(app, 'GET', '/v1/balance');
-    return c.json({ ok: true, livemode: !!bal.livemode, currencies: (bal.available || []).map((a) => a.currency.toUpperCase()) });
+    const t = await testStripeKey(app);
+    return c.json({ ok: !t.missing.length, ...t, ...(t.missing.length ? { error: `The key works, but it is missing these permissions: ${t.missing.join(', ')}. Edit the key in Stripe, then test again.` } : {}) });
   } catch (e) { return c.json({ ok: false, error: (e as Error).message }); }
 });
 
@@ -140,15 +147,16 @@ salesRoutes.get('/bookings', async (c) => {
   const page = Math.max(1, Math.min(1000, Number(c.req.query('page')) || 1));
   const rows = await app.db.all(`SELECT ${BOOKING_LIST_COLS} FROM bookings WHERE ${where.join(' AND ')} ORDER BY created_at DESC LIMIT 51 OFFSET ?`, ...params, (page - 1) * 50);
   const counts = await app.db.all<{ status: string; n: number }>("SELECT status, COUNT(*) AS n FROM bookings GROUP BY status");
-  return c.json({ bookings: rows.slice(0, 50), more: rows.length > 50, page, counts: Object.fromEntries(counts.map((x) => [x.status, x.n])), range: { from: r.from, to: r.to } });
+  return c.json({ bookings: rows.slice(0, 50), more: rows.length > 50, page, counts: Object.fromEntries(counts.map((x) => [x.status, x.n])), alerts: await moneyAlerts(app), range: { from: r.from, to: r.to } });
 });
 
 async function bookingDetail(app: AppContext, b: BookingRow, role: Role) {
-  const [events, payments, invoices, journal] = await Promise.all([
+  const [events, payments, invoices, journal, disputes] = await Promise.all([
     app.db.all('SELECT at, actor, type, message FROM booking_events WHERE booking_id=? ORDER BY id', b.id),
-    app.db.all('SELECT id, kind, status, amount_minor, currency, provider_ref, fee_minor, reason, created_by, created_at FROM payments WHERE booking_id=? ORDER BY created_at', b.id),
-    app.db.all('SELECT id, number, kind, issued_on, total_minor, vat_minor, currency FROM invoices WHERE booking_id=? ORDER BY created_at', b.id),
+    app.db.all('SELECT id, kind, status, amount_minor, currency, provider_ref, fee_minor, reason, created_by, handled_at, created_at FROM payments WHERE booking_id=? ORDER BY created_at', b.id),
+    app.db.all('SELECT id, number, kind, issued_on, total_minor, vat_minor, currency, voided_at FROM invoices WHERE booking_id=? ORDER BY created_at', b.id),
     app.db.all(`SELECT e.id, e.date, e.kind, e.memo, l.account, a.name AS account_name, l.debit, l.credit, l.currency FROM journal_entries e JOIN journal_lines l ON l.entry_id=e.id LEFT JOIN accounts a ON a.code=l.account WHERE e.booking_id=? ORDER BY e.created_at, l.line`, b.id),
+    bookingDisputes(app, b.id),
   ]);
   let passengers: unknown[] = [];
   if (b.passengers_enc) {
@@ -164,7 +172,7 @@ async function bookingDetail(app: AppContext, b: BookingRow, role: Role) {
   const { passengers_enc: _p, access_hash: _a, pay_session: _s, ...rest } = b;
   return {
     ...rest, offer: JSON.parse(b.offer), tickets: b.tickets ? JSON.parse(b.tickets) : [], conditions: b.conditions ? JSON.parse(b.conditions) : [],
-    passengers, pii_erased: !!b.pii_purged_at, events, payments, invoices, journal, refunded_minor: await refundedSoFar(app, b.id),
+    passengers, pii_erased: !!b.pii_purged_at, events, payments, invoices, journal, disputes, refunded_minor: await refundedSoFar(app, b.id),
   };
 }
 
@@ -196,9 +204,9 @@ salesRoutes.post('/bookings/:id/:action', role('manager'), async (c) => {
         break;
       }
       case 'refund': {
-        const p = z.object({ amount: z.string().regex(/^\d{1,9}(\.\d{1,2})?$/), reason: z.string().trim().min(3).max(200) }).safeParse(input);
+        const p = z.object({ amount: z.string().regex(/^\d{1,9}(\.\d{1,2})?$/), reason: z.string().trim().min(3).max(200), seen: z.number().int().min(0).optional() }).safeParse(input);
         if (!p.success) return c.json({ error: 'Enter an amount (e.g. 120.50) and a reason' }, 400);
-        result = await refundCustomer(app, b, toMinor(p.data.amount, b.currency), p.data.reason, user);
+        result = await refundCustomer(app, b, toMinor(p.data.amount, b.currency), p.data.reason, user, p.data.seen);
         break;
       }
       case 'attach-order': {
@@ -209,6 +217,11 @@ salesRoutes.post('/bookings/:id/:action', role('manager'), async (c) => {
       }
       case 'resolve': result = { message: await resolveWithSupplier(app, b, user) }; break;
       case 'release': await releaseAuthorization(app, b, user); break;
+      case 'refund-handled': {
+        const r = await app.db.run("UPDATE payments SET handled_at=? WHERE booking_id=? AND kind='refund' AND status='failed' AND handled_at IS NULL", now(), b.id);
+        if (r.changes) await bookingEvent(app, b.id, user.email, 'payment', 'Failed refund marked as dealt with');
+        break;
+      }
       case 'resend-email':
         if (b.status !== 'confirmed' && b.status !== 'failed') return c.json({ error: 'Only confirmed or failed bookings have an email to resend' }, 400);
         await sendBookingEmail(app, b, b.status === 'confirmed' ? 'confirmed' : 'failed');
@@ -233,12 +246,12 @@ salesRoutes.get('/invoices', async (c) => {
   const app = c.get('app');
   const r = range(c, 90);
   const kind = c.req.query('kind');
-  const rows = await app.db.all(`SELECT i.id, i.number, i.kind, i.issued_on, i.currency, i.total_minor, i.vat_minor, i.customer_name, i.customer_email, b.ref AS booking_ref, b.id AS booking_id
+  const rows = await app.db.all(`SELECT i.id, i.number, i.kind, i.issued_on, i.currency, i.total_minor, i.vat_minor, i.voided_at, i.customer_name, i.customer_email, b.ref AS booking_ref, b.id AS booking_id
     FROM invoices i LEFT JOIN bookings b ON b.id=i.booking_id WHERE i.issued_on>=? AND i.issued_on<=? ${kind === 'invoice' || kind === 'credit_note' ? 'AND i.kind=?' : ''} ORDER BY i.issued_on DESC, i.number DESC LIMIT 1000`,
   ...[r.from, r.to, ...(kind === 'invoice' || kind === 'credit_note' ? [kind] : [])]);
   if (c.req.query('format') === 'csv') {
     const esc = (v: unknown) => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-    const csv = ['Number,Type,Issued,Customer,Email,Booking,Currency,Total,VAT', ...rows.map((x: any) => [x.number, x.kind, x.issued_on, x.customer_name, x.customer_email, x.booking_ref, x.currency, fromMinor(x.total_minor, x.currency), fromMinor(x.vat_minor, x.currency)].map(esc).join(','))].join('\r\n') + '\r\n';
+    const csv = ['Number,Type,Issued,Customer,Email,Booking,Currency,Total,VAT,Status', ...rows.map((x: any) => [x.number, x.kind, x.issued_on, x.customer_name, x.customer_email, x.booking_ref, x.currency, fromMinor(x.total_minor, x.currency), fromMinor(x.vat_minor, x.currency), x.voided_at ? 'void' : ''].map(esc).join(','))].join('\r\n') + '\r\n';
     c.header('content-type', 'text/csv; charset=utf-8');
     c.header('content-disposition', `attachment; filename="gracelink-invoices-${r.from}-to-${r.to}.csv"`);
     return c.body(csv);
@@ -383,5 +396,5 @@ salesRoutes.get('/sales/summary', async (c) => {
     app.db.first<{ n: number }>('SELECT COUNT(*) AS n FROM bookings WHERE created_at>=? AND created_at<?', ...span),
   ]);
   const confirmed = (statuses as { status: string; n: number }[]).filter((s) => s.status === 'confirmed' || s.status === 'cancelled').reduce((a, s) => a + s.n, 0);
-  return c.json({ range: { from: r.from, to: r.to }, totals, statuses, daily, routes, airlines, hotels, suppliers, refunds, checkouts: started?.n ?? 0, conversion: started?.n ? confirmed / started.n : null });
+  return c.json({ range: { from: r.from, to: r.to }, alerts: await moneyAlerts(app), totals, statuses, daily, routes, airlines, hotels, suppliers, refunds, checkouts: started?.n ?? 0, conversion: started?.n ? confirmed / started.n : null });
 });
