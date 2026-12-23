@@ -302,6 +302,22 @@ export function Payments({ user }: { user: User }) {
 
 // ---------------- suppliers ----------------
 
+/** Says why a connected supplier's offers do not reach travellers. `hosted`: the supplier takes the customer's card. */
+export function NotSoldNotice({ d, enabled, hosted, what }: { d: any; enabled: boolean; hosted: boolean; what: string }) {
+  if (!d || !enabled) return null;
+  const noCard = !d.stripe.ready && !hosted;
+  if (d.setup.enabled && !noCard) return null;
+  return (
+    <div class="err" role="status" style="margin-bottom:.8rem">
+      <strong>Customers cannot see {what} yet.</strong> The supplier answers, but everything it finds is left out of the search results because:
+      <ul>
+        {noCard && <li>there is no way to take the customer's card. {what.startsWith('LiteAPI') ? <>On the LiteAPI page, set <em>Who takes the customer's card</em> to <em>The customer pays LiteAPI</em> and add the Payment SDK key, or <a href="#/payments">add your Stripe keys</a>.</> : <a href="#/payments">Add your Stripe keys</a>}</li>}
+        {!d.setup.enabled && <li>online booking is switched off. <a href="#/selling">Switch it on under Selling &amp; pricing</a></li>}
+      </ul>
+    </div>
+  );
+}
+
 export function Suppliers() {
   const [d, setD] = useState<any>(null);
   const a = useAsync<void>();
@@ -310,6 +326,7 @@ export function Suppliers() {
     <div>
       <header class="ph"><div><h1>Booking suppliers</h1><p class="muted">Suppliers GraceLink books flights and hotels through when it sells directly. Affiliate partners (Travelpayouts and others) are under Connectors.</p></div></header>
       <ErrorBox error={a.error} />
+      {d && !d.setup.enabled && <NotSoldNotice d={d} hosted={d.supplierPay} enabled={d.suppliers.some((s: any) => s.connectors.some((c: any) => c.enabled))} what="your suppliers' flights and hotels" />}
       <div class="supplier-grid">
         {(d?.suppliers ?? []).map((s: any) => (
           <article class="card supplier">

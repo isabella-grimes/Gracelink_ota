@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { can, del, get, post, put, type User } from './api';
 import { Badge, ErrorBox, Field, HealthBadge, Num, Select, Text, Toggle, fmtDate, useAsync } from './ui';
+import { NotSoldNotice } from './Selling';
 import { SampleForm, TestResult, defaultSample, sampleToQuery } from './TestPanel';
 
 const PAYMENTS: [string, string][] = [['ACC_CREDIT_CARD', 'Card saved in your LiteAPI account'], ['CREDIT', 'LiteAPI credit line (contract)'], ['TRANSACTION_ID', 'The customer pays LiteAPI (Payment SDK)']];
@@ -15,6 +16,7 @@ export default function LiteApiForm({ conn, user, onSaved }: { conn: any; meta: 
   const [key, setKey] = useState('');
   const [both, setBoth] = useState(true);
   const [other, setOther] = useState<any>(null);
+  const [selling, setSelling] = useState<any>(null);
   const [sample, setSample] = useState(defaultSample(category));
   const [result, setResult] = useState<any>(null);
   const [secrets, setSecrets] = useState<any[]>(conn.secrets || []);
@@ -27,7 +29,7 @@ export default function LiteApiForm({ conn, user, onSaved }: { conn: any; meta: 
   const hint = secrets.find((s) => s.name === 'api_key');
   const body = (extra: object) => ({ connectorId: conn.id, kind: 'builtin', builtin: conn.builtin, definition: cfg, ...extra });
   useEffect(() => {
-    get('/selling').then((r) => setOther(r.suppliers.find((s: any) => s.id === 'liteapi')?.connectors.find((c: any) => c.category !== category) ?? null)).catch(() => { /* the second switch is optional */ });
+    get('/selling').then((r) => { setSelling(r); setOther(r.suppliers.find((s: any) => s.id === 'liteapi')?.connectors.find((c: any) => c.category !== category) ?? null); }).catch(() => { /* the second switch is optional */ });
   }, []);
   const saveKey = () => misc.run(async () => {
     const value = key.trim();
@@ -52,6 +54,7 @@ export default function LiteApiForm({ conn, user, onSaved }: { conn: any; meta: 
           </div>
         )}
       </header>
+      <NotSoldNotice d={selling} enabled={!!conn.enabled} hosted={conn.definition.paymentMethod === 'TRANSACTION_ID'} what={`LiteAPI ${product}`} />
       <ErrorBox error={misc.error} />
 
       <div class="card info">

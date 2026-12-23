@@ -1,7 +1,8 @@
 /** Settings for the built-in Duffel adapter (direct booking supplier). Same interface as other connectors. */
-import { useState } from 'preact/hooks';
-import { can, del, post, put, type User } from './api';
+import { useEffect, useState } from 'preact/hooks';
+import { can, del, get, post, put, type User } from './api';
 import { Badge, ErrorBox, Field, HealthBadge, Num, Select, Text, Toggle, fmtDate, useAsync } from './ui';
+import { NotSoldNotice } from './Selling';
 import { SampleForm, TestResult, defaultSample, sampleToQuery } from './TestPanel';
 
 export default function DuffelForm({ conn, user, onSaved }: { conn: any; meta: any; user: User; onSaved: () => void }) {
@@ -11,6 +12,8 @@ export default function DuffelForm({ conn, user, onSaved }: { conn: any; meta: a
   const [sample, setSample] = useState(defaultSample('flights'));
   const [result, setResult] = useState<any>(null);
   const [secrets, setSecrets] = useState<any[]>(conn.secrets || []);
+  const [selling, setSelling] = useState<any>(null);
+  useEffect(() => { get('/selling').then(setSelling).catch(() => { /* only for the notice */ }); }, []);
   const save = useAsync<void>();
   const test = useAsync<void>();
   const misc = useAsync<void>();
@@ -34,6 +37,7 @@ export default function DuffelForm({ conn, user, onSaved }: { conn: any; meta: a
           </div>
         )}
       </header>
+      <NotSoldNotice d={selling} enabled={!!conn.enabled} hosted={false} what="Duffel flights" />
       <ErrorBox error={misc.error} />
 
       <div class="card info">

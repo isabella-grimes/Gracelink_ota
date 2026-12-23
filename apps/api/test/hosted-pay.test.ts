@@ -108,6 +108,17 @@ describe('hotel paid to LiteAPI', () => {
     expect(s.text).not.toMatch(/"_supplier"|hosted|commission/);
   });
 
+  it('does not count offers travellers cannot see while online booking is off', async () => {
+    const { setup } = (await call('GET', '/api/admin/selling')).json;
+    const shown = (s: any) => [s.json.offers.length, s.json.providers.find((p: any) => /hotels/.test(p.provider_id)).count];
+    await call('PUT', '/api/admin/selling', { ...setup, enabled: false });
+    expect(shown(await hotels())).toEqual([0, 0]);
+    expect((await call('PUT', '/api/admin/selling', { ...setup, enabled: true })).status).toBe(200);
+    const [offers, count] = shown(await hotels());
+    expect(offers).toBeGreaterThan(0);
+    expect(count).toBe(offers);
+  });
+
   it('gives the payment details to the paying browser only, and stores no client secret', async () => {
     b = await bookHotel();
     expect(b.status, b.text).toBe(200);

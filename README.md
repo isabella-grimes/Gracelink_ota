@@ -341,6 +341,14 @@ Good to know:
 - Places are approximate; a VPN or mobile network can show another city. Known bots are left out.
 - IP addresses are personal data under UK GDPR. They are deleted after 30 days (**Settings → Keep visitors' IP and place**; 0 switches the log off), viewers see shortened addresses, and the terms page tells visitors about it. Have your adviser check that wording.
 
+### "0 results", although the supplier test works
+
+LiteAPI and Duffel offers are only shown when GraceLink can sell them. If a search shows no flights or hotels while **Test request** finds some, check:
+1. **Selling & pricing → Online booking** is **On**.
+2. There is a way to take the customer's card: Stripe under **Payments**, or on the LiteAPI page "The customer pays LiteAPI" with the Payment SDK key.
+
+The supplier's page shows a red notice naming what is missing. The number next to a partner's name on the results page counts only offers travellers can see.
+
 ### Who can do what
 
 | Role | Sales, bookings, invoices, accounting | Booking actions, pricing, company, VAT | Stripe keys |

@@ -172,7 +172,9 @@ async function searchOnce(app: AppContext, q: SearchQuery, searchId: string, { s
   const settled = await Promise.all(runs.map(async (run) => {
     const raw = await run;
     // directly bookable offers get GraceLink's selling price (or are dropped while selling is off)
-    const r = { ...raw, offers: applyOwnRules(priceDirectOffers(raw.offers, sell, q, ownPayments), q, own.cfg) };
+    const sellable = priceDirectOffers(raw.offers, sell, q, ownPayments);
+    // the count next to a partner's name is what the traveller can see, not what was found and then left out
+    const r = { ...raw, status: { ...raw.status, count: raw.status.count - (raw.offers.length - sellable.length) }, offers: applyOwnRules(sellable, q, own.cfg) };
     done.push(r);
     if (onPartial && r.offers.length && done.length < runs.length) onPartial(merge(done));
     return r;
