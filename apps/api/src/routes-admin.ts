@@ -17,6 +17,8 @@ import { allowPrivate, makeContext, rateLimitAllow, writeProviderLogs } from './
 import { decryptSecret, encryptSecret, hashIp, hashPassword, randomToken, sha256Hex, shortId, timingSafeEqual, verifyPassword, visaTravellersAad } from './security';
 import { SearchInput } from './routes-public';
 import { salesRoutes } from './routes-sales';
+import { crmRoutes } from './routes-crm';
+import { maskIp } from './visitor';
 import { deleteAppSecret, setAppSecret, TAMREER_SECRETS, tamreerCheck, tamreerHints, tamreerSignIn } from './tamreer';
 
 type Role = 'super_admin' | 'manager' | 'viewer';
@@ -516,8 +518,8 @@ adminRoutes.get('/clicks', async (c) => {
   if (p.data.status) { where.push('status=?'); args.push(p.data.status); }
   if (p.data.channel) { where.push('channel=?'); args.push(p.data.channel); }
   if (p.data.lead) { where.push('lead_status=?'); args.push(p.data.lead); }
-  const rows = await c.get('app').db.all<Record<string, unknown>>(`SELECT id, sub_id, search_id, connector_id, category, route, price, currency, display_price, display_currency, target_host, status, error, country, locale, created_at, channel, details, lead_status, lead_note, lead_updated_at FROM clicks ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY created_at DESC LIMIT 200`, ...args);
-  return c.json({ clicks: rows.map((r) => ({ ...r, details: r.details ? safeJson(String(r.details)) : null, reference: r.channel === 'whatsapp' ? String(r.sub_id).toUpperCase() : null })) });
+  const rows = await c.get('app').db.all<Record<string, unknown>>(`SELECT id, sub_id, search_id, connector_id, category, route, price, currency, display_price, display_currency, target_host, status, error, country, locale, created_at, channel, details, lead_status, lead_note, lead_updated_at, ip, region, city FROM clicks ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY created_at DESC LIMIT 200`, ...args);
+  return c.json({ clicks: rows.map((r) => ({ ...r, ip: c.get('user').role === 'viewer' ? maskIp(r.ip as string | null) : r.ip, details: r.details ? safeJson(String(r.details)) : null, reference: r.channel === 'whatsapp' ? String(r.sub_id).toUpperCase() : null })) });
 });
 
 function safeJson(s: string): unknown {
@@ -794,3 +796,4 @@ adminRoutes.put('/users/:id', role('super_admin'), async (c) => {
 
 // ---------------- direct selling (bookings, payments, invoices, accounting) ----------------
 adminRoutes.route('/', salesRoutes);
+adminRoutes.route('/', crmRoutes);

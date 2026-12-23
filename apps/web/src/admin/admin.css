@@ -320,3 +320,16 @@ fieldset.rule.off { opacity: .6; }
 .supplier-grid .card > .row:last-child { margin-top: auto; padding-top: .4rem; }
 .conn-row { display: flex; gap: .4rem; align-items: center; padding: .45rem .6rem; border: 1px solid var(--line); border-radius: 8px; text-decoration: none; color: inherit; }
 .conn-row:hover { border-color: var(--accent); }
+
+/* CRM */
+.crm-split { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); align-items: start; }
+@media (max-width: 1100px) { .crm-split { grid-template-columns: minmax(0, 1fr); } }
+.crm-tasks { list-style: none; margin: 0; padding: 0; display: grid; gap: .6rem; }
+.crm-tasks li { display: flex; gap: .6rem; align-items: flex-start; }
+.crm-deal { display: flex; gap: .6rem; align-items: flex-start; overflow-wrap: anywhere; }
+.crm-deal > select { width: auto; flex: none; }
+.crm-deal .grow { min-width: 0; }
+.crm-board { display: grid; grid-template-columns: repeat(5, minmax(210px, 1fr)); gap: .8rem; overflow-x: auto; align-items: start; padding-bottom: .5rem; }
+.crm-board section { display: grid; gap: .6rem; min-width: 0; }
+.crm-board h3 { margin: 0; }
+.crm-board .card { padding: .7rem .8rem; display: grid; gap: .35rem; overflow-wrap: anywhere; margin: 0; }

@@ -11,6 +11,7 @@ import type { AppContext } from './platform';
 import { adapterLimits, buildAdapter, getContent, getSettings, listConnectors, loadSecrets, now, type ConnectorRow, type Settings } from './repo';
 import { shortId } from './security';
 import { getSellSetup, sellVersion } from './selling';
+import { stripeStatus } from './stripe';
 
 const SEARCH_RESULT_TTL_MS = 6 * 3600_000;
 
@@ -148,7 +149,11 @@ async function runOwnFares(adapter: OwnFaresAdapter, q: SearchQuery): Promise<Pr
   return { status: { provider_id: adapter.id, provider_name: adapter.name, status: 'ok', ms: Date.now() - started, count: n.offers.length }, offers: n.offers, exchanges: [] };
 }
 
-async function searchOnce(app: AppContext, q: SearchQuery, settings: Settings, searchId: string, own: OwnSetup, sell: SellSetup): Promise<{ offers: NormalizedOffer[]; all: NormalizedOffer[]; providers: ProviderStatus[] }> {
+interface Merged { offers: NormalizedOffer[]; all: NormalizedOffer[]; providers: ProviderStatus[] }
+interface SearchSetup { settings: Settings; own: OwnSetup; sell: SellSetup; /** GraceLink's own Stripe account is ready */ ownPayments: boolean }
+
+/** `onPartial` is called with what is there so far each time a provider answers while others are still busy. */
+async function searchOnce(app: AppContext, q: SearchQuery, searchId: string, { settings, own, sell, ownPayments }: SearchSetup, onPartial?: (m: Merged) => void): Promise<Merged> {
   const adapters = await enabledAdapters(app, q.category);
   const providers: ProviderStatus[] = [];
   const runs: Promise<ProviderRun>[] = [];
@@ -158,15 +163,23 @@ async function searchOnce(app: AppContext, q: SearchQuery, settings: Settings, s
   }
   const ownAdapter = own.cfg.enabled && q.category === 'flights' && own.fares.some((f) => f.active) ? new OwnFaresAdapter(own.fares) : null;
   if (ownAdapter) runs.push(runOwnFares(ownAdapter, q));
-  // directly bookable offers get GraceLink's selling price (or are dropped while selling is off)
-  const settled = (await Promise.all(runs)).map((r) => ({ ...r, offers: applyOwnRules(priceDirectOffers(r.offers, sell, q), q, own.cfg) }));
+  const priority = Object.fromEntries([...adapters.map(({ adapter }) => [adapter.id, adapter.priority]), ...(ownAdapter ? [[ownAdapter.id, ownAdapter.priority]] : [])]);
+  const merge = (rs: ProviderRun[]): Merged => ({
+    offers: mergeOffers(rs.map((r) => r.offers), { displayCurrency: q.currency, rates: settings.rates, priority, ordering: settings.providerOrdering }).slice(0, settings.maxResults),
+    all: rs.flatMap((r) => r.offers), providers: [...providers, ...rs.map((r) => r.status)],
+  });
+  const done: ProviderRun[] = [];
+  const settled = await Promise.all(runs.map(async (run) => {
+    const raw = await run;
+    // directly bookable offers get GraceLink's selling price (or are dropped while selling is off)
+    const r = { ...raw, offers: applyOwnRules(priceDirectOffers(raw.offers, sell, q, ownPayments), q, own.cfg) };
+    done.push(r);
+    if (onPartial && r.offers.length && done.length < runs.length) onPartial(merge(done));
+    return r;
+  }));
   const logs = settled.flatMap((r) => r.exchanges.map((ex) => ({ ...ex, connector_id: r.status.provider_id })));
   if (logs.length) app.defer(writeProviderLogs(app, searchId, logs, settings.logResponseBodies));
-  providers.push(...settled.map((r) => r.status));
-  const priority = Object.fromEntries([...adapters.map(({ adapter }) => [adapter.id, adapter.priority]), ...(ownAdapter ? [[ownAdapter.id, ownAdapter.priority]] : [])]);
-  const all = settled.flatMap((r) => r.offers);
-  const offers = mergeOffers(settled.map((r) => r.offers), { displayCurrency: q.currency, rates: settings.rates, priority, ordering: settings.providerOrdering }).slice(0, settings.maxResults);
-  return { offers, all, providers };
+  return merge(settled);
 }
 
 export async function writeProviderLogs(app: AppContext, searchId: string | null, logs: (ExchangeLog & { connector_id: string })[], bodies = true) {
@@ -176,11 +189,29 @@ export async function writeProviderLogs(app: AppContext, searchId: string | null
   })));
 }
 
-export async function runSearch(app: AppContext, q: SearchQuery): Promise<SearchResponse> {
-  const [settings, own, sell] = await Promise.all([getSettings(app.db), loadOwnBooking(app), getSellSetup(app.db)]);
+/** What leaves the server (and the shared cache) never carries supplier cost or supplier ids. */
+function publicResponse(r: SearchResponse): SearchResponse {
+  const out = { ...r, offers: r.offers.map(publicOffer), legs: r.legs?.map((l) => ({ ...l, offers: l.offers.map(publicOffer) })) };
+  if (!out.legs) delete out.legs;
+  return out;
+}
+
+/** Offers kept server-side for click redirects and checkout (deep links are built only on click). */
+async function storeOffers(app: AppContext, searchId: string, q: SearchQuery, all: NormalizedOffer[], shown: NormalizedOffer[]) {
+  const byId: Record<string, NormalizedOffer> = {};
+  for (const o of [...all, ...shown]) byId[o.id] = o;
+  await app.db.run('INSERT INTO search_results(search_id,payload,expires_at) VALUES(?,?,?) ON CONFLICT(search_id) DO UPDATE SET payload=excluded.payload, expires_at=excluded.expires_at',
+    searchId, JSON.stringify({ query: q, offers: byId }), now() + SEARCH_RESULT_TTL_MS);
+}
+
+/** `onPartial` receives results early, while slower providers are still answering (never after the final result). */
+export async function runSearch(app: AppContext, q: SearchQuery, onPartial?: (r: SearchResponse) => void): Promise<SearchResponse> {
+  const [settings, own, sell, stripe, connectors] = await Promise.all([getSettings(app.db), loadOwnBooking(app), getSellSetup(app.db), stripeStatus(app), listConnectors(app.db)]);
+  const setup: SearchSetup = { settings, own, sell, ownPayments: stripe.ready };
+  const live = connectors.filter((r) => r.enabled && r.category === q.category).map((r) => `${r.id}:${r.version}`).sort().join(',');
   const started = Date.now();
-  // own fares/rules and pricing versions are part of the key, so admin edits show without waiting for the cache
-  const cacheKey = `s:${await sha256Hex(queryKey(q) + '|own:' + own.version + '|sell:' + (await sellVersion(sell)))}`;
+  // own fares/rules, pricing and connector versions are part of the key, so admin edits show without waiting for the cache
+  const cacheKey = `s:${await sha256Hex(queryKey(q) + '|own:' + own.version + '|sell:' + (await sellVersion(sell)) + '|pay:' + stripe.ready + '|with:' + live)}`;
   const hit = settings.searchCacheSeconds > 0 ? await app.cache.get(cacheKey) : null;
   let resp: SearchResponse | undefined;
   let all: NormalizedOffer[] = [];
@@ -194,7 +225,7 @@ export async function runSearch(app: AppContext, q: SearchQuery): Promise<Search
     if (q.tripType === 'multi' && q.legs?.length) {
       const legs = await Promise.all(q.legs.map(async (leg) => {
         const lq: SearchQuery = { ...q, tripType: 'oneway', origin: leg.origin, destination: leg.destination, departDate: leg.date, returnDate: undefined, legs: undefined };
-        return { leg, r: await searchOnce(app, lq, settings, searchId, own, sell) };
+        return { leg, r: await searchOnce(app, lq, searchId, setup) };
       }));
       const providers = new Map<string, ProviderStatus>();
       for (const l of legs) for (const p of l.r.providers) {
@@ -204,18 +235,18 @@ export async function runSearch(app: AppContext, q: SearchQuery): Promise<Search
       all = legs.flatMap((l) => l.r.all);
       resp = { search_id: searchId, query: q, offers: legs.flatMap((l) => l.r.offers), legs: legs.map((l) => ({ leg: l.leg, offers: l.r.offers })), providers: [...providers.values()], currency: q.currency, cached: false };
     } else {
-      const r = await searchOnce(app, q, settings, searchId, own, sell);
+      const respOf = (m: Merged): SearchResponse => ({ search_id: searchId, query: q, offers: m.offers, providers: m.providers, currency: q.currency, cached: false });
+      // early results are stored before they are shown, so their buttons work at once; one at a time, newest last
+      let early: Promise<void> = Promise.resolve();
+      const r = await searchOnce(app, q, searchId, setup, onPartial && ((m) => {
+        early = early.then(async () => { await storeOffers(app, searchId, q, m.all, m.offers); onPartial(publicResponse(respOf(m))); }).catch((e) => console.error('early results failed', e));
+      }));
+      await early;
       all = r.all;
-      resp = { search_id: searchId, query: q, offers: r.offers, providers: r.providers, currency: q.currency, cached: false };
+      resp = respOf(r);
     }
-    // offers kept server-side for click redirects (deep links are built only on click)
-    const byId: Record<string, NormalizedOffer> = {};
-    for (const o of all) byId[o.id] = o;
-    for (const o of resp.offers) byId[o.id] = o;
-    await app.db.run('INSERT INTO search_results(search_id,payload,expires_at) VALUES(?,?,?)', searchId, JSON.stringify({ query: q, offers: byId }), now() + SEARCH_RESULT_TTL_MS);
-    // what leaves the server (and the shared cache) never carries supplier cost or supplier ids
-    resp = { ...resp, offers: resp.offers.map(publicOffer), legs: resp.legs?.map((l) => ({ ...l, offers: l.offers.map(publicOffer) })) };
-    if (!resp.legs) delete resp.legs;
+    await storeOffers(app, searchId, q, all, resp.offers);
+    resp = publicResponse(resp);
     const anyOk = resp.providers.some((p) => p.status === 'ok' || p.status === 'cached');
     if (settings.searchCacheSeconds > 0 && anyOk) app.defer(app.cache.put(cacheKey, JSON.stringify(resp), Math.min(settings.searchCacheSeconds, SEARCH_RESULT_TTL_MS / 1000 - 600)));
   }

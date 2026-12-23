@@ -5,17 +5,17 @@ import { z } from 'zod';
 import type { AppContext } from './platform';
 import { getAppSecret } from './app-secrets';
 import {
-  advanceBooking, BookInput, bookingEvent, checkAccess, CheckoutError, getBooking, getBookingByRef, loadInvoiceDoc, moveBooking, publicBooking, quoteOffer, startCheckout,
+  advanceBooking, BookInput, bookingEvent, checkAccess, CheckoutError, completeHosted, getBooking, getBookingByRef, loadInvoiceDoc, moveBooking, publicBooking, quoteOffer, startCheckout,
 } from './booking';
 import { now } from './repo';
 import { rateLimitAllow } from './search';
 import { hashIp } from './security';
 import { STRIPE_SECRETS } from './stripe';
+import { clientIp, logVisit } from './visitor';
 
 type HEnv = { Variables: { app: AppContext } };
 export const checkoutRoutes = new Hono<HEnv>();
 
-const clientIp = (c: any): string => c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for')?.split(',')[0].trim() || '0.0.0.0';
 async function limit(app: AppContext, c: any, bucket: string, perMinute: number) {
   const ip = clientIp(c);
   if (app.env.RL_PUBLIC && !(await app.env.RL_PUBLIC.limit({ key: `${bucket}:${ip}` })).success) return false;
@@ -49,13 +49,32 @@ checkoutRoutes.post('/checkout/book', async (c) => {
   const p = BookInput.safeParse(body);
   if (!p.success) return c.json({ error: 'Please check the form', code: 'invalid', issues: p.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })) }, 400);
   c.header('cache-control', 'no-store');
-  try { return c.json(await startCheckout(app, p.data)); } catch (e) { return fail(c, e); }
+  try {
+    const r = await startCheckout(app, p.data);
+    logVisit(app, c, { kind: 'checkout', path: '/checkout/', detail: r.ref, locale: p.data.locale });
+    return c.json(r);
+  } catch (e) { return fail(c, e); }
 });
 
 const Lookup = z.object({
   ref: z.string().trim().toUpperCase().regex(/^GL[A-Z0-9]{8}$/),
   token: z.string().max(80).optional(),
   email: z.string().trim().max(200).optional(),
+});
+
+/** The customer finished paying the supplier in the browser: make the booking. */
+checkoutRoutes.post('/checkout/complete', async (c) => {
+  const app = c.get('app');
+  if (!(await limit(app, c, 'book', 10))) return c.json({ error: 'Too many attempts, please wait a minute.' }, 429);
+  c.header('cache-control', 'no-store');
+  const p = z.object({ ref: Lookup.shape.ref, token: z.string().min(10).max(80) }).safeParse(await c.req.json().catch(() => null));
+  const b = p.success ? await getBookingByRef(app, p.data.ref) : null;
+  // the token only: knowing the email address is not enough to act on a booking
+  if (!p.success || !b || !(await checkAccess(app, b, p.data.token))) return c.json({ error: 'We could not find a booking with these details.' }, 404);
+  if (b.pay_mode !== 'supplier') return c.json({ error: 'This booking is not paid this way' }, 400);
+  const work = completeHosted(app, b);
+  app.defer(work.catch(() => undefined)); // goes on when the customer closes the page
+  try { return c.json({ booking: await publicBooking(app, await work) }); } catch (e) { return fail(c, e); }
 });
 
 async function readLookup(c: any) {

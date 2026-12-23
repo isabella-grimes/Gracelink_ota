@@ -74,6 +74,36 @@ export async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
   return j as T;
 }
 
+/**
+ * Search whose results come in while slower partners are still answering: `onUpdate` gets what is
+ * there so far, the returned promise the complete result.
+ */
+export async function searchStream<T>(query: unknown, onUpdate: (r: T) => void, signal?: AbortSignal): Promise<T> {
+  const r = await fetch(api('/search'), { method: 'POST', headers: { 'content-type': 'application/json', accept: 'text/event-stream' }, body: JSON.stringify(query), signal });
+  if (!r.ok || !r.body || !(r.headers.get('content-type') || '').includes('event-stream')) {
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error((j as any).error || `HTTP ${r.status}`), { status: r.status, body: j });
+    return j as T;
+  }
+  const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
+  let text = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) throw new Error(t('results.error')); // cut off before the last update
+    text += value;
+    let end: number;
+    while ((end = text.indexOf('\n\n')) >= 0) {
+      const line = text.slice(0, end);
+      text = text.slice(end + 2);
+      if (!line.startsWith('data: ')) continue;
+      const m = JSON.parse(line.slice(6)) as { done: boolean; result?: T; error?: string };
+      if (m.error || !m.result) throw new Error(m.error || t('results.error'));
+      if (m.done) return m.result;
+      onUpdate(m.result);
+    }
+  }
+}
+
 export const isoDate = (d: Date) => d.toISOString().slice(0, 10);
 export const addDays = (iso: string, n: number) => isoDate(new Date(Date.parse(iso + 'T12:00:00Z') + n * 86400000));
 export const localeHref = (path: string) => (locale() === 'ar' ? '/ar' + path : path);

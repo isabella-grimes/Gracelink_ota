@@ -81,7 +81,7 @@ export function Selling({ tab, user }: { tab?: string; user: User }) {
   const save = (next = s) => a.run(async () => { const r = await put('/selling', next); setD({ ...d, setup: r.setup }); setS(r.setup); setSaved('Saved.'); });
   const supplierReady = d.suppliers.some((x: any) => x.connectors.some((c: any) => c.enabled));
   const checks = [
-    { ok: d.stripe.ready, label: 'Card payments set up', href: '#/payments', fix: 'Add your Stripe keys' },
+    { ok: d.stripe.ready || d.supplierPay, label: d.stripe.ready || !d.supplierPay ? 'Card payments set up' : 'Card payments set up (customers pay LiteAPI)', href: '#/payments', fix: 'Add your Stripe keys, or let customers pay LiteAPI (Booking suppliers → LiteAPI)' },
     { ok: supplierReady, label: 'A booking supplier is connected and enabled', href: '#/suppliers', fix: 'Connect Duffel or LiteAPI' },
     { ok: !!s.company.address.trim(), label: 'Company address for invoices', href: '#/selling/company', fix: 'Add it' },
     { ok: s.vat.treatment === 'none' || !!s.company.vatNumber.trim(), label: 'VAT number (needed when VAT applies)', href: '#/selling/company', fix: 'Add it' },

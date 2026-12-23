@@ -1,11 +1,13 @@
 /** The customer's booking page: status (updates while the ticket is issued), tickets and invoice. */
 import { api, esc, t } from './common';
-import { moneyExact, tripHtml } from './checkout';
+import { completeBooking, moneyExact, tripHtml } from './checkout';
 import { tc } from './stay';
 
 interface PublicBooking {
   ref: string; category?: string; status: string; summary: string; offer: any; total: { amount_minor: number; currency: string }; airline_ref: string | null;
   passengers: { name: string; type: string; tickets: string[] }[]; conditions: string[]; test_mode: boolean; created_at: number; invoice: { number: string } | null;
+  /** the card payment was taken by the booking partner */
+  paid_to_supplier?: boolean;
 }
 
 const PENDING = new Set(['awaiting_payment', 'authorized', 'booking']);
@@ -30,9 +32,11 @@ export function initBooking() {
     const pending = PENDING.has(b.status);
     const tone = b.status === 'confirmed' ? 'ok' : b.status === 'failed' || b.status === 'expired' ? 'err' : 'warn';
     const c = b.category;
-    const statusKey = `bk.status.${b.status}`;
+    // where the booking partner took the payment, "nothing was charged" would not be right
+    const hosted = b.paid_to_supplier ? '.s' : '';
+    const statusKey = `bk.status.${b.status}${hosted && (b.status === 'failed' || b.status === 'expired') ? hosted : ''}`;
     const slow = b.status === 'booking' && Date.now() - b.created_at > 10 * 60_000;
-    const explain = b.status === 'confirmed' || b.status === 'failed' || b.status === 'needs_attention' ? tc(c, `bk.explain.${b.status}`) : slow ? tc(c, 'bk.explain.waiting') : pending ? t('bk.explain.pending') : '';
+    const explain = b.status === 'confirmed' || b.status === 'failed' || b.status === 'needs_attention' ? (hosted && b.status === 'failed' ? t('bk.explain.failed.s') : tc(c, `bk.explain.${b.status}`)) : slow ? (hosted ? t('bk.explain.waiting.s') : tc(c, 'bk.explain.waiting')) : pending ? t('bk.explain.pending') : '';
     view.innerHTML = `
       ${b.test_mode ? `<p class="notice warn">${esc(tc(c, 'co.testMode'))}</p>` : ''}
       <div class="bk-head">
@@ -65,14 +69,23 @@ export function initBooking() {
       const r = await fetch(api('/booking/lookup'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(creds) });
       if (r.status === 404) { view.hidden = true; findForm.hidden = false; err.textContent = t('bk.notFound'); err.hidden = false; return; }
       if (!r.ok) throw new Error(String(r.status));
-      render(((await r.json()) as { booking: PublicBooking }).booking);
+      const { booking } = (await r.json()) as { booking: PublicBooking };
+      render(booking);
+      // back from the card form, but the server has not heard about the payment yet
+      if (paid && booking.paid_to_supplier && creds.token && (booking.status === 'awaiting_payment' || booking.status === 'expired') && told < 3) { told++; completeBooking(creds.ref, creds.token).catch(() => { /* asked again at the next check */ }); }
     } catch {
       if (polls < 60) timer = window.setTimeout(load, 8000);
     }
   }
 
   const ref = (params.get('ref') || '').trim().toUpperCase();
-  if (params.get('paid')) { const n = $('[data-paid]'); n.hidden = false; }
+  // some banks send the customer away and back; Stripe then adds how the payment went
+  const outcome = params.get('redirect_status');
+  const paid = !!params.get('paid') && (!outcome || outcome === 'succeeded' || outcome === 'pending');
+  let told = 0;
+  if (outcome) history.replaceState(null, '', `${location.pathname}?ref=${encodeURIComponent(ref)}${paid ? '&paid=1' : ''}`); // drops the payment's secret from the address
+  if (params.get('paid') && !paid) { const n = $('[data-paid]'); n.textContent = t('co.cancelled.s'); n.className = 'notice warn'; n.hidden = false; }
+  if (paid) { const n = $('[data-paid]'); n.hidden = false; }
   if (REF.test(ref)) {
     $<HTMLInputElement>('[name="ref"]').value = ref;
     const token = storedToken(ref);

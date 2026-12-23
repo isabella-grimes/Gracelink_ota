@@ -1,7 +1,7 @@
 /** Results page: run the search, then sort / filter / render client-side. */
 import { sortOffers, type SortKey } from '@gracelink/core/merge';
 import type { NormalizedOffer, SearchResponse } from '@gracelink/core/schema';
-import { addDays, api, dateLabel, duration, esc, getCurrency, getJson, locale, localeHref, money, t, timeOf } from './common';
+import { addDays, api, dateLabel, duration, esc, getCurrency, getJson, locale, localeHref, money, searchStream, t, timeOf } from './common';
 import { cancelBadge, payAtHotel, tc } from './stay';
 
 const AIRLINE_LOGO = (code: string) => `https://pics.avs.io/56/56/${encodeURIComponent(code)}.png`;
@@ -294,15 +294,21 @@ export async function initResults() {
   // on phones, results come first; filters stay one tap away
   if (matchMedia('(max-width: 979px)').matches) $('[data-filters-box]').removeAttribute('open');
   for (const b of document.querySelectorAll<HTMLButtonElement>('[data-sort]')) b.addEventListener('click', () => { state.sort = b.dataset.sort as SortKey; renderList(); });
+  let current: AbortController | undefined;
+  const show = (r: SearchResponse) => { state.resp = r; renderProviders(); renderLegTabs(); renderFilters(offersForView()); renderList(); };
   const run = async () => {
+    current?.abort(); // e.g. the currency was changed while searching
+    const mine = (current = new AbortController());
+    state.leg = 0;
     $('[data-list]').innerHTML = '<div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>';
     $('[data-status]').textContent = t('results.searching');
     try {
-      state.resp = await getJson<SearchResponse>('/search', { method: 'POST', body: JSON.stringify(buildQuery(p)) });
-      state.leg = 0;
+      const all = await searchStream<SearchResponse>(buildQuery(p), (r) => { if (current === mine) { show(r); $('[data-status]').textContent = t('results.more'); } }, mine.signal);
+      if (current !== mine) return;
       $('[data-status]').textContent = '';
-      renderProviders(); renderLegTabs(); renderFilters(offersForView()); renderList();
+      show(all);
     } catch (e) {
+      if (current !== mine) return;
       const body = (e as any).body;
       $('[data-status]').textContent = '';
       $('[data-list]').innerHTML = `<p class="notice">${esc(body?.issues?.[0]?.message || (e as Error).message || t('results.error'))}</p>`;

@@ -35,7 +35,14 @@ const t = makeT(locale, content.translations?.[locale] || {});
         <label class="consent"><input type="checkbox" name="accept_terms" required /> <span><span data-tc="co.terms">{t('co.terms')}</span> <a data-terms-link href={locale === 'ar' ? '/ar/terms/' : '/terms/'} target="_blank" rel="noopener">{t('co.termsLink')}</a></span></label>
         <p class="form-error" role="alert" data-error hidden></p>
         <button class="btn btn-gold wide" type="submit" data-submit>{t('co.pay')}</button>
-        <p class="muted small">🔒 <span data-tc="co.payNote">{t('co.payNote')}</span></p>
+        <p class="muted small">🔒 <span data-pay-note data-tc="co.payNote">{t('co.payNote')}</span></p>
+      </form>
+      <form class="co-main co-hosted" data-hosted hidden novalidate>
+        <h2>{t('co.card.s')}</h2>
+        <div class="co-card" data-card></div>
+        <p class="form-error" role="alert" data-card-error hidden></p>
+        <button class="btn btn-gold wide" type="submit">{t('co.pay')}</button>
+        <p class="muted small">🔒 {t('co.payNote.s')}</p>
       </form>
       <aside class="co-side" data-summary hidden aria-label={t('co.trip')}>
         <div class="co-card">

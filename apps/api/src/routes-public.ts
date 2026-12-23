@@ -4,10 +4,11 @@ import { z } from 'zod';
 import { CATEGORIES, GlobalVisaRequestSchema, PRIVATE_CONTENT_KEYS, PURPOSE_NAMES, ServiceRequestSchema, TravelpayoutsAdapter, countryName, globalVisaMessage, offeredTo, publicGeneralServices, publicGlobalVisa, serviceMessage, type VisaSetup, leadDetails, leadReference, maskIqama, publicTamreerResult, publicVisaInfo, VisaCheckSchema, VisaRequestSchema, VisaSetupSchema, visaMessage, whatsappMessage, whatsappUrl, type SearchQuery } from '@gracelink/core';
 import type { AppContext } from './platform';
 import { buildAdapter, getAllContent, getContent, getConnector, getSettings, listConnectors, loadSecrets, now, postbackConfig } from './repo';
-import { loadOwnBooking, loadStoredOffer, makeContext, rateLimitAllow, runSearch, writeProviderLogs } from './search';
+import { loadOwnBooking, loadStoredOffer, makeContext, rateLimitAllow, routeOf, runSearch, writeProviderLogs } from './search';
 import { encryptSecret, hashIp, shortId, timingSafeEqual, visaTravellersAad } from './security';
 import { hasTamreerCredentials, tamreerCheck } from './tamreer';
 import { currentWeather } from './weather';
+import { clickPlace, clientIp, logVisit, placeOf } from './visitor';
 import { FALLBACK_PLACES } from '@gracelink/core/places';
 
 type HEnv = { Variables: { app: AppContext } };
@@ -47,10 +48,6 @@ export const SearchInput = z.object({
   if (v.category === 'hotels' && (!v.departDate || !v.returnDate)) ctx.addIssue({ code: 'custom', message: 'Check-in and check-out dates are required', path: ['departDate'] });
 });
 
-function clientIp(c: { req: { header(n: string): string | undefined } }): string {
-  return c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for')?.split(',')[0].trim() || '0.0.0.0';
-}
-
 async function limitPublic(app: AppContext, c: any, bucket: string, perMinute: number): Promise<boolean> {
   const ip = clientIp(c);
   // edge limiter (fixed 60/min, cheap) first, then the admin-configurable per-minute limit
@@ -74,11 +71,33 @@ publicRoutes.post('/search', async (c) => {
     tripType: v.category === 'flights' ? (v.tripType ?? (v.returnDate ? 'round' : 'oneway')) : undefined,
     returnDate: v.tripType === 'oneway' ? undefined : v.returnDate,
     currency,
-    country: (c.req.header('cf-ipcountry') || '').toUpperCase().slice(0, 2) || undefined,
+    country: placeOf(app, c).country ?? undefined,
   };
-  const r = await runSearch(app, q);
+  logVisit(app, c, { kind: 'search', path: '/search/', detail: `${v.category}: ${v.category === 'flights' && v.tripType === 'multi' ? (v.legs ?? []).map((l) => `${l.origin}-${l.destination}`).join(', ') : v.location || routeOf(q)}`, locale: v.locale });
   c.header('cache-control', 'no-store');
-  return c.json(r);
+  if (!(c.req.header('accept') || '').includes('text/event-stream')) return c.json(await runSearch(app, q));
+  // results as they come in: one "data:" line per update, the last one marked `done`
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  const out = writable.getWriter(), enc = new TextEncoder();
+  // a visitor who left must not stop the search: its results are still cached
+  const send = (x: unknown) => { out.write(enc.encode(`data: ${JSON.stringify(x)}\n\n`)).catch(() => {}); };
+  app.defer((async () => {
+    try { send({ done: true, result: await runSearch(app, q, (r) => send({ done: false, result: r })) }); }
+    catch (e) { console.error('search failed', e); send({ done: true, error: 'Search failed. Please try again.' }); }
+    finally { out.close().catch(() => {}); }
+  })());
+  c.header('content-type', 'text/event-stream; charset=utf-8');
+  c.header('x-accel-buffering', 'no');
+  return c.body(readable);
+});
+
+/** Page views for the visitor log, sent by the site when a page opens. */
+publicRoutes.post('/visit', async (c) => {
+  const app = c.get('app');
+  if (!(await limitPublic(app, c, 'visit', 60))) return c.body(null, 204);
+  const p = z.object({ path: z.string().max(300).regex(/^\/[^?#]*$/), referrer: z.string().max(253).regex(/^[a-z0-9.-]*$/i).default(''), locale: z.enum(['en', 'ar']).default('en') }).safeParse(await c.req.json().catch(() => null));
+  if (p.success) logVisit(app, c, { kind: 'page', ...p.data });
+  return c.body(null, 204);
 });
 
 /** Categories that currently have at least one enabled connector (drives the search tabs). */
@@ -105,14 +124,14 @@ async function readForm<T extends z.ZodTypeAny>(c: Context, schema: T): Promise<
 
 /**
  * The visitor's approximate location, so the site can tell whether the Sun is up where they are
- * (day or night theme). On Cloudflare it comes from the request's IP geolocation (request.cf);
- * elsewhere it is unknown and the site falls back to the visitor's time zone. Nothing is stored.
+ * (day or night theme). Unknown when there is no location source; the site then uses the visitor's
+ * time zone. Rounded to about 10 km.
  */
 publicRoutes.get('/geo', (c) => {
-  const cf = (c.req.raw as Request & { cf?: Record<string, unknown> }).cf || {};
-  const num = (v: unknown) => { const n = typeof v === 'string' ? parseFloat(v) : typeof v === 'number' ? v : NaN; return Number.isFinite(n) ? Math.round(n * 10) / 10 : null; };
+  const p = placeOf(c.get('app'), c);
+  const round = (n: number | null) => (n == null ? null : Math.round(n * 10) / 10);
   c.header('cache-control', 'private, no-store');
-  return c.json({ lat: num(cf.latitude), lon: num(cf.longitude), timezone: typeof cf.timezone === 'string' ? cf.timezone : null });
+  return c.json({ lat: round(p.lat), lon: round(p.lon), timezone: p.timezone });
 });
 
 /** The weather now near a place, for the site's sky and colours. `weather` is null when it is not known. */
@@ -186,6 +205,7 @@ publicRoutes.post('/visa/request', async (c) => {
   await app.db.run('INSERT INTO visa_requests(id,reference,service_id,service_name,name,phone,iqama_masked,nationality,duration_months,travel_date,notes,locale,status,ip_hash,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
     shortId('v'), reference, service.id, service.name.en || service.id, r.name, r.phone, maskIqama(r.iqama) || null, r.nationality || null,
     service.ask_duration ? r.duration_months : null, r.travel_date || null, r.notes || null, r.locale, 'new', await hashIp(clientIp(c), app.env.IP_HASH_SALT), now());
+  logVisit(app, c, { kind: 'request', path: '/services/', detail: reference, locale: r.locale });
   c.header('cache-control', 'no-store');
   return c.json({ ok: true, reference, whatsappUrl: url });
 });
@@ -210,6 +230,7 @@ publicRoutes.post('/visa/apply', async (c) => {
   await app.db.run('INSERT INTO visa_requests(id,reference,service_id,service_name,name,phone,nationality,travel_date,notes,locale,status,ip_hash,created_at,kind,destination,departure_date,email,travellers_count,travellers_enc) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
     id, reference, product?.id ?? r.purpose, what, r.name, r.phone, countryName(r.passport, 'en'), r.arrival, r.notes || null, r.locale, 'new', await hashIp(clientIp(c), app.env.IP_HASH_SALT), now(),
     'global', r.destination, r.departure || null, r.email || null, r.travellers.length, await encryptSecret(JSON.stringify(r.travellers), app.env.ENCRYPTION_KEY, visaTravellersAad(id)));
+  logVisit(app, c, { kind: 'request', path: '/visa/', detail: reference, locale: r.locale });
   return c.json({ ok: true, reference, whatsappUrl: whatsappUrl(number, globalVisaMessage(r, product, reference)) });
 });
 
@@ -229,6 +250,7 @@ publicRoutes.post('/services/request', async (c) => {
   const reference = 'SR' + shortId('').toUpperCase();
   await app.db.run('INSERT INTO visa_requests(id,reference,service_id,service_name,name,phone,notes,locale,status,ip_hash,created_at,kind) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
     shortId('v'), reference, service.id, service.name.en || service.id, r.name, r.phone, r.notes || null, r.locale, 'new', await hashIp(clientIp(c), app.env.IP_HASH_SALT), now(), 'general');
+  logVisit(app, c, { kind: 'request', path: '/services/', detail: reference, locale: r.locale });
   return c.json({ ok: true, reference, whatsappUrl: whatsappUrl(number, serviceMessage(service, r, reference)) });
 });
 
@@ -367,10 +389,10 @@ publicRoutes.get('/content', async (c) => {
 publicRoutes.get('/go/:searchId/:offerId', async (c) => {
   const app = c.get('app');
   const site = app.env.PUBLIC_SITE_URL || '/';
-  const fail = async (connectorId: string, error: string, extra: Record<string, unknown> = {}) => {
-    await app.db.run('INSERT INTO clicks(id,sub_id,search_id,connector_id,offer_id,status,error,ip_hash,user_agent,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',
-      shortId('c'), shortId('gl'), c.req.param('searchId').slice(0, 40), connectorId, c.req.param('offerId').slice(0, 60), 'failed', error.slice(0, 500), await hashIp(clientIp(c), app.env.IP_HASH_SALT), (c.req.header('user-agent') || '').slice(0, 200), now());
-    void extra;
+  const at = await clickPlace(app, c);
+  const fail = async (connectorId: string, error: string) => {
+    await app.db.run('INSERT INTO clicks(id,sub_id,search_id,connector_id,offer_id,status,error,ip_hash,user_agent,created_at,country,ip,region,city) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      shortId('c'), shortId('gl'), c.req.param('searchId').slice(0, 40), connectorId, c.req.param('offerId').slice(0, 60), 'failed', error.slice(0, 500), await hashIp(clientIp(c), app.env.IP_HASH_SALT), (c.req.header('user-agent') || '').slice(0, 200), now(), at.country, at.ip, at.region, at.city);
     return c.redirect(`${site.replace(/\/$/, '')}/redirect-error/?reason=${encodeURIComponent(error.slice(0, 80))}`, 302);
   };
   if (!(await limitPublic(app, c, 'go', 60))) return c.text('Too many requests', 429);
@@ -399,10 +421,11 @@ publicRoutes.get('/go/:searchId/:offerId', async (c) => {
     catch (e) { return fail(stored.offer.provider_id, (e as Error).message); }
     const o = stored.offer;
     const q = stored.query;
-    await app.db.run('INSERT INTO clicks(id,sub_id,search_id,connector_id,offer_id,category,route,price,currency,display_price,display_currency,target_host,status,ip_hash,user_agent,country,locale,created_at,channel,details,lead_status) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    await app.db.run('INSERT INTO clicks(id,sub_id,search_id,connector_id,offer_id,category,route,price,currency,display_price,display_currency,target_host,status,ip_hash,user_agent,country,locale,created_at,channel,details,lead_status,ip,region,city) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       clickId, subId, searchId, o.provider_id, offerId, o.category, q.category === 'flights' ? `${q.origin}-${q.destination}` : (q.destination || q.location || null), o.price, o.currency, o.display_price ?? null, o.display_currency ?? null,
-      'wa.me', 'redirected', await hashIp(clientIp(c), app.env.IP_HASH_SALT), (c.req.header('user-agent') || '').slice(0, 200), (c.req.header('cf-ipcountry') || '').slice(0, 2) || null, q.locale, now(),
-      'whatsapp', JSON.stringify(leadDetails(o, q)), 'new');
+      'wa.me', 'redirected', await hashIp(clientIp(c), app.env.IP_HASH_SALT), (c.req.header('user-agent') || '').slice(0, 200), at.country, q.locale, now(),
+      'whatsapp', JSON.stringify(leadDetails(o, q)), 'new', at.ip, at.region, at.city);
+    logVisit(app, c, { kind: 'click', path: '/search/', detail: `WhatsApp ${leadReference(subId)}`, locale: q.locale });
     c.header('cache-control', 'no-store');
     c.header('referrer-policy', 'no-referrer');
     return c.redirect(url, 302);
@@ -426,9 +449,10 @@ publicRoutes.get('/go/:searchId/:offerId', async (c) => {
   }
   const o = stored.offer;
   const q = stored.query;
-  await app.db.run('INSERT INTO clicks(id,sub_id,search_id,connector_id,offer_id,category,route,price,currency,display_price,display_currency,target_host,status,ip_hash,user_agent,country,locale,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+  await app.db.run('INSERT INTO clicks(id,sub_id,search_id,connector_id,offer_id,category,route,price,currency,display_price,display_currency,target_host,status,ip_hash,user_agent,country,locale,created_at,ip,region,city) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
     clickId, subId, searchId, row.id, offerId, o.category, q.category === 'flights' ? `${q.origin}-${q.destination}` : (q.destination || q.location || null), o.price, o.currency, o.display_price ?? null, o.display_currency ?? null,
-    new URL(url).hostname, 'redirected', await hashIp(clientIp(c), app.env.IP_HASH_SALT), (c.req.header('user-agent') || '').slice(0, 200), (c.req.header('cf-ipcountry') || '').slice(0, 2) || null, q.locale, now());
+    new URL(url).hostname, 'redirected', await hashIp(clientIp(c), app.env.IP_HASH_SALT), (c.req.header('user-agent') || '').slice(0, 200), at.country, q.locale, now(), at.ip, at.region, at.city);
+  logVisit(app, c, { kind: 'click', path: '/search/', detail: `${row.name}: ${q.category === 'flights' ? `${q.origin}-${q.destination}` : q.location || q.destination || ''}`, locale: q.locale });
   if (ctx.exchanges.length) app.defer(writeProviderLogs(app, searchId, ctx.exchanges.map((x) => ({ ...x, connector_id: row.id }))));
   c.header('cache-control', 'no-store');
   c.header('referrer-policy', 'no-referrer-when-downgrade');

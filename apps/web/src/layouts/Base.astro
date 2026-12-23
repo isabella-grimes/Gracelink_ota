@@ -203,8 +203,18 @@ const org = {
     initCurrencySelect();
     pauseLogoMarks();
   </script>
-  <!-- Day or night theme, continued (see the head): ask once a week where the visitor is (Cloudflare's IP geolocation,
-       nothing is stored on the server), and check again every minute, so the theme turns at sunrise and sunset. -->
+  <!-- One line in the visitor log (Admin → Logs → Visitors): the page and the site the visitor came from, never the query string. -->
+  <script is:inline define:vars={{ apiBase, locale }}>
+    (function () {
+      var from = ''; try { from = document.referrer ? new URL(document.referrer).hostname : ''; } catch (e) {}
+      function send() { fetch(apiBase + '/visit', { method: 'POST', keepalive: true, credentials: 'omit', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: location.pathname, referrer: from === location.hostname ? '' : from, locale: locale }) }).catch(function () {}); }
+      // after the page has loaded, so it never slows it down; not for pages a browser only prepares in advance
+      function later() { setTimeout(send, 800); }
+      function ready() { if (document.readyState === 'complete') later(); else addEventListener('load', later, { once: true }); }
+      if (document.prerendering) document.addEventListener('prerenderingchange', ready, { once: true }); else ready();
+    })();
+  </script>
+  <!-- Day or night theme, continued (see the head): ask once a week roughly where the visitor is (from the IP address), and check again every minute, so the theme turns at sunrise and sunset. -->
   <script is:inline define:vars={{ apiBase }}>
     (function () {
       var T = window.GLTheme; if (!T) return;

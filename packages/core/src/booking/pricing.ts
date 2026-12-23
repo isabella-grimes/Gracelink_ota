@@ -65,14 +65,22 @@ export function vatInMargin(setup: SellSetup, marginMinor: number): number {
 
 /**
  * Turn directly bookable offers (price = supplier price) into GraceLink selling prices.
- * Offers are dropped when direct selling is switched off or the currency cannot be charged.
+ * Offers are dropped when direct selling is switched off or the currency cannot be charged, and,
+ * with `ownPayments` false (no Stripe account set up), when GraceLink would have to take the card.
+ * Offers paid to the supplier already carry their final price, so no markup is added to them.
  */
-export function priceDirectOffers(offers: NormalizedOffer[], setup: SellSetup, q: { adults: number; children: number; infants: number; cabin?: string }): NormalizedOffer[] {
+export function priceDirectOffers(offers: NormalizedOffer[], setup: SellSetup, q: { adults: number; children: number; infants: number; cabin?: string }, ownPayments = true): NormalizedOffer[] {
   const out: NormalizedOffer[] = [];
   for (const o of offers) {
     if (!o.direct || !o._supplier) { out.push(o); continue; }
     if (!setup.enabled || !setup.checkout.chargeCurrencies.includes(o._supplier.supplier_currency)) continue;
     const s = o._supplier;
+    if (s.hosted) {
+      // the supplier sells at exactly this price, so one below its public minimum cannot be shown
+      if (!s.min_sell_minor || s.supplier_amount_minor >= s.min_sell_minor) out.push(o);
+      continue;
+    }
+    if (!ownPayments) continue;
     const p = priceOffer(setup, s.supplier_amount_minor, s.supplier_currency, {
       supplier: o.direct.supplier, airline: o.airline, origin: o.origin, destination: o.destination, cabin: o.cabin ?? q.cabin,
       passengers: s.supplier_passenger_ids.length || q.adults + q.children + q.infants, minSellMinor: s.min_sell_minor,

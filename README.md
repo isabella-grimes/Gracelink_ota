@@ -307,15 +307,39 @@ One LiteAPI (Nuitee) key sells both flights and hotels through GraceLink's own c
 1. **Booking suppliers → LiteAPI → Set up hotels.** Paste a sandbox key (`sand_…` or `sandbox_…`), keep "Save the same key for LiteAPI flights too" ticked, and press **Save key**.
 2. Press **Test request**, then switch the connector on. Do the same under **Set up flights**.
 3. Make a full test booking on the site with Stripe test keys. Sandbox bookings are marked "Test fare" and nothing real is booked.
-4. To go live: replace the key with your `prod_…` key and save a payment card in the LiteAPI dashboard (or choose "LiteAPI credit line" if you signed for one). Flights must also be activated on your LiteAPI account.
+4. To go live: replace the key with your `prod_…` **private key** (LiteAPI dashboard → API keys → Production) and choose under **Who takes the customer's card** how you are paid. Flights must also be activated on your LiteAPI account. Make one low-cost live booking first.
+
+| Who takes the card | What you need | What you earn | Invoice and refunds |
+|---|---|---|---|
+| **You** (saved card or credit line) | Your own Stripe account, plus a card saved in the LiteAPI dashboard or a LiteAPI credit line | Your markup from **Selling & pricing** | GraceLink issues the invoice and refunds the customer |
+| **LiteAPI** (Payment SDK) | The *Payment SDK key* from the same LiteAPI page (`pk_live_…` with a `prod_` key, `pk_test_…` with a sandbox key). No Stripe account of your own | The commission % set on the LiteAPI page; LiteAPI pays it out | LiteAPI charges and refunds the card. GraceLink books the commission and issues no invoice |
+
+The dashboard also shows a "Secure auth public key". It is only for optional request signing and is not needed.
 
 Good to know:
-- **Money:** the customer pays you through Stripe. LiteAPI charges your saved card or credit line for the cost price, so the books show it under *Suppliers payable* until you record paying that card.
+- **Money (you take the card):** the customer pays you through Stripe. LiteAPI charges your saved card or credit line for the cost price, so the books show it under *Suppliers payable* until you record paying that card.
+- **Money (LiteAPI takes the card):** the card form opens on GraceLink's checkout, inside a frame from Stripe. Your markup rules are not added; the price already contains your commission. A hotel whose price would be below LiteAPI's public minimum is left out, so if few hotels appear, raise the commission. LiteAPI ignores the commission % for flights unless flight margins are switched on for your account, and may add its own payment fee, which the customer sees before paying. The books show the commission as *Commission receivable (LiteAPI)* until you record the payout. If LiteAPI does not state a commission, nothing is posted.
 - **Price floor:** with "Never sell below LiteAPI's suggested selling price" on, a hotel is never sold below that price, even if your markup is lower.
 - **Fees at the hotel:** taxes the guest pays on arrival are shown in results, at checkout and on the booking.
 - **Flight payment mode:** leave it on *Automatic* unless LiteAPI support says your account needs another setting.
 - **Not covered yet:** hotel searches with children (LiteAPI needs their ages) and multi-city flights. LiteAPI does not list e-ticket numbers, so the airline reference is shown instead.
 - This is separate from the [LiteAPI hotels](#liteapi-hotels) partner connection, which sends travellers to LiteAPI's own booking site. Switch on one of the two for hotels, otherwise the same hotel can appear twice.
+
+### Customers (CRM)
+
+**Admin → CRM** keeps one record per person, matched by email address, then phone number.
+- Everyone who starts a booking or sends a visa or service request is added by themselves, with a deal for each. A booking's deal becomes *Won* when it is confirmed and *Lost* when it is cancelled; an unfinished checkout stays under *New* so the team can follow it up.
+- **Contacts:** search, tags, who looks after them, marketing consent, notes, calls, follow-up tasks with a date, WhatsApp/call/email buttons, and CSV export.
+- **Deals:** a board from *New* to *Won* or *Lost*. A stage set by hand is kept.
+- **Erase contact** removes the person from the CRM and the visitor log and keeps them from being added again from old bookings. Bookings and invoices stay, because the law requires those records.
+- Viewers can look; managers can change, export and erase.
+
+### Visitors: IP address and location
+
+**Admin → Logs → Visitors** shows who opened a page, searched, clicked to a partner, started a checkout or sent a request: time, IP address, approximate city and country, page, where they came from, and device. **Outbound clicks** shows the same place and IP address.
+- On Cloudflare the place comes with the request. On your own server it is looked up in a local file, [DB-IP City Lite](https://db-ip.com) (CC BY 4.0, credited on the terms page), so visitors' addresses are not sent to a location service.
+- Places are approximate; a VPN or mobile network can show another city. Known bots are left out.
+- IP addresses are personal data under UK GDPR. They are deleted after 30 days (**Settings → Keep visitors' IP and place**; 0 switches the log off), viewers see shortened addresses, and the terms page tells visitors about it. Have your adviser check that wording.
 
 ### Who can do what
 
@@ -580,7 +604,7 @@ Mapping: `min` and `max` pick the lowest or highest of several values; `{{path}}
 - Secrets: AES-256-GCM at rest, bound to connector and secret name, write-only in the UI, masked in every log and test response.
 - Universal connector: HTTPS only, standard ports, no credentials or IP literals in URLs, private/loopback/link-local/internal ranges blocked (also after DNS resolution and on every redirect), response size cap, timeouts, template and mapping validation, XML DOCTYPE/entity rejection, deep-link host allow-list.
 - Public API: input validation (zod), per-IP rate limiting, request body limits, security headers and CSP.
-- Payments: card details go straight to Stripe's own page and never reach GraceLink. The card is held first and charged only after the ticket is issued. Stripe webhooks are checked by signature (5-minute window) and each event is handled once. Every Stripe call that creates a payment page, charges, releases or refunds carries an idempotency key, so a retry cannot charge or refund twice.
+- Payments: card details go straight to Stripe (its own page, or its frame on the checkout when LiteAPI takes the card) and never reach GraceLink. When LiteAPI takes the card, a booking only goes through if LiteAPI itself confirms that payment. The card is held first and charged only after the ticket is issued. Stripe webhooks are checked by signature (5-minute window) and each event is handled once. Every Stripe call that creates a payment page, charges, releases or refunds carries an idempotency key, so a retry cannot charge or refund twice.
 - Bookings: prices are always re-checked with the supplier on the server; the browser never sets a price. Each status change is a compare-and-set, so two processes cannot both act on one booking. An unclear supplier outcome stops for a person rather than ordering twice. A cancellation quote is checked to belong to the booking's own airline order before it is confirmed.
 - Customer data: passenger details encrypted (AES-256-GCM, bound to the booking), passport numbers masked for staff and erased after the retention period. Customers see a booking only with its reference and their email or the token kept in their browser, and failed lookups are rate-limited and look the same whether the reference exists or not.
 - Accounting: amounts in whole pence (no rounding drift), each automatic journal entry posted once only, manual entries must balance, invoice numbers without gaps. CSV exports guard against spreadsheet formulas.

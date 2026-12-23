@@ -29,14 +29,34 @@ export function createLiteApiMock(key = 'sand_mock') {
     priceBump: 0,
     /** the next flight cancellation is only accepted, not done */
     pendingCancel: false,
+    /** Payment SDK payments by transaction id; the customer's browser "pays" one with POST /pay/<secret> */
+    payments: new Map<string, { secretKey: string; prebookId: string; offerId: string; amount: number; paid: boolean; replaced: boolean }>(),
+    /** percent of a price that is LiteAPI's payment fee, added at a flight prebook */
+    flightFee: 0,
     calls: [] as { method: string; path: string; body?: any }[],
   };
+
+  /** `usePaymentSdk: true`: a payment the customer makes to LiteAPI. A newer prebook of the same offer replaces the older one. */
+  function sdkPayment(offerId: string, prebookId: string, amount: number) {
+    for (const p of state.payments.values()) if (p.offerId === offerId) p.replaced = true;
+    const transactionId = `tr_ct_${token(20)}`, secretKey = `pi_${token(16)}_secret_${token(16)}`;
+    state.payments.set(transactionId, { secretKey, prebookId, offerId, amount, paid: false, replaced: false });
+    return { transactionId, secretKey };
+  }
+  /** The booking's payment, or why it is refused. */
+  function unpaid(payment: any, prebookId: string): Response | null {
+    if (payment?.method === 'ACC_CREDIT_CARD') return null;
+    if (payment?.method !== 'TRANSACTION_ID') return fail(400, 4003, 'payment method not allowed in sandbox');
+    const p = state.payments.get(payment.transactionId);
+    if (!p || p.replaced || p.prebookId !== prebookId) return fail(400, 40042, 'transaction does not match the prebook');
+    return p.paid ? null : fail(400, 4003, 'payment not completed');
+  }
 
   function hotelRates(body: any, h: typeof HOTELS[number]) {
     const nights = Math.max(1, Math.round((Date.parse(body.checkout) - Date.parse(body.checkin)) / 86400_000));
     const amt = (n: number) => Number((n * nights).toFixed(2));
     const rooms = body.occupancies.map((o: any, i: number) => {
-      const price = amt(h.net + (o.adults - 1) * 10);
+      const price = amt((h.net + (o.adults - 1) * 10) * (1 + (body.margin || 0) / 100));
       return {
         rateId: token(40), occupancyNumber: i + 1, name: h.room, maxOccupancy: 3, adultCount: o.adults, childCount: 0, boardType: h.board[0], boardName: h.board[1],
         remarks: '<p>Check-in from <b>15:00</b></p>', priceType: 'commission', commission: [{ amount: 0, currency: body.currency }],
@@ -53,14 +73,14 @@ export function createLiteApiMock(key = 'sand_mock') {
     });
     const total = Number(rooms.reduce((a: number, r: any) => a + r.retailRate.total[0].amount, 0).toFixed(2));
     return {
-      roomTypeId: token(40), offerId: `${token(700)}==`, supplier: 'nuitee', rates: rooms, offerRetailRate: { amount: total, currency: body.currency },
+      margin: body.margin || 0, roomTypeId: token(40), offerId: `${token(700)}==`, supplier: 'nuitee', rates: rooms, offerRetailRate: { amount: total, currency: body.currency },
       ...(h.ssp ? { suggestedSellingPrice: { amount: amt(h.ssp) * rooms.length, currency: body.currency, source: 'providerDirect' } } : {}),
     };
   }
 
   function journey(body: any, f: typeof FLIGHTS[number], i: number) {
     const seats = body.adults + (body.children || 0);
-    const total = Number((f.net * seats * body.legs.length + 20 * (body.infants || 0)).toFixed(2));
+    const total = Number(((f.net * seats * body.legs.length + 20 * (body.infants || 0)) * (1 + (body.margin?.rateSearch || 0) / 100)).toFixed(2));
     const segments = body.legs.map((l: any, li: number) => {
       const dep = Date.parse(`${l.date}T${['09:15', '21:40'][i % 2]}:00Z`);
       const t = (ms: number) => new Date(ms).toISOString().slice(0, 19);
@@ -86,6 +106,12 @@ export function createLiteApiMock(key = 'sand_mock') {
 
   async function handle(method: string, fullPath: string, url: URL, req: Request): Promise<Response> {
     const path = fullPath.replace(/^\/v3\.0/, '');
+    const paying = path.match(/^\/pay\/(pi_[A-Z0-9]+_secret_[A-Z0-9]+)$/); // the customer's browser, through Stripe.js
+    if (method === 'POST' && paying) {
+      const p = [...state.payments.values()].find((x) => x.secretKey === paying[1]);
+      if (p) p.paid = true;
+      return json({ status: p ? 'succeeded' : 'unknown' }, p ? 200 : 404);
+    }
     if (req.headers.get('x-api-key') !== key) return fail(401, 401, 'Unauthorized', 'invalid api key');
     const body: any = method === 'POST' ? await req.json().catch(() => null) : undefined;
     state.calls.push({ method, path, body });
@@ -110,7 +136,7 @@ export function createLiteApiMock(key = 'sand_mock') {
       if (state.priceBump) { o.rt.offerRetailRate.amount = Number((o.rt.offerRetailRate.amount + state.priceBump).toFixed(2)); state.priceBump = 0; }
       const p = { ...o, prebookId: token(9), price: o.rt.offerRetailRate.amount };
       state.prebooks.set(p.prebookId, p);
-      return json({ data: { prebookId: p.prebookId, offerId: body.offerId, hotelId: o.hotelId, checkin: o.checkin, checkout: o.checkout, currency: o.currency, termsAndConditions: '', roomTypes: [{ rates: o.rt.rates }], suggestedSellingPrice: o.rt.suggestedSellingPrice, commission: 0, price: p.price, priceDifferencePercent: 0, cancellationChanged: false, boardChanged: false, paymentTypes: ['ACC_CREDIT_CARD'] } });
+      return json({ data: { prebookId: p.prebookId, offerId: body.offerId, hotelId: o.hotelId, checkin: o.checkin, checkout: o.checkout, currency: o.currency, termsAndConditions: '', roomTypes: [{ rates: o.rt.rates }], suggestedSellingPrice: o.rt.suggestedSellingPrice, commission: Number((p.price - p.price / (1 + o.rt.margin / 100)).toFixed(2)), price: p.price, ...(body.usePaymentSdk ? sdkPayment(body.offerId, p.prebookId, p.price) : {}), priceDifferencePercent: 0, cancellationChanged: false, boardChanged: false, paymentTypes: ['ACC_CREDIT_CARD'] } });
     }
     if (method === 'POST' && path === '/rates/book') {
       const f = mode();
@@ -119,7 +145,8 @@ export function createLiteApiMock(key = 'sand_mock') {
       const p = state.prebooks.get(body?.prebookId);
       if (!p) return fail(400, 4001, 'invalid prebookId');
       if ([...state.hotelBookings.values()].some((b) => b.clientReference === body.clientReference)) return fail(400, 4005, 'duplicate client reference');
-      if (body.payment?.method !== 'ACC_CREDIT_CARD') return fail(400, 4003, 'payment method not allowed in sandbox');
+      const no = unpaid(body.payment, body.prebookId);
+      if (no) return no;
       if (!body.holder?.email || body.guests?.length !== p.rt.rates.length || body.guests.some((g: any, i: number) => g.occupancyNumber !== i + 1 || !g.firstName)) return fail(400, 4000, 'one guest per room is required');
       const b = {
         bookingId: token(9), clientReference: body.clientReference, supplierBookingId: token(8), status: 'CONFIRMED', hotelConfirmationCode: `HC${token(6)}`, checkin: p.checkin, checkout: p.checkout,
@@ -166,9 +193,9 @@ export function createLiteApiMock(key = 'sand_mock') {
       const n = o.pax.adults + o.pax.children + o.pax.infants;
       if (body.passengers?.length !== n || body.passengers.some((p: any) => !p.nationality || !p.birthday || !p.documentNumber) || !body.contact?.phoneCountryCode) return fail(400, 45001, 'passenger data incomplete');
       const d = o.j.offers[0].pricing.display;
-      const p = { prebookId: `${token(8)}-${token(4)}-${token(12)}`.toLowerCase(), price: d.total, currency: d.currency };
+      const p = { prebookId: `${token(8)}-${token(4)}-${token(12)}`.toLowerCase(), price: Number((d.total * (1 + (body.usePaymentSdk ? state.flightFee : 0) / 100)).toFixed(2)), currency: d.currency };
       state.prebooks.set(p.prebookId, p);
-      return json({ data: [{ prebookId: p.prebookId, booking: { pricing: { totalAmount: { amount: p.price, currency: p.currency } } }, price: p.price, currency: p.currency, paymentTypes: ['TRANSACTION_ID', 'CREDIT', 'ACC_CREDIT_CARD'] }] });
+      return json({ data: [{ prebookId: p.prebookId, booking: { pricing: { totalAmount: { amount: p.price, currency: p.currency } } }, price: p.price, currency: p.currency, ...(body.usePaymentSdk ? sdkPayment(body.offerId, p.prebookId, p.price) : {}), paymentTypes: ['TRANSACTION_ID', 'CREDIT', 'ACC_CREDIT_CARD'] }] });
     }
     if (method === 'POST' && path === '/flights/bookings') {
       const f = mode();
@@ -176,6 +203,8 @@ export function createLiteApiMock(key = 'sand_mock') {
       if (f === 'refused') return fail(400, 45013, 'fare no longer available');
       const p = state.prebooks.get(body?.prebookId);
       if (!p) return fail(404, 45029, 'prebook not found');
+      const no = unpaid(body.payment, body.prebookId);
+      if (no) return no;
       const b = { ...p, bookingId: `${token(8)}-${token(4)}-${token(12)}`.toLowerCase(), bookingRef: `FH-${token(6)}`, pnr: token(6), clientReference: body.clientReference, status: f === 'pending' ? 'PENDING_CONFIRMATION' : 'CONFIRMED' };
       state.flightBookings.set(b.bookingId, b);
       return json({ data: [{ booking: flightView(b) }] }, 201);

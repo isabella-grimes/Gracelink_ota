@@ -20,6 +20,8 @@ export interface DirectOfferPublic {
   /** passenger types the supplier priced, in order: adult | child | infant_without_seat; for hotels one "guest" per room */
   passenger_types: string[];
   test_mode: boolean;
+  /** the supplier takes the card payment itself (it is the seller on the card statement) */
+  paid_to_supplier?: boolean;
 }
 
 /** Server-only part: never leaves the backend (supplier cost, supplier ids). */
@@ -34,6 +36,8 @@ export interface DirectOfferPrivate {
   rule_id?: string;
   /** the supplier's lowest allowed public selling price */
   min_sell_minor?: number;
+  /** the supplier takes the customer's card itself: this amount is the final price, commission included */
+  hosted?: boolean;
 }
 
 // ---------------- traveller input ----------------

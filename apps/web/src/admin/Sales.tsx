@@ -243,7 +243,7 @@ function Act({ label, busy, onClick, tone, confirmText }: { label: string; busy:
 }
 
 /** Where a supplier refund goes, in words. */
-const REFUND_TO: Record<string, string> = { balance: 'your supplier balance', account: 'the card or credit line you pay the supplier with', voucher: 'an airline voucher (not money)' };
+const REFUND_TO: Record<string, string> = { customer: 'the customer\'s card, directly', balance: 'your supplier balance', account: 'the card or credit line you pay the supplier with', voucher: 'an airline voucher (not money)' };
 
 export function BookingDetail({ id, user }: { id: string; user: User }) {
   const [b, setB] = useState<any>(null);
@@ -266,6 +266,8 @@ export function BookingDetail({ id, user }: { id: string; user: User }) {
   const refundable = b.sell_minor - b.refunded_minor;
   const charge = (b.payments as any[]).find((p) => p.kind === 'charge');
   const hotel = b.category === 'hotels';
+  // the customer paid LiteAPI: no capture, refund or invoice of our own
+  const hosted = b.pay_mode === 'supplier';
   const o = b.offer;
   return (
     <div>
@@ -281,9 +283,13 @@ export function BookingDetail({ id, user }: { id: string; user: User }) {
       <ErrorBox error={a.error} />
       <div class="kpis">
         <div class="kpi"><span>Customer paid</span><strong>{money(b.sell_minor, b.currency)}</strong><small>{charge ? `card ${charge.status}` : 'no payment yet'}</small></div>
-        <div class="kpi"><span>Supplier cost</span><strong>{money(b.supplier_minor, b.supplier_currency)}</strong><small>{b.supplier}{b.supplier_order_id ? ` · ${b.supplier_order_id}` : ''}</small></div>
-        <div class="kpi"><span>Margin</span><strong>{money(b.sell_minor - b.supplier_minor, b.currency)}</strong><small>VAT inside {money(b.vat_minor, b.currency)}</small></div>
-        <div class="kpi"><span>Card fee</span><strong>{money(b.fee_minor, b.currency)}</strong><small>refunded {money(b.refunded_minor, b.currency)}</small></div>
+        <div class="kpi"><span>Supplier cost</span><strong>{hosted && b.commission_minor == null ? '—' : money(b.supplier_minor, b.supplier_currency)}</strong><small>{b.supplier}{b.supplier_order_id ? ` · ${b.supplier_order_id}` : ''}</small></div>
+        {hosted
+          ? <div class="kpi"><span>Your commission</span><strong>{b.commission_minor == null ? '—' : money(b.commission_minor, b.currency)}</strong><small>{b.commission_minor == null ? 'LiteAPI did not state it: see its dashboard' : 'paid out by LiteAPI'}</small></div>
+          : <div class="kpi"><span>Margin</span><strong>{money(b.sell_minor - b.supplier_minor, b.currency)}</strong><small>VAT inside {money(b.vat_minor, b.currency)}</small></div>}
+        {hosted
+          ? <div class="kpi"><span>Card payment</span><strong>LiteAPI</strong><small>refunded {money(b.refunded_minor, b.currency)}</small></div>
+          : <div class="kpi"><span>Card fee</span><strong>{money(b.fee_minor, b.currency)}</strong><small>refunded {money(b.refunded_minor, b.currency)}</small></div>}
       </div>
       <div class="split">
         <div class="stack">
@@ -322,7 +328,7 @@ export function BookingDetail({ id, user }: { id: string; user: User }) {
           <div class="card flush">
             <h3 class="pad">Invoices and credit notes</h3>
             <table class="t compact"><tbody>{(b.invoices as any[]).map((i) => <tr><td><a href={`${BASE}/invoices/${i.id}/html`} target="_blank" rel="noopener" class="mono">{i.number}</a></td><td>{i.kind === 'invoice' ? 'Invoice' : 'Credit note'}</td><td>{i.issued_on}</td><td class="n">{money(i.total_minor, i.currency)}</td></tr>)}
-              {!b.invoices.length && <tr><td class="muted">Issued automatically when the booking is confirmed.</td></tr>}</tbody></table>
+              {!b.invoices.length && <tr><td class="muted">{hosted ? 'None: the customer paid LiteAPI, which is the seller on the card statement.' : 'Issued automatically when the booking is confirmed.'}</td></tr>}</tbody></table>
           </div>
           <div class="card flush">
             <h3 class="pad">Journal entries</h3>
@@ -337,7 +343,7 @@ export function BookingDetail({ id, user }: { id: string; user: User }) {
               <h2>Actions</h2>
               <div class="stack">
                 {(b.status === 'awaiting_payment' || b.status === 'authorized' || b.status === 'expired') && (
-                  <div><Act label="Check payment and continue" busy={a.busy} onClick={() => act('advance', {}, () => setMsg('Checked with Stripe.'))} /><p class="muted small">Asks Stripe whether the customer paid, then books with the supplier.</p></div>
+                  <div><Act label="Check payment and continue" busy={a.busy} confirmText={hosted ? 'Ask LiteAPI to book with this payment? If the customer has not paid, the booking is closed as failed.' : undefined} onClick={() => act('advance', {}, () => setMsg(hosted ? 'Checked with LiteAPI.' : 'Checked with Stripe.'))} /><p class="muted small">{hosted ? 'For a customer who says they paid. LiteAPI only books when it has the payment.' : 'Asks Stripe whether the customer paid, then books with the supplier.'}</p></div>
                 )}
                 {b.supplier_order_id && <div><Act label={hotel ? 'Refresh from hotel supplier' : 'Refresh from airline'} busy={a.busy} onClick={() => act('sync', {}, () => setMsg('Synced with the supplier.'))} /></div>}
                 {b.status === 'needs_attention' && (
@@ -356,14 +362,14 @@ export function BookingDetail({ id, user }: { id: string; user: User }) {
                     {!cancelQuote ? <Act label="Get cancellation quote" busy={a.busy} onClick={() => act('cancel-quote', {}, (r) => setCancelQuote(r.result))} /> : (
                       <>
                         <p>The supplier refunds <strong>{money(cancelQuote.refund_minor, cancelQuote.currency || b.supplier_currency)}</strong> to <strong>{REFUND_TO[cancelQuote.refund_to] || cancelQuote.refund_to || '—'}</strong>{cancelQuote.expires_at ? `, quote valid until ${fmtDate(Date.parse(cancelQuote.expires_at))}` : ''}.</p>
-                        <p class="muted small">This cancels the {hotel ? 'room' : 'tickets'}. {cancelQuote.estimated ? 'The refund is an estimate until the cancellation is done. ' : ''}Refund the customer separately below.</p>
+                        <p class="muted small">This cancels the {hotel ? 'room' : 'tickets'}. {cancelQuote.estimated ? 'The refund is an estimate until the cancellation is done. ' : ''}{hosted ? 'LiteAPI refunds the customer.' : 'Refund the customer separately below.'}</p>
                         <div class="row"><Act label="Confirm cancellation" busy={a.busy} tone="danger" confirmText={`Cancel the ${hotel ? 'hotel' : 'airline'} booking? This cannot be undone.`} onClick={() => act('cancel-confirm', { quote_id: cancelQuote.quote_id }, (r) => { setCancelQuote(null); setMsg(r.result?.pending ? 'Cancellation requested. The airline has not confirmed it yet: use Refresh later.' : 'Booking cancelled with the supplier.'); })} />
                           <button class="b ghost" onClick={() => setCancelQuote(null)}>Keep booking</button></div>
                       </>
                     )}
                   </fieldset>
                 )}
-                {charge?.status === 'captured' && refundable > 0 && (
+                {!hosted && charge?.status === 'captured' && refundable > 0 && (
                   <fieldset>
                     <legend>Refund the customer</legend>
                     <div class="row wrap">

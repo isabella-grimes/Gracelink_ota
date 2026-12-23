@@ -8,6 +8,21 @@ import type { AdapterContext, ProviderAdapter } from '../adapter';
 import type { NormalizedOffer } from '../schema';
 import type { ContactInput, GuestInput, PassengerInput } from './types';
 
+/** A card payment the supplier takes itself, ready for the customer to pay in the browser. */
+export interface HostedPayment {
+  prebook_id: string;
+  transaction_id: string;
+  /** Stripe client secret of this one payment: only for the paying customer's browser; never stored or logged */
+  client_secret: string;
+  /** the supplier's Stripe publishable key (public) */
+  publishable_key: string;
+  /** what the customer pays, everything included */
+  amount_minor: number;
+  currency: string;
+  /** GraceLink's commission, when the supplier states it */
+  commission_minor: number | null;
+}
+
 /** An offer as re-checked with the supplier just before payment. */
 export interface SupplierOffer {
   supplier_offer_id: string;
@@ -33,6 +48,10 @@ export interface SupplierOffer {
   first_departure: string;
   last_departure: string;
   test_mode: boolean;
+  /** the supplier takes the customer's card itself: amount_minor is the final price */
+  hosted?: boolean;
+  /** set when the re-check was asked to prepare that payment too */
+  payment?: HostedPayment;
   /** the offer re-normalised (times, airline, stops) */
   offer: NormalizedOffer;
 }
@@ -49,6 +68,8 @@ export interface SupplierOrderInput {
   contact: ContactInput;
   /** GraceLink booking reference, stored with the supplier order */
   reference: string;
+  /** the customer already paid the supplier with this prepared payment */
+  paid?: { prebook_id: string; transaction_id: string };
 }
 
 export interface SupplierOrder {
@@ -94,7 +115,10 @@ export interface BookingSupplier {
   readonly supplier: string;
   /** time allowed for re-pricing and booking calls, when longer than for a search */
   readonly bookingTimeoutMs?: number;
-  getOffer(supplierOfferId: string, ctx: AdapterContext): Promise<SupplierOffer>;
+  /** `collect`: also prepare the customer's payment to the supplier, when that is possible at this point */
+  getOffer(supplierOfferId: string, ctx: AdapterContext, opts?: { collect?: boolean }): Promise<SupplierOffer>;
+  /** Suppliers that take the card themselves but need the travellers first (flights). */
+  preparePayment?(input: SupplierOrderInput, ctx: AdapterContext): Promise<HostedPayment>;
   createOrder(input: SupplierOrderInput, ctx: AdapterContext): Promise<SupplierOrder>;
   getOrder(orderId: string, ctx: AdapterContext): Promise<SupplierOrder>;
   /** The order made with GraceLink's reference, if the supplier can look it up (null = none found). */

@@ -1,6 +1,7 @@
 /**
  * Checkout for flights and hotels GraceLink sells itself: re-check the price, collect passengers (or one guest per room) and contact,
- * then hand over to Stripe Checkout. Card details never touch this site.
+ * then hand over to Stripe Checkout, or, when LiteAPI takes the payment, show its card form (Stripe Elements, in a
+ * frame from Stripe) on this page. Card details never touch this site.
  */
 import type { NormalizedOffer } from '@gracelink/core/schema';
 import { api, dateLabel, duration, esc, getJson, localeHref, t, timeOf } from './common';
@@ -9,7 +10,28 @@ import { cancelBadge, payAtHotel, tc } from './stay';
 interface Quote {
   search_id: string; offer_id: string; category: string; offer: NormalizedOffer; sell_minor: number; currency: string; price_changed: boolean;
   passenger_types: string[]; documents_required: boolean; nationality_required?: boolean; nationalities?: string[]; conditions: string[]; expires_at?: string;
-  first_departure: string; last_departure: string; test_mode: boolean; terms_url: string;
+  first_departure: string; last_departure: string; test_mode: boolean; terms_url: string; paid_to_supplier?: boolean;
+}
+
+/** A card payment the supplier takes (LiteAPI's Payment SDK). */
+interface HostedPay { client_secret: string; publishable_key: string; amount_minor: number; currency: string; quoted_minor: number }
+
+let stripeJs: Promise<any> | null = null;
+/** Stripe's own script: it must come from js.stripe.com, and is only loaded where it is needed. */
+function loadStripe(): Promise<any> {
+  stripeJs ??= new Promise((resolve, reject) => {
+    const el = document.createElement('script');
+    el.src = 'https://js.stripe.com/v3/';
+    el.onload = () => ((window as any).Stripe ? resolve((window as any).Stripe) : reject(new Error('Stripe.js did not start')));
+    el.onerror = () => { stripeJs = null; el.remove(); reject(new Error('Stripe.js could not be loaded')); };
+    document.head.append(el);
+  });
+  return stripeJs;
+}
+
+/** Tells the server the supplier has the payment. Harmless to repeat: the supplier checks the payment itself. */
+export function completeBooking(ref: string, token: string): Promise<Response> {
+  return fetch(api('/checkout/complete'), { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ref, token }) });
 }
 
 const NAME = /^[A-Za-z][A-Za-z' -]{0,48}[A-Za-z]$|^[A-Za-z]$/;
@@ -152,6 +174,10 @@ export function initCheckout() {
     $('[data-trip]', root)!.innerHTML = tripHtml(q.offer);
     $('[data-total]', root)!.textContent = moneyExact(q.sell_minor, q.currency);
     $('[data-charged]', root)!.textContent = t('co.charged', { currency: q.currency });
+    if (q.paid_to_supplier) {
+      loadStripe().catch(() => { /* tried again when the customer pays */ });
+      $('[data-pay-note]', root)!.textContent = t('co.payNote.s');
+    }
     const cond = $('[data-conditions]', root)!;
     cond.innerHTML = q.conditions.length ? `<h3>${esc(tc(q.category, 'co.conditions'))}</h3><ul>${q.conditions.map((c) => `<li dir="auto">${esc(c)}</li>`).join('')}</ul>` : '';
     show('[data-test]', q.test_mode);
@@ -225,6 +251,41 @@ export function initCheckout() {
   form.addEventListener('input', (ev) => { const id = (ev.target as HTMLElement).id; if (id) setErr(id, null); });
 
   const errBox = $('[data-error]', root)!;
+
+  /** The card form, in place of the traveller form. The booking is made once Stripe has the payment. */
+  async function payHere(pay: HostedPay, ref: string, token: string) {
+    const Stripe = await loadStripe();
+    const ar = document.documentElement.lang === 'ar';
+    const stripe = Stripe(pay.publishable_key, { locale: ar ? 'ar' : 'en-GB' });
+    const elements = stripe.elements({ clientSecret: pay.client_secret, appearance: { theme: document.documentElement.dataset.theme === 'dark' ? 'night' : 'stripe', variables: { borderRadius: '10px' } } });
+    const price = moneyExact(pay.amount_minor, pay.currency);
+    $('[data-total]', root)!.textContent = price;
+    if (pay.amount_minor !== pay.quoted_minor) message(t('co.payTotal.s', { price })); // the supplier's payment fee
+    form.hidden = true;
+    show('[data-hosted]');
+    const box = $<HTMLFormElement>('[data-hosted]', root)!;
+    elements.create('payment').mount($('[data-card]', box)!);
+    const button = $<HTMLButtonElement>('button', box)!, bad = $('[data-card-error]', box)!;
+    button.textContent = t('co.payNow', { price });
+    box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const done = `${localeHref('/booking/')}?ref=${encodeURIComponent(ref)}&paid=1`;
+    box.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      bad.hidden = true;
+      button.disabled = true;
+      const { error, paymentIntent } = await stripe.confirmPayment({ elements, redirect: 'if_required', confirmParams: { return_url: location.origin + done } })
+        .catch(() => ({ error: { message: t('co.error') } }));
+      if (error || !['succeeded', 'requires_capture', 'processing'].includes(paymentIntent?.status)) {
+        bad.textContent = error?.message || t('co.error'); bad.hidden = false;
+        button.disabled = false;
+        return;
+      }
+      button.textContent = t('co.booking.s');
+      // the booking page shows the progress (and repeats this call if it got lost)
+      await Promise.race([completeBooking(ref, token).catch(() => null), new Promise((r) => setTimeout(r, 2500))]);
+      location.assign(done);
+    });
+  }
   const submit = $<HTMLButtonElement>('[data-submit]', root)!;
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
@@ -243,6 +304,11 @@ export function initCheckout() {
     try {
       const r = await fetch(api('/checkout/book'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
       const j = await r.json().catch(() => ({}));
+      if (r.ok && j.pay && j.ref && j.token) {
+        rememberBooking(j.ref, j.token);
+        await payHere(j.pay, j.ref, j.token);
+        return;
+      }
       if (r.ok && j.url && j.ref && j.token) {
         rememberBooking(j.ref, j.token);
         location.assign(j.url);

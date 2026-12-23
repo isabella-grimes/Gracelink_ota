@@ -49,6 +49,7 @@ export default function Settings({ user }: { user: User }) {
         <div class="grid g4">
           <Field label="Public searches per minute per IP"><Num value={s.publicSearchPerMinute} min={5} max={1000} onInput={(v) => set({ publicSearchPerMinute: v })} /></Field>
           <Field label="Log retention (days)"><Num value={s.logRetentionDays} min={1} max={365} onInput={(v) => set({ logRetentionDays: v })} /></Field>
+          <Field label="Keep visitors' IP and place (days)" hint="0 = do not record them. Personal data: keep it only as long as you need it."><Num value={s.visitorLogDays} min={0} max={365} onInput={(v) => set({ visitorLogDays: v })} /></Field>
           <Field label="Store response bodies in logs" hint="Truncated and secret-masked"><Toggle checked={s.logResponseBodies} onChange={(v) => set({ logResponseBodies: v })} /></Field>
         </div>
         {manager && (

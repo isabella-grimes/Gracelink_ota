@@ -1,7 +1,10 @@
 /**
  * LiteAPI (by Nuitee, "Nuitee Connect") as a booking supplier: live flights and hotels that
- * GraceLink sells itself. The traveller pays GraceLink by card; LiteAPI then charges GraceLink's
- * own LiteAPI account (the card saved there, or a credit line).
+ * GraceLink sells itself. Two ways to pay:
+ * - the traveller pays GraceLink by card; LiteAPI then charges GraceLink's own LiteAPI account (the
+ *   card saved there, or a credit line);
+ * - the traveller pays LiteAPI on GraceLink's checkout (their Payment SDK keys), and LiteAPI pays
+ *   GraceLink a commission. No Stripe account of GraceLink's own is needed for this one.
  *
  * Endpoints and fields follow the public documentation, https://docs.nuitee.com
  *   Hotels   search   POST {api}/hotels/rates            re-price  POST {book}/rates/prebook
@@ -12,8 +15,9 @@
  *            read     GET  {api}/flights/bookings/{id}   cancel    GET + POST …/{id}/cancellations
  * with {api} = https://api.liteapi.travel/v3.0 and {book} = https://book.liteapi.travel/v3.0.
  *
- * Prices are requested with a 0% LiteAPI margin (net rates); GraceLink's own pricing rules add the
- * markup. Test mode: a key starting "sand_" or "sandbox_" uses the sandbox, where nothing is booked or charged.
+ * When the traveller pays GraceLink, prices are requested with a 0% LiteAPI margin (net rates) and
+ * GraceLink's own pricing rules add the markup. When the traveller pays LiteAPI, the margin sent with
+ * the search is GraceLink's commission and the price is final. Test mode: a key starting "sand_" or "sandbox_" uses the sandbox, where nothing is booked or charged.
  * Personal data is sent only when booking and never logged.
  */
 import type { AdapterContext, ClickContext, HealthResult, NormalizeResult, ProviderAdapter, RawResult } from '../adapter';
@@ -25,15 +29,15 @@ import { FALLBACK_PLACES } from '../places';
 import { exponent, toMinor } from '../booking/money';
 import {
   SupplierRefusedError, UnknownOutcomeError,
-  type BookingSupplier, type CancelQuote, type SupplierOffer, type SupplierOrder, type SupplierOrderInput,
+  type BookingSupplier, type CancelQuote, type HostedPayment, type SupplierOffer, type SupplierOrder, type SupplierOrderInput,
 } from '../booking/supplier';
 
 export const LITEAPI_API = 'https://api.liteapi.travel/v3.0';
 export const LITEAPI_BOOK = 'https://book.liteapi.travel/v3.0';
 export const LITEAPI_SECRETS = ['api_key'] as const;
 
-/** How LiteAPI is paid: the card saved in the LiteAPI account, or a signed credit line. */
-export const LITEAPI_PAYMENTS = ['ACC_CREDIT_CARD', 'CREDIT'] as const;
+/** How LiteAPI is paid: the card saved in the LiteAPI account, a signed credit line, or by the traveller (Payment SDK). */
+export const LITEAPI_PAYMENTS = ['ACC_CREDIT_CARD', 'CREDIT', 'TRANSACTION_ID'] as const;
 export type LiteApiPayment = (typeof LITEAPI_PAYMENTS)[number];
 
 interface CommonConfig {
@@ -41,6 +45,10 @@ interface CommonConfig {
   /** seller name customers see on the result */
   sellerName: string;
   paymentMethod: LiteApiPayment;
+  /** LiteAPI's Stripe publishable key (dashboard → API keys → Payment SDK keys). Public by design; for TRANSACTION_ID only. */
+  publishableKey: string;
+  /** TRANSACTION_ID only: GraceLink's commission in percent; null = the margin set in the LiteAPI dashboard */
+  marginPercent: number | null;
   /** used when the traveller's display currency cannot be charged by card on GraceLink */
   fallbackCurrency: string;
   timeoutMs: number;
@@ -77,15 +85,15 @@ export interface LiteApiHotelsConfig extends CommonConfig {
 }
 
 export const LITEAPI_FLIGHTS_DEFAULTS: LiteApiFlightsConfig = {
-  name: 'LiteAPI flights', sellerName: 'GraceLink Travel', paymentMethod: 'ACC_CREDIT_CARD', fallbackCurrency: 'GBP',
+  name: 'LiteAPI flights', sellerName: 'GraceLink Travel', paymentMethod: 'ACC_CREDIT_CARD', publishableKey: '', marginPercent: null, fallbackCurrency: 'GBP',
   maxStops: 2, offerLimit: 60, pointOfSale: 'GB', childAge: 7, infantAge: 1, prebookMode: 'auto',
-  timeoutMs: 11000, cacheSeconds: 300, priority: 68, rateLimit: { requests: 60, perSeconds: 60 },
+  timeoutMs: 11000, cacheSeconds: 300, priority: 68, rateLimit: { requests: 300, perSeconds: 60 },
 };
 
 export const LITEAPI_HOTELS_DEFAULTS: LiteApiHotelsConfig = {
-  name: 'LiteAPI hotels', sellerName: 'GraceLink Travel', paymentMethod: 'ACC_CREDIT_CARD', fallbackCurrency: 'GBP',
+  name: 'LiteAPI hotels', sellerName: 'GraceLink Travel', paymentMethod: 'ACC_CREDIT_CARD', publishableKey: '', marginPercent: null, fallbackCurrency: 'GBP',
   hotelLimit: 100, supplierTimeoutSec: 6, guestNationality: 'GB', respectSuggestedPrice: true,
-  timeoutMs: 11000, cacheSeconds: 300, priority: 68, rateLimit: { requests: 60, perSeconds: 60 },
+  timeoutMs: 11000, cacheSeconds: 300, priority: 68, rateLimit: { requests: 300, perSeconds: 60 },
 };
 
 // ---------------- small helpers ----------------
@@ -93,6 +101,8 @@ export const LITEAPI_HOTELS_DEFAULTS: LiteApiHotelsConfig = {
 /** LiteAPI offer ids are long opaque tokens (often 600+ characters). */
 const OFFER_ID = /^[A-Za-z0-9_=+/.~-]{1,6000}$/;
 const BOOKING_ID = /^[A-Za-z0-9_-]{1,80}$/;
+const TRANSACTION_ID = /^[A-Za-z0-9_-]{4,200}$/;
+export const LITEAPI_PUBLISHABLE_KEY = /^pk_(test|live)_[A-Za-z0-9]{10,300}$/;
 /** currencies GraceLink can charge by card (Admin → Selling narrows this further) */
 const CARD_CURRENCIES = new Set(['GBP', 'USD', 'EUR', 'SAR']);
 const iata = (s?: string) => (s && /^[A-Z]{3}$/.test(s) ? s : undefined);
@@ -176,8 +186,37 @@ abstract class LiteApiBase {
 
   protected sandbox(ctx: AdapterContext): boolean { return /^sand(box)?_/.test(ctx.secrets.api_key || ''); }
 
-  /** Credit-line bookings are always real, so test keys always use the (simulated) saved card. */
-  protected payment(ctx: AdapterContext): LiteApiPayment { return this.sandbox(ctx) ? 'ACC_CREDIT_CARD' : this.common.paymentMethod; }
+  /** The traveller pays LiteAPI, not GraceLink. */
+  get hosted(): boolean { return this.common.paymentMethod === 'TRANSACTION_ID'; }
+
+  /** Credit-line bookings are always real, so test keys use the (simulated) saved card instead. */
+  protected payment(ctx: AdapterContext): LiteApiPayment { return this.sandbox(ctx) && !this.hosted ? 'ACC_CREDIT_CARD' : this.common.paymentMethod; }
+
+  /** The publishable key for the browser. A test key with a live account (or the reverse) can never take a payment. */
+  protected publishableKey(ctx: AdapterContext): string {
+    const pk = this.common.publishableKey;
+    if (!LITEAPI_PUBLISHABLE_KEY.test(pk)) throw new HttpError('LiteAPI Payment SDK key is not set (Admin → Booking suppliers → LiteAPI)');
+    if (pk.startsWith('pk_test_') !== this.sandbox(ctx)) throw new HttpError(`The LiteAPI Payment SDK key does not match the API key: a ${this.sandbox(ctx) ? 'sandbox key needs pk_test_…' : 'live key needs pk_live_…'}`);
+    return pk;
+  }
+
+  /** The payment LiteAPI prepared with a prebook (`usePaymentSdk: true`). */
+  protected hostedPayment(d: any, amount: number, currency: string, ctx: AdapterContext): HostedPayment {
+    const id = String(d?.transactionId ?? ''), secret = String(d?.secretKey ?? '');
+    if (!TRANSACTION_ID.test(id) || !/^[A-Za-z0-9_]{10,400}$/.test(secret)) throw new HttpError('LiteAPI did not prepare a card payment. Check that the Payment SDK is available on your LiteAPI account.');
+    return { prebook_id: d.prebookId, transaction_id: id, client_secret: secret, publishable_key: this.publishableKey(ctx), amount_minor: amount, currency, commission_minor: minorOf(d.commission, currency) };
+  }
+
+  /** `payment` of a booking call. */
+  protected paymentBody(input: SupplierOrderInput, ctx: AdapterContext) {
+    if (!input.paid) {
+      // a booking meant to be paid by the traveller must never fall back to charging GraceLink
+      if (this.hosted) throw new SupplierRefusedError('The customer has not paid for this booking', 'not_paid');
+      return { method: this.payment(ctx) };
+    }
+    if (!TRANSACTION_ID.test(input.paid.transaction_id) || !BOOKING_ID.test(input.paid.prebook_id)) throw new SupplierRefusedError('The payment reference is not valid', 'payment');
+    return { method: 'TRANSACTION_ID', transactionId: input.paid.transaction_id };
+  }
 
   protected currencyFor(q: SearchQuery): string { return CARD_CURRENCIES.has(q.currency) ? q.currency : this.common.fallbackCurrency; }
 
@@ -214,6 +253,7 @@ abstract class LiteApiBase {
   protected async health(ctx: AdapterContext, path: string): Promise<HealthResult> {
     const t = Date.now();
     try {
+      if (this.hosted && ctx.secrets.api_key) this.publishableKey(ctx);
       await this.call(ctx, 'GET', this.apiBase + path, 'health');
       return { ok: true, ms: Date.now() - t, message: this.sandbox(ctx) ? 'Connected (sandbox: bookings are not real)' : 'Connected (live key)' };
     } catch (e) {
@@ -283,6 +323,7 @@ export class LiteApiFlightsAdapter extends LiteApiBase implements ProviderAdapte
 
   async search(q: SearchQuery, ctx: AdapterContext): Promise<RawResult> {
     const legs = [{ origin: q.origin, destination: q.destination, date: q.departDate, direction: 'OUTBOUND' }];
+    if (this.hosted) this.publishableKey(ctx); // no offers that could not be paid
     if (q.returnDate) legs.push({ origin: q.destination, destination: q.origin, date: q.returnDate, direction: 'INBOUND' });
     const j = await this.call(ctx, 'POST', `${this.apiBase}/flights/rates`, 'flight_rates', {
       legs, adults: q.adults, children: q.children, infants: q.infants,
@@ -290,7 +331,7 @@ export class LiteApiFlightsAdapter extends LiteApiBase implements ProviderAdapte
       ...(q.infants ? { infantAges: Array(q.infants).fill(this.cfg.infantAge) } : {}),
       ...(q.cabin ? { cabinClass: CABIN_TO[q.cabin] ?? 'ECONOMY' } : {}),
       currency: this.currencyFor(q), country: this.cfg.pointOfSale,
-      margin: { rateSearch: 0, seats: 0, bags: 0, penalties: 0 },
+      ...(!this.hosted ? { margin: { rateSearch: 0, seats: 0, bags: 0, penalties: 0 } } : this.cfg.marginPercent != null ? { margin: { rateSearch: this.cfg.marginPercent } } : {}),
       filters: { maxStops: this.cfg.maxStops, showCheapestOfferOnly: true },
       sort: { sortBy: 'price', sortOrder: 'asc' },
     });
@@ -350,11 +391,11 @@ export class LiteApiFlightsAdapter extends LiteApiBase implements ProviderAdapte
         supplier: this.supplier, expires_at: j.expiration, documents_required: j.bookingRequirements ? j.bookingRequirements.document !== 'optional' : true,
         refundable: typeof j.terms?.refundable === 'boolean' ? j.terms.refundable : undefined,
         changeable: typeof j.terms?.changeable === 'boolean' ? j.terms.changeable : undefined,
-        passenger_types: types, test_mode: sandbox,
+        passenger_types: types, test_mode: sandbox, ...(this.hosted ? { paid_to_supplier: true } : {}),
       },
       _supplier: {
         connector_id: this.id, supplier_offer_id: id, supplier_amount_minor: amount, supplier_currency: currency,
-        supplier_passenger_ids: types.map((_, i) => String(i + 1)), markup_minor: 0,
+        supplier_passenger_ids: types.map((_, i) => String(i + 1)), markup_minor: 0, ...(this.hosted ? { hosted: true } : {}),
       },
     };
   }
@@ -380,21 +421,20 @@ export class LiteApiFlightsAdapter extends LiteApiBase implements ProviderAdapte
       passenger_ids: n._supplier.supplier_passenger_ids, passenger_types: n.direct.passenger_types,
       documents_required: n.direct.documents_required, nationality_required: true, ...(nationalities.length ? { nationalities } : {}),
       refundable: n.direct.refundable, changeable: n.direct.changeable, conditions: flightConditions(j.terms),
-      first_departure: dates[0], last_departure: dates[dates.length - 1], test_mode: n.direct.test_mode, offer: n,
+      first_departure: dates[0], last_departure: dates[dates.length - 1], test_mode: n.direct.test_mode, offer: n, ...(this.hosted ? { hosted: true } : {}),
     };
   }
 
-  async createOrder(input: SupplierOrderInput, ctx: AdapterContext): Promise<SupplierOrder> {
-    const method = this.payment(ctx);
+  /** Holds the passengers and the final price. Nothing is booked or charged yet. */
+  private async prebook(input: SupplierOrderInput, ctx: AdapterContext, usePaymentSdk: boolean): Promise<{ pre: any; price: number; currency: string }> {
     const lead = input.passengers.find((p) => p.type === 'adult') ?? input.passengers[0];
     const phone = splitPhone(input.contact.phone);
     if (input.passengers.some((p) => !p.nationality)) throw new SupplierRefusedError('The nationality of every passenger is needed for this flight', 'nationality');
-    // 1. prebook: holds the passengers and the final price. Nothing is booked or charged yet.
     let pre: any;
     try {
       const j = await this.call(ctx, 'POST', `${this.apiBase}/flights/prebooks`, 'flight_prebook', {
         offerId: input.supplier_offer_id,
-        usePaymentSdk: this.cfg.prebookMode === 'auto' ? method !== 'CREDIT' && !this.sandbox(ctx) : this.cfg.prebookMode === 'sdk',
+        usePaymentSdk,
         contact: { firstName: lead.given_name, lastName: lead.family_name, email: input.contact.email, phoneCountryCode: phone.code, phoneNumber: phone.number },
         passengers: input.passengers.map((p) => ({
           passengerType: p.type === 'adult' ? 0 : p.type === 'child' ? 1 : 2,
@@ -412,15 +452,34 @@ export class LiteApiFlightsAdapter extends LiteApiBase implements ProviderAdapte
     const total = pre.booking?.pricing?.totalAmount;
     const currency = cur(total?.currency ?? pre.currency);
     const price = minorOf(total?.amount ?? pre.price, currency);
-    if (price == null || currency !== input.currency || price > input.amount_minor) throw new SupplierRefusedError('The airline price changed before the ticket was issued.', 'price_changed');
+    if (price == null || currency !== input.currency) throw new SupplierRefusedError('The airline price changed before the ticket was issued.', 'price_changed');
+    return { pre, price, currency };
+  }
+
+  /** The total can be higher than the fare: LiteAPI may add its payment fee here. The customer sees it before paying. */
+  async preparePayment(input: SupplierOrderInput, ctx: AdapterContext): Promise<HostedPayment> {
+    const { pre, price, currency } = await this.prebook(input, ctx, true);
+    return this.hostedPayment(pre, price, currency, ctx);
+  }
+
+  async createOrder(input: SupplierOrderInput, ctx: AdapterContext): Promise<SupplierOrder> {
+    const payment = this.paymentBody(input, ctx);
+    if (input.paid) return this.book(input.paid.prebook_id, payment, input, ctx, { minor: input.amount_minor, currency: input.currency });
+    const { method } = payment;
+    const { pre, price, currency } = await this.prebook(input, ctx, this.cfg.prebookMode === 'auto' ? method !== 'CREDIT' && !this.sandbox(ctx) : this.cfg.prebookMode === 'sdk');
+    if (price > input.amount_minor) throw new SupplierRefusedError('The airline price changed before the ticket was issued.', 'price_changed');
     const methods = list(pre.paymentTypes).map(String);
     if (methods.length && !methods.includes(method)) {
       throw new SupplierRefusedError(`LiteAPI does not offer the payment method "${method}" on this account (offered: ${methods.join(', ').slice(0, 120)})`, 'payment_method');
     }
-    // 2. book: from here on a missing answer means "unknown", never "try again"
+    return this.book(pre.prebookId, payment, input, ctx, { minor: price, currency });
+  }
+
+  /** From here on a missing answer means "unknown", never "try again". */
+  private async book(prebookId: string, payment: { method: string }, input: SupplierOrderInput, ctx: AdapterContext, agreed: { minor: number; currency: string }): Promise<SupplierOrder> {
     let res: SafeResponse;
     try {
-      res = await this.send(ctx, 'POST', `${this.apiBase}/flights/bookings`, 'flight_book', { prebookId: pre.prebookId, payment: { method }, clientReference: input.reference });
+      res = await this.send(ctx, 'POST', `${this.apiBase}/flights/bookings`, 'flight_book', { prebookId, payment, clientReference: input.reference });
     } catch (e) {
       throw new UnknownOutcomeError(`LiteAPI flight booking did not complete: ${(e as Error).message}`);
     }
@@ -432,7 +491,7 @@ export class LiteApiFlightsAdapter extends LiteApiBase implements ProviderAdapte
     const b = list(this.json(res)?.data)[0]?.booking;
     if (!b?.bookingId || !BOOKING_ID.test(String(b.bookingId))) throw new UnknownOutcomeError('LiteAPI flight booking answer has no booking id');
     if (b.status === 'CREATED') throw new SupplierRefusedError('The airline booking was not started (LiteAPI could not take the payment)', 'not_sent');
-    const order = this.toOrder(b, this.sandbox(ctx), { minor: price, currency });
+    const order = this.toOrder(b, this.sandbox(ctx), agreed);
     if (order.cancelled) throw new SupplierRefusedError('The airline did not confirm this booking', 'cancelled');
     return order;
   }
@@ -545,10 +604,11 @@ export class LiteApiHotelsAdapter extends LiteApiBase implements ProviderAdapter
   async search(q: SearchQuery, ctx: AdapterContext): Promise<RawResult> {
     const place = hotelPlace(q);
     if (!place) return { payloads: [] };
+    if (this.hosted) this.publishableKey(ctx); // no offers that could not be paid
     const res = await this.send(ctx, 'POST', `${this.apiBase}/hotels/rates`, 'hotel_rates', {
       ...place, checkin: q.departDate, checkout: q.returnDate, occupancies: occupancies(q), currency: this.currencyFor(q),
       guestNationality: /^[A-Z]{2}$/.test(q.country || '') && !['XX', 'T1'].includes(q.country!) ? q.country : this.cfg.guestNationality,
-      margin: 0, maxRatesPerHotel: 1, limit: this.cfg.hotelLimit, timeout: this.cfg.supplierTimeoutSec, includeHotelData: true,
+      ...(!this.hosted ? { margin: 0 } : this.cfg.marginPercent != null ? { margin: this.cfg.marginPercent } : {}), maxRatesPerHotel: 1, limit: this.cfg.hotelLimit, timeout: this.cfg.supplierTimeoutSec, includeHotelData: true,
     });
     const err = this.errorOf(res);
     // 2001: no availability for these dates, which is an answer and not a failure
@@ -612,22 +672,23 @@ export class LiteApiHotelsAdapter extends LiteApiBase implements ProviderAdapter
       rooms: rates.length, guests: rates.reduce((a, r) => a + (Number(r.adultCount) || 0) + (Number(r.childCount) || 0), 0) || undefined,
       ...(due.size ? { pay_at_hotel: [...due.values()] } : {}),
       direct: {
-        supplier: this.supplier, documents_required: false, refundable: free, passenger_types: rates.map(() => 'guest'), test_mode: x.sandbox,
+        supplier: this.supplier, documents_required: false, refundable: free, passenger_types: rates.map(() => 'guest'), test_mode: x.sandbox, ...(this.hosted ? { paid_to_supplier: true } : {}),
         ...(free && policies[0] ? { free_cancel_until: new Date(policies[0].at).toISOString() } : {}),
       },
       _supplier: {
         connector_id: this.id, supplier_offer_id: id, supplier_amount_minor: amount, supplier_currency: currency,
         supplier_passenger_ids: rates.map((r, i) => String(Number(r.occupancyNumber) || i + 1)), markup_minor: 0,
-        ...(ssp ? { min_sell_minor: ssp } : {}),
+        ...(ssp ? { min_sell_minor: ssp } : {}), ...(this.hosted ? { hosted: true } : {}),
       },
     };
   }
 
   /** Prebook: confirms availability, price and terms for one rate. Nothing is booked or charged. */
-  async getOffer(supplierOfferId: string, ctx: AdapterContext): Promise<SupplierOffer> {
+  async getOffer(supplierOfferId: string, ctx: AdapterContext, opts: { collect?: boolean } = {}): Promise<SupplierOffer> {
     if (!OFFER_ID.test(supplierOfferId)) throw new SupplierRefusedError('Invalid offer id');
+    const collect = this.hosted && !!opts.collect;
     const gone = () => new SupplierRefusedError('This room is no longer available at this price. Please search again.', 'offer_no_longer_available');
-    const res = await this.send(ctx, 'POST', `${this.bookBase}/rates/prebook`, 'hotel_prebook', { offerId: supplierOfferId, usePaymentSdk: false });
+    const res = await this.send(ctx, 'POST', `${this.bookBase}/rates/prebook`, 'hotel_prebook', { offerId: supplierOfferId, usePaymentSdk: collect });
     const err = this.errorOf(res);
     if (err) {
       if (res.status === 401 || res.status === 403 || res.status === 429 || res.status >= 500) throw new HttpError(err.message, res.status, res);
@@ -655,17 +716,20 @@ export class LiteApiHotelsAdapter extends LiteApiBase implements ProviderAdapter
         ...notes,
       ],
       first_departure: checkin, last_departure: checkout, test_mode: n.direct.test_mode, offer: n,
+      ...(this.hosted ? { hosted: true } : {}), ...(collect ? { payment: this.hostedPayment(d, n._supplier.supplier_amount_minor, n.currency, ctx) } : {}),
     };
   }
 
   async createOrder(input: SupplierOrderInput, ctx: AdapterContext): Promise<SupplierOrder> {
     const guests = input.guests ?? [];
-    if (!input.session_id || !BOOKING_ID.test(input.session_id) || !guests.length) throw new SupplierRefusedError('The room was not confirmed by the hotel supplier', 'prebook');
+    const payment = this.paymentBody(input, ctx);
+    const prebookId = input.paid?.prebook_id ?? input.session_id;
+    if (!prebookId || !BOOKING_ID.test(prebookId) || !guests.length) throw new SupplierRefusedError('The room was not confirmed by the hotel supplier', 'prebook');
     const person = (g: { given_name: string; family_name: string }) => ({ firstName: g.given_name, lastName: g.family_name, email: input.contact.email, phone: input.contact.phone });
     const body = {
-      prebookId: input.session_id, clientReference: input.reference, holder: person(guests[0]),
+      prebookId, clientReference: input.reference, holder: person(guests[0]),
       guests: guests.map((g) => ({ occupancyNumber: Number(g.supplier_passenger_id), ...person(g) })),
-      payment: { method: this.payment(ctx) },
+      payment,
     };
     /** No clear answer: look for the booking by GraceLink's reference before calling it unknown. */
     const settle = async (why: string): Promise<SupplierOrder> => {

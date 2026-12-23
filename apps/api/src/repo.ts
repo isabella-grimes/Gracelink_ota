@@ -2,7 +2,7 @@
 import {
   checkDefinition, ConnectorDefinitionSchema, DEFAULT_RATES, GenericConnector, maskValue, TravelpayoutsAdapter, TRAVELPAYOUTS_DEFAULTS,
   DuffelAdapter, DUFFEL_API, DUFFEL_DEFAULTS, isBookingSupplier,
-  LiteApiFlightsAdapter, LiteApiHotelsAdapter, LITEAPI_API, LITEAPI_BOOK, LITEAPI_FLIGHTS_DEFAULTS, LITEAPI_HOTELS_DEFAULTS, LITEAPI_PAYMENTS,
+  LiteApiFlightsAdapter, LiteApiHotelsAdapter, LITEAPI_API, LITEAPI_BOOK, LITEAPI_FLIGHTS_DEFAULTS, LITEAPI_HOTELS_DEFAULTS, LITEAPI_PAYMENTS, LITEAPI_PUBLISHABLE_KEY,
   PostbackSchema, DEFAULT_CONTENT, CONTENT_KEYS, type ContentKey, type ConnectorDefinition, type ProviderAdapter, type TravelpayoutsConfig,
 } from '@gracelink/core';
 import { z } from 'zod';
@@ -25,6 +25,8 @@ export const SettingsSchema = z.object({
   globalTimeoutMs: z.number().int().min(1000).max(30000).default(12000),
   logRetentionDays: z.number().int().min(1).max(365).default(30),
   logResponseBodies: z.boolean().default(true),
+  /** days visitors' IP addresses and locations are kept; 0 = not logged at all */
+  visitorLogDays: z.number().int().min(0).max(365).default(30),
   publicSearchPerMinute: z.number().int().min(5).max(1000).default(30),
   defaultOrigin: z.string().regex(/^[A-Z]{3}$/).default('RUH'),
 });
@@ -146,6 +148,8 @@ const liteApiCommon = (d: typeof LITEAPI_FLIGHTS_DEFAULTS | typeof LITEAPI_HOTEL
   name: z.string().min(2).max(80).default(d.name),
   sellerName: z.string().min(2).max(60).default(d.sellerName),
   paymentMethod: z.enum(LITEAPI_PAYMENTS).default(d.paymentMethod),
+  publishableKey: z.string().trim().refine((s) => !s || LITEAPI_PUBLISHABLE_KEY.test(s), 'Copy the Payment SDK key as shown: it starts with pk_live_ or pk_test_').default(d.publishableKey),
+  marginPercent: z.number().min(0).max(100).nullable().default(d.marginPercent),
   fallbackCurrency: z.enum(['GBP', 'USD', 'EUR', 'SAR']).default('GBP'),
   timeoutMs: z.number().int().min(3000).max(30000).default(d.timeoutMs),
   cacheSeconds: z.number().int().min(0).max(1200).default(d.cacheSeconds),
@@ -205,6 +209,7 @@ export function validateConnectorInput(kind: "generic" | "builtin", builtin: str
     const r = (builtin === 'liteapi_flights' ? BuiltinLiteApiFlightsSchema : BuiltinLiteApiHotelsSchema).safeParse(input);
     if (!r.success) return { ok: false, errors: r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`) };
     const errs: string[] = [];
+    if (r.data.paymentMethod === 'TRANSACTION_ID' && !r.data.publishableKey) errs.push('publishableKey: add the Payment SDK key from your LiteAPI dashboard (pk_live_… or pk_test_…), so customers can pay LiteAPI');
     if ('supplierTimeoutSec' in r.data && Number(r.data.supplierTimeoutSec) * 1000 >= r.data.timeoutMs) errs.push('supplierTimeoutSec must be lower than timeoutMs, so LiteAPI answers with the hotels it has before GraceLink gives up');
     return { ok: errs.length === 0, errors: errs, definition: r.data };
   }

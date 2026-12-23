@@ -7,6 +7,7 @@
  * - outbound connections checked again when they are made, so a provider host that resolves to a
  *   private or internal address is refused even if its DNS changes after the first check;
  * - the visitor IP taken only from X-Real-IP, which Caddy sets (client headers are dropped);
+ * - visitors' approximate location looked up in a database file here (geo-ip.ts), never at a service;
  * - the public site built here from the CMS into SITE_DIR, which Caddy serves: at start, every
  *   SITE_REBUILD_HOURS hours, and from the admin's "Rebuild site" button.
  *
@@ -22,6 +23,7 @@ import { isPrivateAddress } from '@gracelink/core';
 import { createApp, scheduled } from '../src/app';
 import { MemoryCache, type AppContext, type Env } from '../src/platform';
 import { NodeDb } from '../dev/node-db';
+import { startGeo } from './geo-ip';
 
 const vars = process.env as Record<string, string | undefined>;
 const ROOT = join(import.meta.dirname, '..', '..', '..');
@@ -37,6 +39,8 @@ for (const k of ['ENCRYPTION_KEY', 'SETUP_TOKEN', 'IP_HASH_SALT', 'PUBLIC_SITE_U
 // Outbound guard at connect time (see the header). DEV_ALLOW_PRIVATE_NETWORK=1 turns it off for tests.
 if (vars.DEV_ALLOW_PRIVATE_NETWORK !== '1') {
   setGlobalDispatcher(new Agent({
+    // keep provider connections open between searches and the checkout: no new TLS handshake each time
+    keepAliveTimeout: 20_000,
     connect: {
       lookup(hostname: string, options: any, callback: any) {
         dnsLookup(hostname, { ...options, all: true }, (err, addresses) => {
@@ -113,6 +117,8 @@ const ctx: AppContext = {
   isDev: env.ENVIRONMENT === 'development',
   rebuildSite: SITE_DIR ? rebuildSite : undefined,
 };
+
+if (!/^(off|0|false|no)$/i.test(vars.GEOIP || '')) startGeo(DATA_DIR, (lookup) => { ctx.geo = lookup; });
 
 const app = createApp(() => ctx);
 

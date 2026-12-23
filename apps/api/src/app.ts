@@ -7,6 +7,8 @@ import { publicRoutes } from './routes-public';
 import { adminRoutes, runHealthCheck } from './routes-admin';
 import { checkoutRoutes } from './routes-checkout';
 import { bookingHousekeeping } from './booking';
+import { syncCrm } from './crm';
+import { pruneVisits } from './visitor';
 import { VisaSetupSchema } from '@gracelink/core';
 import { BuiltinDuffelSchema, BuiltinLiteApiFlightsSchema, BuiltinLiteApiHotelsSchema, BuiltinTravelpayoutsSchema, createConnector, getContent, getSettings, listConnectors, now } from './repo';
 
@@ -105,6 +107,8 @@ export async function scheduled(app: AppContext) {
   const visa = VisaSetupSchema.safeParse(await getContent(app.db, 'visa_setup'));
   const tripBefore = new Date(now() - (visa.success ? visa.data.global.retentionDays : 60) * 86400_000).toISOString().slice(0, 10);
   await app.db.run('UPDATE visa_requests SET travellers_enc=NULL WHERE travellers_enc IS NOT NULL AND COALESCE(departure_date, travel_date)<?', tripBefore);
+  await pruneVisits(app);
+  try { await syncCrm(app); } catch (e) { console.error('CRM update failed', e); }
   const cutoff = now() - settings.logRetentionDays * 86400_000;
   await app.db.batch([
     { sql: 'DELETE FROM provider_logs WHERE created_at<?', params: [cutoff] },

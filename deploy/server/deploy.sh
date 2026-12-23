@@ -28,6 +28,8 @@ fi
 
 echo "Building and starting (the first build takes a few minutes)..."
 docker compose build --pull
+CADDYFILE_HASH="$(sha256sum Caddyfile | cut -c1-16)" # a changed Caddyfile restarts Caddy (see compose.yml)
+export CADDYFILE_HASH
 docker compose up -d --remove-orphans
 
 echo -n "Waiting for the API"

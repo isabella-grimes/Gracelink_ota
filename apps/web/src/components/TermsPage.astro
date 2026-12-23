@@ -16,19 +16,21 @@ const uk = (content.contacts?.offices || []).find((o: any) => o.id === 'uk');
 const phones: string[] = uk?.phones || ['+44 7350 490078', '+44 7454 985950'];
 const en = [
   ['Who you book with', 'Fares marked "Book now" are sold by Grace Link Travel & Tourism Company Ltd. (United Kingdom). The flight is operated by the airline shown, and the airline\'s conditions of carriage apply to your journey, together with the fare rules shown at checkout.'],
-  ['Price and payment', 'The total at checkout includes all taxes and our fees, in the currency shown. When you pay, your card is authorised for the total. It is charged only when the airline issues your ticket. If the ticket cannot be issued, the authorisation is released, nothing is charged and we tell you by email. If the airline changes the price before you pay, we show you the new price first.'],
+  ['Price and payment', 'The total at checkout includes all taxes and our fees, in the currency shown. When you pay, your card is authorised for the total. It is charged only when the airline issues your ticket. If the ticket cannot be issued, the authorisation is released, nothing is charged and we tell you by email. If the airline changes the price before you pay, we show you the new price first. Where the checkout says that our booking partner LiteAPI takes the payment, LiteAPI charges your card, its name can appear on your statement, and it pays any refund back to that card.'],
   ['Passenger details', 'Enter names exactly as they appear in each passport. You are responsible for valid passports, visas and any health or entry requirements for every country on your trip.'],
   ['Changes, cancellations and refunds', 'Changes and refunds follow the fare rules shown at checkout and on your booking page, including any airline penalty. Contact us with your booking reference to ask for a change or cancellation. Refunds are paid back to the card you used.'],
   ['Your e-ticket and invoice', 'Your booking page and confirmation email show your airline reference and e-ticket numbers. Your invoice is available on your booking page.'],
-  ['Your personal data', 'We share passenger and contact details with the airline and our booking supplier only to issue and manage your ticket. Card details are handled by our payment provider, Stripe, and never reach our servers. For a visa application, our team uses the details you give to check the requirements and prepare the application. Passport details and dates of birth are deleted a limited time after your trip.'],
+  ['Your personal data', 'We share passenger and contact details with the airline and our booking supplier only to issue and manage your ticket. Card details are handled by Stripe, for us or for our booking partner, and never reach our servers. For a visa application, our team uses the details you give to check the requirements and prepare the application. Passport details and dates of birth are deleted a limited time after your trip.'],
+  ['Visits to this site', 'To keep the site secure, prevent fraud and understand where our visitors come from, we record the IP address, the approximate location it belongs to, the type of device and the pages and searches of a visit. This is deleted after a limited time. When you book or send a request, we also keep your name and contact details in our customer records so that our team can help you. You can ask us at any time what we hold about you, or to delete it.'],
 ];
 const ar = [
   ['مع من تحجز', 'الأسعار التي عليها «احجز الآن» تبيعها شركة Grace Link Travel & Tourism Company Ltd (المملكة المتحدة). تُشغّل الرحلة شركة الطيران الظاهرة، وتسري على رحلتك شروط النقل الخاصة بها مع شروط السعر المعروضة عند إتمام الحجز.'],
-  ['السعر والدفع', 'يشمل الإجمالي عند إتمام الحجز جميع الضرائب ورسومنا، بالعملة الظاهرة. عند الدفع يُحجز المبلغ مؤقتاً على بطاقتك، ولا يُخصم إلا بعد إصدار شركة الطيران للتذكرة. وإذا تعذّر إصدار التذكرة يُلغى الحجز المؤقت ولا يُخصم أي مبلغ ونبلغك بالبريد الإلكتروني. وإذا غيّرت شركة الطيران السعر قبل الدفع نعرض عليك السعر الجديد أولاً.'],
+  ['السعر والدفع', 'يشمل الإجمالي عند إتمام الحجز جميع الضرائب ورسومنا، بالعملة الظاهرة. عند الدفع يُحجز المبلغ مؤقتاً على بطاقتك، ولا يُخصم إلا بعد إصدار شركة الطيران للتذكرة. وإذا تعذّر إصدار التذكرة يُلغى الحجز المؤقت ولا يُخصم أي مبلغ ونبلغك بالبريد الإلكتروني. وإذا غيّرت شركة الطيران السعر قبل الدفع نعرض عليك السعر الجديد أولاً. وعندما تذكر صفحة الدفع أن شريك الحجز LiteAPI يتولى الدفع، فإن LiteAPI هي التي تخصم المبلغ من بطاقتك، وقد يظهر اسمها في كشف حسابك، وهي التي تعيد أي مبلغ مسترد إلى البطاقة نفسها.'],
   ['بيانات المسافرين', 'اكتب الأسماء كما في جواز سفر كل مسافر تماماً. أنت مسؤول عن صلاحية جوازات السفر والتأشيرات وأي متطلبات صحية أو متطلبات دخول لكل دولة في رحلتك.'],
   ['التعديل والإلغاء والاسترداد', 'يخضع التعديل والاسترداد لشروط السعر المعروضة عند إتمام الحجز وفي صفحة حجزك، بما فيها أي غرامة من شركة الطيران. تواصل معنا مع ذكر رقم الحجز لطلب تعديل أو إلغاء. تُعاد المبالغ المستردة إلى البطاقة التي دفعت بها.'],
   ['التذكرة الإلكترونية والفاتورة', 'تعرض صفحة حجزك ورسالة التأكيد مرجع شركة الطيران وأرقام التذاكر الإلكترونية، وتجد فاتورتك في صفحة حجزك.'],
-  ['بياناتك الشخصية', 'نشارك بيانات المسافرين والتواصل مع شركة الطيران ومزوّد الحجز فقط لإصدار تذكرتك وإدارتها. يتولى مزوّد الدفع Stripe بيانات البطاقة، ولا تصل إلى خوادمنا. وعند طلب تأشيرة، يستخدم فريقنا البيانات التي تقدمها للتحقق من المتطلبات وإعداد الطلب. تُحذف بيانات الجوازات وتواريخ الميلاد بعد مدة محدودة من انتهاء رحلتك.'],
+  ['بياناتك الشخصية', 'نشارك بيانات المسافرين والتواصل مع شركة الطيران ومزوّد الحجز فقط لإصدار تذكرتك وإدارتها. تتولى Stripe بيانات البطاقة، لنا أو لشريك الحجز، ولا تصل إلى خوادمنا. وعند طلب تأشيرة، يستخدم فريقنا البيانات التي تقدمها للتحقق من المتطلبات وإعداد الطلب. تُحذف بيانات الجوازات وتواريخ الميلاد بعد مدة محدودة من انتهاء رحلتك.'],
+  ['زيارات الموقع', 'للحفاظ على أمان الموقع ومنع الاحتيال ومعرفة الأماكن التي يأتي منها زوارنا، نسجّل عنوان IP والموقع التقريبي المرتبط به ونوع الجهاز والصفحات وعمليات البحث خلال الزيارة، ونحذفها بعد مدة محدودة. وعند الحجز أو إرسال طلب نحتفظ أيضاً باسمك وبيانات التواصل في سجل عملائنا ليتمكن فريقنا من مساعدتك. يمكنك في أي وقت أن تسألنا عما نحتفظ به عنك أو أن تطلب حذفه.'],
 ];
 const sections = locale === 'ar' ? ar : en;
 ---
@@ -41,8 +43,8 @@ const sections = locale === 'ar' ? ar : en;
       <p>{t('footer.disclosure')}</p>
     </section>
     <section id="credits">
-      <h2>{locale === 'ar' ? 'مصادر الصور والطقس' : 'Picture and weather credits'}</h2>
-      <p><a href="https://www.solarsystemscope.com/textures/" rel="noopener">{t('footer.imagery')}</a><br /><a href="https://api.met.no/doc/License" rel="noopener">{t('footer.weather')}</a></p>
+      <h2>{locale === 'ar' ? 'مصادر الصور والطقس والمواقع' : 'Picture, weather and location credits'}</h2>
+      <p><a href="https://www.solarsystemscope.com/textures/" rel="noopener">{t('footer.imagery')}</a><br /><a href="https://api.met.no/doc/License" rel="noopener">{t('footer.weather')}</a><br /><a href="https://db-ip.com" rel="noopener">{locale === 'ar' ? 'تحديد الموقع التقريبي من عنوان IP بواسطة DB-IP' : 'IP Geolocation by DB-IP'}</a></p>
     </section>
     <section>
       <h2>{locale === 'ar' ? 'تواصل معنا' : 'Contact us'}</h2>

@@ -4,7 +4,7 @@ import { can, del, get, post, put, type User } from './api';
 import { Badge, ErrorBox, Field, HealthBadge, Num, Select, Text, Toggle, fmtDate, useAsync } from './ui';
 import { SampleForm, TestResult, defaultSample, sampleToQuery } from './TestPanel';
 
-const PAYMENTS: [string, string][] = [['ACC_CREDIT_CARD', 'Card saved in your LiteAPI account'], ['CREDIT', 'LiteAPI credit line (contract)']];
+const PAYMENTS: [string, string][] = [['ACC_CREDIT_CARD', 'Card saved in your LiteAPI account'], ['CREDIT', 'LiteAPI credit line (contract)'], ['TRANSACTION_ID', 'The customer pays LiteAPI (Payment SDK)']];
 
 export default function LiteApiForm({ conn, user, onSaved }: { conn: any; meta: any; user: User; onSaved: () => void }) {
   const hotels = conn.builtin === 'liteapi_hotels';
@@ -22,6 +22,7 @@ export default function LiteApiForm({ conn, user, onSaved }: { conn: any; meta: 
   const test = useAsync<void>();
   const misc = useAsync<void>();
   const manager = can(user, 'manager');
+  const hosted = cfg.paymentMethod === 'TRANSACTION_ID';
   const set = (patch: any) => { setCfg({ ...cfg, ...patch }); setDirty(true); };
   const hint = secrets.find((s) => s.name === 'api_key');
   const body = (extra: object) => ({ connectorId: conn.id, kind: 'builtin', builtin: conn.builtin, definition: cfg, ...extra });
@@ -56,19 +57,23 @@ export default function LiteApiForm({ conn, user, onSaved }: { conn: any; meta: 
       <div class="card info">
         <h3>How LiteAPI {product} work with GraceLink</h3>
         <ul>
-          <li>When enabled, LiteAPI {product} appear in results with a <strong>Book now</strong> button. The customer pays you by card on GraceLink's checkout; GraceLink then books with LiteAPI, which charges your LiteAPI account.</li>
+          <li>When enabled, LiteAPI {product} appear in results with a <strong>Book now</strong> button. There are two ways to be paid; choose one under <em>Who takes the customer's card</em>.</li>
+          <li><strong>You take the card:</strong> the customer pays you through your own Stripe account, and LiteAPI then charges the card or credit line on your LiteAPI account. You set the markup and issue the invoice.</li>
+          <li><strong>LiteAPI takes the card:</strong> the customer pays LiteAPI on your checkout page, and LiteAPI pays you a commission. You need no Stripe account of your own.</li>
           <li>A key starting <code>sand_</code> or <code>sandbox_</code> is the sandbox: nothing is booked or charged. Use it until the whole flow works for you.</li>
           {hotels
-            ? <li>For real rooms: a <code>prod_</code> key and a payment card saved in the LiteAPI dashboard, or a credit line.</li>
-            : <li>For real tickets: a <code>prod_</code> key, flights activated on your LiteAPI account, and a payment card saved in the LiteAPI dashboard, or a credit line. Make one low-cost live booking first.</li>}
-          <li>LiteAPI prices are requested without LiteAPI's margin. Your markup, fees and VAT are set under <a href="#/selling/pricing">Selling setup → Pricing</a>, not here.</li>
+            ? <li>For real rooms: a <code>prod_</code> key{hosted ? ' and the live Payment SDK key' : ' and a payment card saved in the LiteAPI dashboard, or a credit line'}. Make one low-cost live booking first.</li>
+            : <li>For real tickets: a <code>prod_</code> key, flights activated on your LiteAPI account{hosted ? ', and the live Payment SDK key' : ', and a payment card saved in the LiteAPI dashboard, or a credit line'}. Make one low-cost live booking first.</li>}
+          {hosted
+            ? <li>Prices are final: your markup under Selling setup is not added to them. You earn the commission set below; LiteAPI pays it out {hotels ? 'after the guest has checked out' : 'on its own schedule'}.</li>
+            : <li>LiteAPI prices are requested without LiteAPI's margin. Your markup, fees and VAT are set under <a href="#/selling/pricing">Selling setup → Pricing</a>, not here.</li>}
           {hotels && <li>Searches with children are skipped for now: hotels price children by age, which the search form does not ask for.</li>}
         </ul>
       </div>
 
       <div class="card stack">
         <h3>Account</h3>
-        <Field label="API key (secret)" hint="From your LiteAPI dashboard. Stored encrypted; never shown again.">
+        <Field label="Private key (secret)" hint="LiteAPI dashboard → API keys → Private key. Stored encrypted; never shown again. The “Secure auth public key” there is not needed.">
           <div class="row wrap">
             <span class="w140">{hint ? <span title={`updated ${fmtDate(hint.updated_at)}`}>{hint.hint}</span> : <span class="muted">not set</span>}</span>
             <input type="password" autocomplete="new-password" placeholder="sand_… or prod_…" value={key} onInput={(e) => setKey((e.target as HTMLInputElement).value)} disabled={!manager} />
@@ -80,7 +85,11 @@ export default function LiteApiForm({ conn, user, onSaved }: { conn: any; meta: 
         <div class="grid g3">
           <Field label="Display name"><Text value={cfg.name} onInput={(v) => set({ name: v })} /></Field>
           <Field label="Seller name in results" hint="Shown to customers as who sells it"><Text value={cfg.sellerName} onInput={(v) => set({ sellerName: v })} /></Field>
-          <Field label="LiteAPI is paid with" hint="Sandbox keys always use a simulated card"><Select value={cfg.paymentMethod} options={PAYMENTS} onChange={(v) => set({ paymentMethod: v })} /></Field>
+          <Field label="Who takes the customer's card" hint={hosted ? undefined : 'You do. LiteAPI is then paid with this; sandbox keys always use a simulated card.'}><Select value={cfg.paymentMethod} options={PAYMENTS} onChange={(v) => set({ paymentMethod: v })} /></Field>
+          {hosted && <>
+            <Field label="Payment SDK key" hint="LiteAPI dashboard → API keys → Payment SDK keys. pk_live_… with a prod_ key, pk_test_… with a sandbox key. This one is public by design."><Text mono value={cfg.publishableKey} placeholder="pk_live_…" onInput={(v) => set({ publishableKey: v.trim() })} /></Field>
+            <Field label="Your commission, %" hint={hotels ? 'Added to the net rate. Empty = the margin set in your LiteAPI dashboard. Hotels whose price is then below their public minimum are not shown.' : 'Empty = your LiteAPI dashboard setting. LiteAPI ignores this unless flight margins are switched on for your account.'}><input type="number" min={0} max={100} step={0.5} value={cfg.marginPercent ?? ''} onInput={(e) => { const v = (e.target as HTMLInputElement).value; set({ marginPercent: v === '' ? null : Number(v) }); }} /></Field>
+          </>}
           <Field label="Fallback currency" hint="When the traveller's currency is not GBP, USD, EUR or SAR"><Select value={cfg.fallbackCurrency} options={['GBP', 'USD', 'EUR', 'SAR']} onChange={(v) => set({ fallbackCurrency: v })} /></Field>
           {hotels ? <>
             <Field label="Hotels per search"><Num value={cfg.hotelLimit} min={1} max={300} onInput={(v) => set({ hotelLimit: v })} /></Field>
@@ -91,7 +100,7 @@ export default function LiteApiForm({ conn, user, onSaved }: { conn: any; meta: 
             <Field label="Country of sale" hint="2 letters"><Text mono value={cfg.pointOfSale} onInput={(v) => set({ pointOfSale: v.toUpperCase().slice(0, 2) })} /></Field>
             <Field label="Child age sent to LiteAPI" hint="Children are priced at this age (2–11)"><Num value={cfg.childAge} min={2} max={11} onInput={(v) => set({ childAge: v })} /></Field>
             <Field label="Infant age sent to LiteAPI" hint="0 or 1"><Num value={cfg.infantAge} min={0} max={1} onInput={(v) => set({ infantAge: v })} /></Field>
-            <Field label="Flight payment mode" hint="Leave on automatic unless LiteAPI support tells you which one your account needs"><Select value={cfg.prebookMode} options={[['auto', 'Automatic'], ['sdk', 'usePaymentSdk = true'], ['bypass', 'usePaymentSdk = false']]} onChange={(v) => set({ prebookMode: v })} /></Field>
+            {!hosted && <Field label="Flight payment mode" hint="Leave on automatic unless LiteAPI support tells you which one your account needs"><Select value={cfg.prebookMode} options={[['auto', 'Automatic'], ['sdk', 'usePaymentSdk = true'], ['bypass', 'usePaymentSdk = false']]} onChange={(v) => set({ prebookMode: v })} /></Field>}
           </>}
         </div>
         {hotels && <Toggle checked={cfg.respectSuggestedPrice} disabled={!manager} onChange={(v) => set({ respectSuggestedPrice: v })} label="Never sell below LiteAPI's suggested selling price" />}
@@ -116,7 +125,7 @@ export default function LiteApiForm({ conn, user, onSaved }: { conn: any; meta: 
 
       <div class="card stack">
         <h3>Test request</h3>
-        <p class="muted small">Searches LiteAPI with the saved key and the settings above (saved or not). Nothing is booked. Prices here are your cost, before markup.</p>
+        <p class="muted small">Searches LiteAPI with the saved key and the settings above (saved or not). Nothing is booked. {hosted ? 'Prices here are what the customer pays, your commission included.' : 'Prices here are your cost, before markup.'}</p>
         <SampleForm value={sample} onChange={setSample} category={category} />
         <div class="row">
           <button class="b primary" disabled={test.busy || !manager || !hint} onClick={() => test.run(async () => setResult(await post('/connectors/test', body({ query: sampleToQuery(sample, category) }))))}>{test.busy ? 'Requesting…' : 'Test request'}</button>

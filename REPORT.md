@@ -90,6 +90,7 @@ What was tested: autocomplete against the live service; the cached-price adapter
 | Site domain `gracelinktravel.com` | `PUBLIC_SITE_URL`, `SITE_URL` | Already set; add the domain to the Pages project when you switch from Hostinger |
 | Duffel access token | Admin → Booking suppliers → Duffel | Test token first (`duffel_test_…`), live token and Duffel balance for real tickets |
 | LiteAPI key (booking) | Admin → Booking suppliers → LiteAPI | Sandbox key first (`sand_…`), then `prod_…` with a payment card saved at LiteAPI or a credit line |
+| LiteAPI Payment SDK key and commission | Booking suppliers → LiteAPI → "The customer pays LiteAPI" | Optional way to be paid without your own Stripe account. Key from LiteAPI's API keys page; flight commission needs to be switched on by LiteAPI |
 | LiteAPI flight payment mode (`usePaymentSdk`) | Booking suppliers → LiteAPI flights | **To confirm with LiteAPI:** which value a live account paying by its saved card needs. Automatic sends `true` for a saved card on a live key, `false` for a credit line or the sandbox |
 | LiteAPI live flights | LiteAPI account | **To confirm with LiteAPI:** flights must be activated on your account; make one low-cost live booking first |
 | Stripe secret key and webhook secret | Admin → Payments (super admin) | Add the webhook endpoint and its 4 events in Stripe |
@@ -145,6 +146,7 @@ What was tested: autocomplete against the live service; the cached-price adapter
   - **UK rules:** selling flights to UK customers can fall under ATOL (Civil Aviation Authority) rules, especially when flights are sold together with hotels. This build does not issue ATOL certificates; check with the CAA or your adviser before selling live.
   - **Children's ages:** children are priced by Duffel at one fixed age (7 by default, set on the Duffel page) and infants at 1. Checkout accepts adults from 12, while Duffel treats adults as 18+. Ages 12–17 are booked as adults, which airlines normally accept, but check fares that differ by age.
   - **LiteAPI children:** flights price children at one fixed age (7 by default) and infants at 1, set on the LiteAPI flights page. Hotel searches with children are skipped, because LiteAPI needs their ages.
+  - **LiteAPI Payment SDK:** built from LiteAPI's published documentation and tested only against a fake LiteAPI and a fake card form. Make a sandbox booking, then one low-cost live booking. Unused card holds are released by LiteAPI/Stripe, not by GraceLink. When LiteAPI does not state the commission, it has to be entered in the books by hand from its payout report.
   - **LiteAPI e-tickets:** ticket numbers are not listed by the API; the airline reference is shown instead.
   - **LiteAPI refunds:** the quote is an estimate until the cancellation is done. A cancellation still waiting for the airline shows its result after **Refresh**.
   - **Language:** fare rules, hotel rules and baggage text come from the supplier in English only.
@@ -152,6 +154,7 @@ What was tested: autocomplete against the live service; the cached-price adapter
   - **Currencies:** customers are charged in the fare's own currency, and only currencies with 2 decimals can be charged.
   - **Emails:** sent only on Cloudflare (Email Service). On a self-hosted server the booking history records that the email was not sent.
   - **Cars and tours:** these are not sold directly yet; they still use partners or WhatsApp requests.
+- **Visitor log and CRM:** IP addresses, approximate places and customer records are personal data under UK GDPR. The log is kept 30 days by default, the terms page describes it, and contacts can be erased; the wording and retention need your adviser's approval. Places are approximate.
 - The site's Content Security Policy still allows inline scripts (`'unsafe-inline'`), because the theme script runs before the page is drawn. Every value inserted into pages is escaped; moving to hashed scripts would harden it further.
 
 ## 7. Security review of the direct-selling work

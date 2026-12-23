@@ -19,12 +19,14 @@ export const DEFAULT_ACCOUNTS: Account[] = [
   { code: '1100', name: 'Card payments clearing (Stripe)', type: 'asset', system: true },
   { code: '1200', name: 'Bank account', type: 'asset', system: true },
   { code: '1300', name: 'Supplier balances (prepaid, e.g. Duffel)', type: 'asset', system: true },
+  { code: '1400', name: 'Commission receivable (LiteAPI)', type: 'asset', system: true },
   { code: '2100', name: 'Customer refunds payable', type: 'liability', system: true },
   { code: '2200', name: 'VAT payable', type: 'liability', system: true },
   { code: '2300', name: 'Suppliers payable', type: 'liability', system: true },
   { code: '3000', name: "Owner's equity", type: 'equity', system: true },
   { code: '4000', name: 'Sales: travel (supplier price passed through)', type: 'income', system: true },
   { code: '4100', name: 'Sales: GraceLink margin and fees (net of VAT)', type: 'income', system: true },
+  { code: '4200', name: 'Commission income', type: 'income', system: true },
   { code: '4900', name: 'Sales refunds', type: 'income', system: true },
   { code: '5000', name: 'Cost of travel sold', type: 'expense', system: true },
   { code: '5100', name: 'Card processing fees', type: 'expense', system: true },
@@ -103,6 +105,12 @@ export function costEntry(date: string, amount: number, currency: string, ref: {
 /** Card processor fee, taken from the clearing balance. */
 export function feeEntry(date: string, amount: number, currency: string, ref: { booking_id: string; memo: string }): JournalEntry {
   return clean({ date, kind: 'fee', memo: ref.memo, booking_id: ref.booking_id, lines: [dr('5100', amount, currency, 'Card fee'), cr('1100', amount, currency)] });
+}
+
+/** The customer paid the supplier, which owes GraceLink its commission (`back`: the booking was cancelled). */
+export function commissionEntry(date: string, amount: number, currency: string, ref: { booking_id: string; memo: string }, back = false): JournalEntry {
+  const lines = back ? [dr('4200', amount, currency, 'Commission cancelled'), cr('1400', amount, currency)] : [dr('1400', amount, currency, 'Commission due'), cr('4200', amount, currency)];
+  return clean({ date, kind: back ? 'refund' : 'sale', memo: ref.memo, booking_id: ref.booking_id, lines });
 }
 
 /** Money returned to the customer (VAT on the refunded margin share is reversed). */

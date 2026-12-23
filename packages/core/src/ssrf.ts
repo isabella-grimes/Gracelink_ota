@@ -95,20 +95,26 @@ export const dohResolver: Resolver = async (hostname) => {
   return ips;
 };
 
-const dnsCache = new Map<string, { ips: string[]; exp: number }>();
+const dnsCache = new Map<string, { ips: string[]; fresh: number; exp: number }>();
+const DNS_FRESH_MS = 60_000;
+/** An answer this old is still used while a new one is fetched, so a busy provider never waits for DNS. */
+const DNS_KEEP_MS = 10 * 60_000;
 
 export async function assertSafeDestination(raw: string, opts: SsrfOptions = {}): Promise<URL> {
   const u = assertSafeUrl(raw, opts);
   if (opts.allowPrivate) return u;
   const host = u.hostname.toLowerCase();
   const resolver = opts.resolver || dohResolver;
-  let entry = dnsCache.get(host);
-  if (!entry || entry.exp < Date.now()) {
+  const look = async () => {
     const ips = await resolver(host);
-    entry = { ips, exp: Date.now() + 60_000 };
-    dnsCache.set(host, entry);
     if (dnsCache.size > 500) dnsCache.clear();
-  }
+    const e = { ips, fresh: Date.now() + DNS_FRESH_MS, exp: Date.now() + DNS_KEEP_MS };
+    dnsCache.set(host, e);
+    return e;
+  };
+  let entry = dnsCache.get(host);
+  if (!entry || entry.exp < Date.now()) entry = await look();
+  else if (entry.fresh < Date.now()) { entry.fresh = Date.now() + DNS_FRESH_MS; look().catch(() => { /* the next call tries again */ }); }
   if (entry.ips.length === 0) throw new SsrfError(`Host ${host} does not resolve`);
   const bad = entry.ips.find(isPrivateAddress);
   if (bad) throw new SsrfError(`Host ${host} resolves to a private address (${bad})`);

@@ -12,7 +12,7 @@ import {
 import type { AppContext } from './platform';
 import { deleteAppSecret, setAppSecret } from './app-secrets';
 import {
-  advanceBooking, attachOrderAndCapture, bookingEvent, CheckoutError, confirmSupplierCancel, getBooking, loadInvoiceDoc, postJournal, quoteSupplierCancel,
+  advanceBooking, attachOrderAndCapture, bookingEvent, CheckoutError, completeHosted, confirmSupplierCancel, getBooking, loadInvoiceDoc, postJournal, quoteSupplierCancel,
   refundCustomer, resolveWithSupplier, refundedSoFar, releaseAuthorization, sendBookingEmail, syncSupplierOrder, type BookingRow,
 } from './booking';
 import { audit, listConnectors, now, setPrivateSetting } from './repo';
@@ -96,13 +96,18 @@ salesRoutes.post('/payments/stripe/test', role('manager'), async (c) => {
 
 // ---------------- selling setup ----------------
 
+/** An enabled supplier where the customer pays the supplier: no Stripe account of GraceLink's own is needed. */
+async function supplierTakesCards(app: AppContext): Promise<boolean> {
+  return (await listConnectors(app.db)).some((r) => { try { return !!r.enabled && r.kind === 'builtin' && JSON.parse(r.definition).paymentMethod === 'TRANSACTION_ID'; } catch { return false; } });
+}
+
 salesRoutes.get('/selling', async (c) => {
   const app = c.get('app');
   const connectors = (await listConnectors(app.db)).filter((r) => r.kind === 'builtin');
   return c.json({
     setup: await getSellSetup(app.db),
     suppliers: SUPPLIER_CATALOG.map((s) => ({ ...s, connectors: connectors.filter((r) => (s.builtins ?? [s.id]).includes(r.builtin ?? '')).map((r) => ({ id: r.id, name: r.name, category: r.category, enabled: !!r.enabled, health: r.health_status, health_message: r.health_message })) })),
-    stripe: await stripeStatus(app),
+    stripe: await stripeStatus(app), supplierPay: await supplierTakesCards(app),
   });
 });
 
@@ -113,7 +118,7 @@ salesRoutes.put('/selling', role('manager'), async (c) => {
   const ids = p.data.markupRules.map((r) => r.id);
   if (new Set(ids).size !== ids.length) return c.json({ error: 'Pricing rule ids must be unique' }, 400);
   if (p.data.vat.treatment !== 'none' && p.data.vat.showOnInvoice && !p.data.company.vatNumber.trim()) return c.json({ error: 'Add the company VAT registration number before showing VAT on invoices' }, 400);
-  if (p.data.enabled && !(await stripeStatus(app)).ready) return c.json({ error: 'Set up card payments (Admin → Payments) before switching online booking on' }, 400);
+  if (p.data.enabled && !(await stripeStatus(app)).ready && !(await supplierTakesCards(app))) return c.json({ error: 'Set up card payments (Admin → Payments), or let customers pay LiteAPI (Booking suppliers → LiteAPI), before switching online booking on' }, 400);
   await saveSellSetup(app.db, p.data);
   await audit(app.db, c.get('user'), 'selling.updated', 'settings', 'selling', { enabled: p.data.enabled, rules: p.data.markupRules.length, vat: p.data.vat.treatment }, null);
   return c.json({ setup: p.data });
@@ -121,7 +126,7 @@ salesRoutes.put('/selling', role('manager'), async (c) => {
 
 // ---------------- bookings ----------------
 
-const BOOKING_LIST_COLS = 'id, ref, status, category, supplier, test_mode, summary, lead_name, email, currency, sell_minor, supplier_minor, markup_minor, fee_minor, supplier_ref, error, created_at, confirmed_at';
+const BOOKING_LIST_COLS = 'pay_mode, id, ref, status, category, supplier, test_mode, summary, lead_name, email, currency, sell_minor, supplier_minor, markup_minor, fee_minor, supplier_ref, error, created_at, confirmed_at';
 
 salesRoutes.get('/bookings', async (c) => {
   const app = c.get('app');
@@ -156,7 +161,7 @@ async function bookingDetail(app: AppContext, b: BookingRow, role: Role) {
       }));
     } catch { passengers = []; }
   }
-  const { passengers_enc: _p, access_hash: _a, ...rest } = b;
+  const { passengers_enc: _p, access_hash: _a, pay_session: _s, ...rest } = b;
   return {
     ...rest, offer: JSON.parse(b.offer), tickets: b.tickets ? JSON.parse(b.tickets) : [], conditions: b.conditions ? JSON.parse(b.conditions) : [],
     passengers, pii_erased: !!b.pii_purged_at, events, payments, invoices, journal, refunded_minor: await refundedSoFar(app, b.id),
@@ -181,7 +186,7 @@ salesRoutes.post('/bookings/:id/:action', role('manager'), async (c) => {
   try {
     let result: unknown = null;
     switch (action) {
-      case 'advance': result = (await advanceBooking(app, b.id, user.email))?.status; break;
+      case 'advance': result = (b.pay_mode === 'supplier' ? await completeHosted(app, b, user.email) : await advanceBooking(app, b.id, user.email))?.status; break;
       case 'sync': result = await syncSupplierOrder(app, b, user); break;
       case 'cancel-quote': result = await quoteSupplierCancel(app, b); break;
       case 'cancel-confirm': {

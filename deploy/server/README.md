@@ -122,6 +122,8 @@ Things to know about your server:
 - **IP allow-lists:** many suppliers (GDS, consolidators, bed banks) only accept calls from known IP addresses. Give them the server address the installer printed.
 - **Public addresses only:** for safety, GraceLink refuses to call private or internal network addresses (`10.x`, `192.168.x`, `localhost`, and the like). An API must be reachable on a public HTTPS address.
 - **Booking emails:** confirmation emails use Cloudflare Email Service, which a server outside Cloudflare can't use. Bookings still work, the customer sees everything on the booking page, and the booking's history in the admin notes that no email was sent.
+- **Visitors' locations:** at the first start the server downloads a free location database (DB-IP City Lite, about 60 MB, then once a month). It takes about 130 MB of disk and up to 180 MB of memory. Backups leave it out. `GEOIP=off` in `.env` switches it off.
+- **Real visitor addresses:** if you put Cloudflare's proxy (orange cloud) or another proxy in front, set `TRUSTED_PROXIES` to its address ranges, otherwise the log shows the proxy's address for everyone.
 - **Stripe needs a real certificate:** the webhook only works on a domain with a valid HTTPS certificate, which Caddy gets once the DNS record points at the server.
 
 ## Everyday use
@@ -145,6 +147,7 @@ The installer adds `backup.sh` to root's crontab (daily at 03:15). If you set up
 | --- | --- |
 | `COMPOSE_FILE` | `compose.yml:compose.standalone.yml` (ports 80/443) or `compose.yml:compose.behind-proxy.yml` (127.0.0.1:`WEB_PORT`) |
 | `SITE_ADDRESS` | Your domain in mode A (comma-separate more names, e.g. `gracelinktravel.com, www.gracelinktravel.com`); `:80` in mode B |
+| `GEOIP` | `off` = do not download the location database, so the visitor log shows no places |
 | `WEB_PORT`, `TRUSTED_PROXIES` | Mode B: the local port, and which proxies may pass on the visitor's IP (`private_ranges`) |
 | `PUBLIC_SITE_URL` | The address visitors use; used in redirects, postback links, the sitemap and canonical URLs |
 | `SITE_REBUILD_HOURS` | How often the site is rebuilt from the CMS (default 24; 0 = only from the admin button) |

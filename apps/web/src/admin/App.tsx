@@ -13,6 +13,7 @@ import VisaServices from './VisaServices';
 import Settings from './Settings';
 import { logoMarkSvg, pauseLogoMarks } from '../lib/logo-mark';
 import Logs from './Logs';
+import Crm from './Crm';
 import Users from './Users';
 import { Accounting, BookingDetail, Bookings, Invoices, SalesOverview } from './Sales';
 import { Payments, Selling, Suppliers } from './Selling';
@@ -67,6 +68,9 @@ function Login({ onLogin }: { onLogin: (u: User) => void }) {
 
 type NavItem = { path: string; label: string; icon: string; min?: 'manager' | 'super_admin' };
 const NAV: { group: string; items: NavItem[] }[] = [
+  { group: 'Customers', items: [
+    { path: '/crm', label: 'CRM', icon: 'crm' },
+  ] },
   { group: 'Sales', items: [
     { path: '/sales', label: 'Sales overview', icon: 'sales' },
     { path: '/bookings', label: 'Bookings', icon: 'bookings' },
@@ -131,7 +135,8 @@ export default function App() {
     case 'own': page = <OwnBooking user={user} tab={id} />; break;
     case 'content': page = <Content user={user} />; break;
     case 'settings': page = <Settings user={user} />; break;
-    case 'logs': page = <Logs />; break;
+    case 'logs': page = <Logs key={id || ''} tab={id} />; break;
+    case 'crm': page = <Crm id={id} user={user} />; break;
     case 'users': page = <Users user={user} />; break;
     default: page = <Dashboard />;
   }
