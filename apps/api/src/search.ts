@@ -15,17 +15,19 @@ import { stripeStatus } from './stripe';
 
 const SEARCH_RESULT_TTL_MS = 6 * 3600_000;
 
-export interface OwnSetup { cfg: OwnBooking; fares: OwnFare[]; version: number }
+export interface OwnSetup { cfg: OwnBooking; /** the number requests go to; empty = none is set */ whatsapp: string; fares: OwnFare[]; version: number }
 
 /** GraceLink's own fares and WhatsApp rules (Admin → GraceLink fares). Invalid stored data = off. */
 export async function loadOwnBooking(app: AppContext): Promise<OwnSetup> {
-  const [cfgRaw, faresRaw, ver] = await Promise.all([
-    getContent(app.db, 'own_booking'), getContent(app.db, 'own_fares'),
+  const [cfgRaw, faresRaw, contacts, ver] = await Promise.all([
+    getContent(app.db, 'own_booking'), getContent(app.db, 'own_fares'), getContent(app.db, 'contacts') as Promise<{ whatsapp?: string } | null>,
     app.db.first<{ v: number | null }>("SELECT MAX(updated_at) AS v FROM content WHERE key IN ('own_booking','own_fares')"),
   ]);
   const cfg = OwnBookingSchema.safeParse(cfgRaw);
   const fares = OwnFaresSchema.safeParse(faresRaw);
-  return { cfg: cfg.success ? cfg.data : OwnBookingSchema.parse({}), fares: fares.success ? fares.data : [], version: ver?.v ?? 0 };
+  const own = cfg.success ? cfg.data : OwnBookingSchema.parse({});
+  const number = own.whatsapp || contacts?.whatsapp || '';
+  return { cfg: own, whatsapp: number.replace(/\D/g, '').length >= 6 ? number : '', fares: fares.success ? fares.data : [], version: ver?.v ?? 0 };
 }
 
 export function allowPrivate(app: AppContext): boolean {
@@ -171,8 +173,8 @@ async function searchOnce(app: AppContext, q: SearchQuery, searchId: string, { s
   const done: ProviderRun[] = [];
   const settled = await Promise.all(runs.map(async (run) => {
     const raw = await run;
-    // directly bookable offers get GraceLink's selling price (or are dropped while selling is off)
-    const sellable = priceDirectOffers(raw.offers, sell, q, ownPayments);
+    // directly bookable offers get GraceLink's selling price; what cannot be paid on the site is booked on WhatsApp
+    const sellable = priceDirectOffers(raw.offers, sell, q, ownPayments, !!own.whatsapp);
     // the count next to a partner's name is what the traveller can see, not what was found and then left out
     const r = { ...raw, status: { ...raw.status, count: raw.status.count - (raw.offers.length - sellable.length) }, offers: applyOwnRules(sellable, q, own.cfg) };
     done.push(r);
@@ -213,7 +215,7 @@ export async function runSearch(app: AppContext, q: SearchQuery, onPartial?: (r:
   const live = connectors.filter((r) => r.enabled && r.category === q.category).map((r) => `${r.id}:${r.version}`).sort().join(',');
   const started = Date.now();
   // own fares/rules, pricing and connector versions are part of the key, so admin edits show without waiting for the cache
-  const cacheKey = `s:${await sha256Hex(queryKey(q) + '|own:' + own.version + '|sell:' + (await sellVersion(sell)) + '|pay:' + stripe.ready + '|with:' + live)}`;
+  const cacheKey = `s:${await sha256Hex(queryKey(q) + '|own:' + own.version + '|sell:' + (await sellVersion(sell)) + '|pay:' + stripe.ready + '|wa:' + !!own.whatsapp + '|with:' + live)}`;
   const hit = settings.searchCacheSeconds > 0 ? await app.cache.get(cacheKey) : null;
   let resp: SearchResponse | undefined;
   let all: NormalizedOffer[] = [];

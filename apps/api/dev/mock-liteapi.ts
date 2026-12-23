@@ -128,7 +128,7 @@ export function createLiteApiMock(key = 'sand_mock') {
         state.offers.set(rt.offerId, { kind: 'hotel', rt, hotelId: h.id, name: h.name, checkin: body.checkin, checkout: body.checkout, currency: body.currency });
         return { hotelId: h.id, roomTypes: [rt] };
       });
-      return json({ data, hotels: HOTELS.map(({ net: _n, ssp: _s, board: _b, room: _r, tax: _t, free: _f, ...h }) => ({ ...h, main_photo: '' })), sandbox: true });
+      return json({ data, hotels: HOTELS.map(({ net: _n, ssp: _s, board: _b, room: _r, tax: _t, free: _f, ...h }) => ({ ...h, main_photo: '' })), sandbox: !key.startsWith('prod_') });
     }
     if (method === 'POST' && path === '/rates/prebook') {
       const o = state.offers.get(body?.offerId);
@@ -154,7 +154,7 @@ export function createLiteApiMock(key = 'sand_mock') {
         cancellationPolicies: p.rt.rates[0].cancellationPolicies, price: p.price, commission: 0, currency: p.currency, prebookId: p.prebookId,
       };
       state.hotelBookings.set(b.bookingId, b);
-      return f === 'lost' ? new Response('gateway timeout', { status: 504 }) : json({ data: b, sandbox: true });
+      return f === 'lost' ? new Response('gateway timeout', { status: 504 }) : json({ data: b, sandbox: !key.startsWith('prod_') });
     }
     if (method === 'GET' && path === '/bookings') return json({ data: [...state.hotelBookings.values()].filter((b) => b.clientReference === url.searchParams.get('clientReference')) });
     let m = path.match(/^\/bookings\/([A-Za-z0-9]+)$/);

@@ -35,7 +35,7 @@ const port = Number(vars.PORT || 8787);
 // DEV_BOOKING_MOCK=true: fake Duffel + LiteAPI + Stripe on this server (/__mock/...), so direct booking can be tried end to end.
 const mock = env.ENVIRONMENT === 'development' && vars.DEV_BOOKING_MOCK === 'true'
   ? createBookingMock({
-      base: `http://localhost:${port}/__mock`, duffelToken: 'duffel_test_localmock', liteApiKey: 'sand_localmock', stripeKey: 'sk_test_localmock1234',
+      base: `http://localhost:${port}/__mock`, duffelToken: 'duffel_test_localmock', liteApiKey: vars.DEV_MOCK_LITEAPI_KEY || 'sand_localmock', stripeKey: 'sk_test_localmock1234',
       onPaid: (cs) => { setTimeout(() => advanceBooking(ctx, cs.client_reference_id, 'stripe').catch((e) => console.error('mock advance failed', e)), 300); },
     })
   : null;
@@ -43,7 +43,7 @@ if (mock) {
   env.DEV_DUFFEL_BASE ||= mock.duffelBase;
   env.DEV_LITEAPI_BASE ||= mock.liteApiBase;
   env.DEV_STRIPE_BASE ||= mock.stripeBase;
-  console.log('Booking mock on: Duffel token duffel_test_localmock, LiteAPI key sand_localmock, Stripe key sk_test_localmock1234, any whsec_… webhook secret');
+  console.log('Booking mock on: Duffel token duffel_test_localmock, LiteAPI key sand_localmock (or DEV_MOCK_LITEAPI_KEY), Stripe key sk_test_localmock1234, any whsec_… webhook secret');
 }
 const handler = async (req: Request) => (mock && (await mock.handle(req))) || app.fetch(req);
 serve({ fetch: handler, port }, () => console.log(`GraceLink API (dev) on http://localhost:${port}`));

@@ -63,8 +63,11 @@ export interface NormalizedOffer {
   reviews?: number;
   deeplink?: string; // raw provider link/path; the affiliate URL is built only at click time
   provider_offer_id?: string;
-  /** set when GraceLink's own team can issue this booking (requested over WhatsApp, no partner redirect) */
-  own_booking?: { kind: 'own_fare' | 'rule'; note?: string };
+  /**
+   * Set when GraceLink's own team can issue this booking (requested over WhatsApp, no partner redirect).
+   * "team": found at a booking supplier, but it cannot be paid on the site now (online booking is off).
+   */
+  own_booking?: { kind: 'own_fare' | 'rule' | 'team'; note?: string; refundable?: boolean; /** hotels: cancelling is free until then (ISO time) */ free_cancel_until?: string };
   baggage?: string;
   /**
    * Set when GraceLink sells this offer itself (ticket issued through a booking supplier such as

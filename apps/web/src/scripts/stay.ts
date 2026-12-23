@@ -12,10 +12,11 @@ export function payAtHotel(o: NormalizedOffer): string {
   return t('results.payAtHotel', { amounts: o.pay_at_hotel.slice(0, 4).map((x) => `${new Intl.NumberFormat(lang, { style: 'currency', currency: x.currency }).format(x.amount)} (${x.description})`).join(', ') });
 }
 
-/** "Free cancellation until …" / "Non-refundable" for a hotel stay GraceLink sells itself. */
+/** "Free cancellation until …" / "Non-refundable" for a hotel stay GraceLink sells itself, on the site or through the team. */
 export function cancelBadge(o: NormalizedOffer): string {
-  if (o.direct?.refundable === false) return `<span class="badge">${esc(t('results.nonRefundable'))}</span>`;
-  const until = o.direct?.free_cancel_until;
+  const terms = o.direct ?? (o.own_booking?.kind === 'team' ? o.own_booking : undefined);
+  if (terms?.refundable === false) return `<span class="badge">${esc(t('results.nonRefundable'))}</span>`;
+  const until = terms?.free_cancel_until;
   if (!until || Date.parse(until) <= Date.now()) return '';
   const date = new Date(until).toLocaleDateString(document.documentElement.lang === 'ar' ? 'ar-SA-u-ca-gregory-nu-latn' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
   return `<span class="badge ok">${esc(t('results.freeCancel', { date }))}</span>`;

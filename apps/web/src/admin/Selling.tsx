@@ -109,7 +109,7 @@ export function Selling({ tab, user }: { tab?: string; user: User }) {
           <div class="card hero-switch">
             <div class="grow">
               <h2>Online booking</h2>
-              <p class="muted">When on, flights and hotels from your booking suppliers show a <strong>Book now</strong> button. Travellers enter their details, pay by card and get their e-ticket or hotel confirmation from GraceLink. Affiliate partners keep their own <strong>Book on …</strong> buttons.</p>
+              <p class="muted">When on, flights and hotels from your booking suppliers show a <strong>Book now</strong> button. Travellers enter their details, pay by card and get their e-ticket or hotel confirmation from GraceLink. Affiliate partners keep their own <strong>Book on …</strong> buttons. When off, travellers see the same flights and hotels with a WhatsApp button and your team books them.</p>
             </div>
             <Toggle checked={s.enabled} disabled={!manager || a.busy} onChange={(v) => { const next = { ...s, enabled: v }; setS(next); save(next); }} label={s.enabled ? 'On' : 'Off'} />
           </div>
@@ -314,12 +314,18 @@ export function NotSoldNotice({ d, enabled, hosted, what }: { d: any; enabled: b
   if (!d || !enabled) return null;
   const noCard = !d.stripe.ready && !hosted;
   if (d.setup.enabled && !noCard) return null;
+  const m = d.setup.defaultMarkup;
+  const noMarkup = !hosted && !d.setup.markupRules.some((r: any) => r.active) && !m.percent && !m.fixed && !m.perPassenger && !m.minMarkup;
   return (
-    <div class="err" role="status" style="margin-bottom:.8rem">
-      <strong>Customers cannot see {what} yet.</strong> The supplier answers, but everything it finds is left out of the search results because:
-      <ul>
-        {noCard && <li>there is no way to take the customer's card. {what.startsWith('LiteAPI') ? <>On the LiteAPI page, set <em>Who takes the customer's card</em> to <em>The customer pays LiteAPI</em> and add the Payment SDK key, or <a href="#/payments">add your Stripe keys</a>.</> : <a href="#/payments">Add your Stripe keys</a>}</li>}
-        {!d.setup.enabled && <li>online booking is switched off. <a href="#/selling">Switch it on under Selling &amp; pricing</a></li>}
+    <div class="warn-box" role="status" style="margin-bottom:.8rem">
+      {d.whatsapp
+        ? <><strong>Customers see {what} with a WhatsApp button, not Book now.</strong> They send their choice to your team, and each request is listed under <a href="#/own/requests">GraceLink fares</a>. With a test or sandbox key nothing is shown, because those prices are not real.</>
+        : <><strong>Customers cannot see {what} yet.</strong> There is no WhatsApp number to send requests to. <a href="#/content">Add one under Content → Contact details</a>.</>}
+      {d.whatsapp && noMarkup && <p style="margin:.5rem 0 0"><strong>No markup is set, so customers see your cost price.</strong> <a href="#/selling/pricing">Set your markup</a></p>}
+      <p style="margin:.5rem 0 0">To show <strong>Book now</strong> and take cards on the site:</p>
+      <ul style="margin:.2rem 0 0">
+        {noCard && <li>set up a way to take the customer's card. {what.startsWith('LiteAPI') ? <>On the LiteAPI page, set <em>Who takes the customer's card</em> to <em>The customer pays LiteAPI</em> and add the Payment SDK key, or <a href="#/payments">add your Stripe keys</a>.</> : <a href="#/payments">Add your Stripe keys</a>}</li>}
+        {!d.setup.enabled && <li>switch online booking on. <a href="#/selling">Open Selling &amp; pricing</a></li>}
       </ul>
     </div>
   );

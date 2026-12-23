@@ -4,7 +4,8 @@
  *    "GraceLink Travel" offers, served through the same ProviderAdapter interface as partners.
  *  - Rules: airlines and routes the team can ticket. Matching partner results keep their
  *    "Book on [partner]" button and get a second "book with our team on WhatsApp" option.
- * Either way the traveller sends their choice to GraceLink's WhatsApp with a reference code;
+ *  - Supplier offers (LiteAPI, Duffel) while they cannot be paid on the site: see priceDirectOffers.
+ * In every case the traveller sends their choice to GraceLink's WhatsApp with a reference code;
  * nothing is booked automatically.
  */
 import { z } from 'zod';
@@ -12,6 +13,7 @@ import type { NormalizedOffer, SearchQuery } from './schema';
 import type { AdapterContext, HealthResult, NormalizeResult, ProviderAdapter, RawResult } from './adapter';
 import { offerId } from './adapter';
 import { FALLBACK_PLACES } from './places';
+import { fromMinor } from './booking/money';
 
 const iata = z.string().regex(/^[A-Z]{3}$/, 'Use a 3-letter IATA code');
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
@@ -220,8 +222,8 @@ export function whatsappUrl(number: string, text: string): string {
 }
 
 const L = {
-  en: { hello: 'Hello GraceLink Travel, I would like to book this flight:', depart: 'Depart', ret: 'Return', direct: 'direct', stops: (n: number) => `${n} stop${n > 1 ? 's' : ''}`, cabin: 'Cabin', travellers: 'Travellers', adults: 'adult(s)', children: 'child(ren)', infants: 'infant(s)', price: 'Price seen', total: 'total', via: 'Seen on', ref: 'Reference', baggage: 'Baggage', cabins: { economy: 'Economy', premium: 'Premium economy', business: 'Business', first: 'First' } as Record<string, string> },
-  ar: { hello: 'مرحباً جريس لينك للسفر، أرغب في حجز هذه الرحلة:', depart: 'المغادرة', ret: 'العودة', direct: 'مباشرة', stops: (n: number) => `${n} توقف`, cabin: 'الدرجة', travellers: 'المسافرون', adults: 'بالغ', children: 'طفل', infants: 'رضيع', price: 'السعر المعروض', total: 'الإجمالي', via: 'المصدر', ref: 'رقم المرجع', baggage: 'الأمتعة', cabins: { economy: 'السياحية', premium: 'السياحية المميزة', business: 'رجال الأعمال', first: 'الأولى' } as Record<string, string> },
+  en: { hello: 'Hello GraceLink Travel, I would like to book this flight:', helloHotel: 'Hello GraceLink Travel, I would like to book this hotel:', checkIn: 'Check-in', checkOut: 'Check-out', room: 'Room', rooms: 'room(s)', payAtHotel: 'Also paid at the hotel', depart: 'Depart', ret: 'Return', direct: 'direct', stops: (n: number) => `${n} stop${n > 1 ? 's' : ''}`, cabin: 'Cabin', travellers: 'Travellers', adults: 'adult(s)', children: 'child(ren)', infants: 'infant(s)', price: 'Price seen', total: 'total', via: 'Seen on', ref: 'Reference', baggage: 'Baggage', cabins: { economy: 'Economy', premium: 'Premium economy', business: 'Business', first: 'First' } as Record<string, string> },
+  ar: { hello: 'مرحباً جريس لينك للسفر، أرغب في حجز هذه الرحلة:', helloHotel: 'مرحباً جريس لينك للسفر، أرغب في حجز هذا الفندق:', checkIn: 'تسجيل الوصول', checkOut: 'تسجيل المغادرة', room: 'الغرفة', rooms: 'غرفة', payAtHotel: 'يُدفع أيضاً في الفندق', depart: 'المغادرة', ret: 'العودة', direct: 'مباشرة', stops: (n: number) => `${n} توقف`, cabin: 'الدرجة', travellers: 'المسافرون', adults: 'بالغ', children: 'طفل', infants: 'رضيع', price: 'السعر المعروض', total: 'الإجمالي', via: 'المصدر', ref: 'رقم المرجع', baggage: 'الأمتعة', cabins: { economy: 'السياحية', premium: 'السياحية المميزة', business: 'رجال الأعمال', first: 'الأولى' } as Record<string, string> },
 };
 
 function fmtWhen(isoLocal: string | undefined, locale: 'en' | 'ar'): string {
@@ -239,11 +241,24 @@ export const leadReference = (subId: string) => subId.toUpperCase();
 export function whatsappMessage(o: NormalizedOffer, q: SearchQuery, reference: string): string {
   const loc = q.locale === 'ar' ? 'ar' : 'en';
   const t = L[loc];
+  const priceLine = `${t.price}: ${o.display_currency ?? o.currency} ${Math.round(o.display_price ?? o.price).toLocaleString('en-US')} (${t.total})`;
+  if (o.category === 'hotels') {
+    const guests = [q.adults ? `${q.adults} ${t.adults}` : '', q.children ? `${q.children} ${t.children}` : '', `${o.rooms || q.rooms || 1} ${t.rooms}`].filter(Boolean).join(', ');
+    return [
+      t.helloHotel,
+      `🏨 ${[o.hotel_name || o.title, o.city || q.destination || q.location].filter(Boolean).join(' · ')}`,
+      `${t.checkIn}: ${fmtWhen(o.check_in || q.departDate, loc)}`,
+      `${t.checkOut}: ${fmtWhen(o.check_out || q.returnDate, loc)}`,
+      o.room_name || o.board ? `${t.room}: ${[o.room_name, o.board].filter(Boolean).join(' · ')}` : '',
+      `${t.travellers}: ${guests}`,
+      priceLine,
+      o.pay_at_hotel?.length ? `${t.payAtHotel}: ${o.pay_at_hotel.slice(0, 4).map((x) => `${x.currency} ${x.amount} (${x.description})`).join(', ')}` : '',
+      `${t.ref}: ${reference}`,
+    ].filter(Boolean).join('\n');
+  }
   const route = `${o.origin || q.origin || ''} → ${o.destination || q.destination || ''}`;
   const flight = [o.airline_name || o.airline, o.flight_number].filter(Boolean).join(' ');
   const pax = [q.adults ? `${q.adults} ${t.adults}` : '', q.children ? `${q.children} ${t.children}` : '', q.infants ? `${q.infants} ${t.infants}` : ''].filter(Boolean).join(', ');
-  const price = o.display_price ?? o.price;
-  const cur = o.display_currency ?? o.currency;
   const stops = o.stops == null ? '' : o.stops === 0 ? t.direct : t.stops(o.stops);
   const lines = [
     t.hello,
@@ -253,17 +268,22 @@ export function whatsappMessage(o: NormalizedOffer, q: SearchQuery, reference: s
     [stops, o.cabin || q.cabin ? `${t.cabin}: ${t.cabins[(o.cabin || q.cabin)!] ?? (o.cabin || q.cabin)}` : ''].filter(Boolean).join(' · '),
     o.baggage ? `${t.baggage}: ${o.baggage}` : '',
     `${t.travellers}: ${pax}`,
-    `${t.price}: ${cur} ${Math.round(price).toLocaleString('en-US')} (${t.total})`,
+    priceLine,
     o.own_booking?.kind === 'rule' ? `${t.via}: ${o.provider_name}` : '',
     `${t.ref}: ${reference}`,
   ];
   return lines.filter(Boolean).join('\n');
 }
 
-/** Compact summary stored with the request so the team sees the flight in the admin panel. */
+/** Compact summary stored with the request so the team sees the trip in the admin panel (never sent to the traveller). */
 export function leadDetails(o: NormalizedOffer, q: SearchQuery) {
+  const s = o._supplier;
   return {
-    kind: o.own_booking?.kind, provider: o.provider_name, airline: o.airline, airline_name: o.airline_name, flight_number: o.flight_number,
+    category: o.category, kind: o.own_booking?.kind,
+    // what the team pays the supplier; a price the supplier sells at itself has GraceLink's commission inside, so it is no cost
+    ...(s && !s.hosted ? { cost: Number(fromMinor(s.supplier_amount_minor, s.supplier_currency)), cost_currency: s.supplier_currency } : {}),
+    ...(o.category === 'hotels' ? { hotel_name: o.hotel_name || o.title, city: o.city || q.destination || q.location, room: [o.room_name, o.board].filter(Boolean).join(' · ') || undefined, rooms: o.rooms || q.rooms, check_in: o.check_in || q.departDate, check_out: o.check_out || q.returnDate, free_cancel_until: o.own_booking?.free_cancel_until } : {}),
+    provider: o.provider_name, airline: o.airline, airline_name: o.airline_name, flight_number: o.flight_number,
     origin: o.origin || q.origin, destination: o.destination || q.destination, depart_at: o.depart_at || q.departDate, return_at: o.return_depart_at || q.returnDate,
     stops: o.stops, cabin: o.cabin || q.cabin, baggage: o.baggage, adults: q.adults, children: q.children, infants: q.infants,
     price: o.display_price ?? o.price, currency: o.display_currency ?? o.currency, fare_id: o.own_booking?.kind === 'own_fare' ? o.provider_offer_id : undefined,

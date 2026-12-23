@@ -407,17 +407,16 @@ publicRoutes.get('/go/:searchId/:offerId', async (c) => {
     c.header('cache-control', 'no-store');
     return c.redirect(`${site.replace(/\/$/, '')}${path}?s=${encodeURIComponent(searchId)}&o=${encodeURIComponent(offerId)}`, 302);
   }
-  // GraceLink's own bookings: hand the choice to the team on WhatsApp (own fares always; partner
-  // flights matched by a rule only when the traveller picked the WhatsApp option)
+  // GraceLink's own bookings: hand the choice to the team on WhatsApp (own fares and supplier offers
+  // always; partner flights matched by a rule only when the traveller picked the WhatsApp option)
   const own = stored.offer.own_booking;
-  if (own && (own.kind === 'own_fare' || c.req.query('via') === 'whatsapp')) {
+  if (own && (own.kind !== 'rule' || c.req.query('via') === 'whatsapp')) {
     const setup = await loadOwnBooking(app);
-    if (!setup.cfg.enabled) return fail(stored.offer.provider_id, 'Booking with the GraceLink team is not available right now');
-    const contacts = (await getContent(app.db, 'contacts')) as { whatsapp?: string };
+    if (own.kind !== 'team' && !setup.cfg.enabled) return fail(stored.offer.provider_id, 'Booking with the GraceLink team is not available right now');
     const clickId = shortId('c');
     const subId = shortId('gl');
     let url: string;
-    try { url = whatsappUrl(setup.cfg.whatsapp || contacts.whatsapp || '', whatsappMessage(stored.offer, stored.query, leadReference(subId))); }
+    try { url = whatsappUrl(setup.whatsapp, whatsappMessage(stored.offer, stored.query, leadReference(subId))); }
     catch (e) { return fail(stored.offer.provider_id, (e as Error).message); }
     const o = stored.offer;
     const q = stored.query;

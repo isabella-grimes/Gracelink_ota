@@ -15,6 +15,7 @@ import {
   advanceBooking, attachOrderAndCapture, bookingEvent, CheckoutError, completeHosted, confirmSupplierCancel, getBooking, loadInvoiceDoc, postJournal, quoteSupplierCancel,
   refundCustomer, resolveWithSupplier, refundedSoFar, releaseAuthorization, sendBookingEmail, syncSupplierOrder, type BookingRow,
 } from './booking';
+import { loadOwnBooking } from './search';
 import { bookingDisputes, moneyAlerts } from './disputes';
 import { audit, listConnectors, now, setPrivateSetting } from './repo';
 import { decryptSecret } from './security';
@@ -114,7 +115,7 @@ salesRoutes.get('/selling', async (c) => {
   return c.json({
     setup: await getSellSetup(app.db),
     suppliers: SUPPLIER_CATALOG.map((s) => ({ ...s, connectors: connectors.filter((r) => (s.builtins ?? [s.id]).includes(r.builtin ?? '')).map((r) => ({ id: r.id, name: r.name, category: r.category, enabled: !!r.enabled, health: r.health_status, health_message: r.health_message })) })),
-    stripe: await stripeStatus(app), supplierPay: await supplierTakesCards(app),
+    stripe: await stripeStatus(app), supplierPay: await supplierTakesCards(app), whatsapp: !!(await loadOwnBooking(app)).whatsapp,
   });
 });
 

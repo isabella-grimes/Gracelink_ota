@@ -55,7 +55,7 @@ npm run mock --workspace apps/api   # optional: fake hotel partner on :8790 (nee
 #   it also mocks Tamreer (Muqeem visa checks): set DEV_TAMREER_BASE=http://localhost:8790 in apps/api/.dev.vars, then use App ID TestApp1 / App Key test-app-key-123
 ```
 
-To try direct booking without real Duffel, LiteAPI or Stripe accounts, set `DEV_ALLOW_PRIVATE_NETWORK=true` and `DEV_BOOKING_MOCK=true` in `apps/api/.dev.vars`. The dev API then serves a fake Duffel, LiteAPI and Stripe under `/__mock`. In the admin panel, save the Duffel token `duffel_test_localmock` (Booking suppliers → Duffel), the LiteAPI key `sand_localmock` (Booking suppliers → LiteAPI) and the Stripe secret key `sk_test_localmock1234` with any webhook secret of the form `whsec_` plus 10 characters (Payments). Then switch on online booking under Selling & pricing. The fake Stripe page has a "Pay" button that confirms at once. The mock only runs when `ENVIRONMENT=development`.
+To try direct booking without real Duffel, LiteAPI or Stripe accounts, set `DEV_ALLOW_PRIVATE_NETWORK=true` and `DEV_BOOKING_MOCK=true` in `apps/api/.dev.vars`. The dev API then serves a fake Duffel, LiteAPI and Stripe under `/__mock`. In the admin panel, save the Duffel token `duffel_test_localmock` (Booking suppliers → Duffel), the LiteAPI key `sand_localmock` (Booking suppliers → LiteAPI) and the Stripe secret key `sk_test_localmock1234` (set `DEV_MOCK_LITEAPI_KEY=prod_localmock` to act like a live LiteAPI key) with any webhook secret of the form `whsec_` plus 10 characters (Payments). Then switch on online booking under Selling & pricing. The fake Stripe page has a "Pay" button that confirms at once. The mock only runs when `ENVIRONMENT=development`.
 
 Open http://localhost:4321/admin/, enter the `SETUP_TOKEN` from `.dev.vars`, and create the super admin.
 
@@ -343,13 +343,22 @@ Good to know:
 - Places are approximate; a VPN or mobile network can show another city. Known bots are left out.
 - IP addresses are personal data under UK GDPR. They are deleted after 30 days (**Settings → Keep visitors' IP and place**; 0 switches the log off), viewers see shortened addresses, and the terms page tells visitors about it. Have your adviser check that wording.
 
-### "0 results", although the supplier test works
+### While online booking is off: WhatsApp
 
-LiteAPI and Duffel offers are only shown when GraceLink can sell them. If a search shows no flights or hotels while **Test request** finds some, check:
+LiteAPI and Duffel flights and hotels that cannot be paid on the site (online booking is off, no way to take the card is set up, or the currency is not one you charge) still appear in the results, with **Book with GraceLink on WhatsApp** instead of **Book now**. The traveller sends the choice to your team with a reference code; nothing is booked or paid on the site.
+
+- The price is the same one online booking would use, so **set your markup first** (**Selling & pricing → Pricing rules**). With no markup, customers see your cost price. The supplier's page warns you about this.
+- Requests are listed under **GraceLink fares → WhatsApp requests**, with the trip, the price the customer saw and, when you take the payment, your cost. They go to the number set there, or to the contact WhatsApp number.
+- Offers from a test or sandbox key are not shown, because their prices are not real.
+- To hide a supplier completely, switch its connector off.
+
+### No **Book now** button, although the supplier test works
+
+**Book now** needs both of these:
 1. **Selling & pricing → Online booking** is **On**.
 2. There is a way to take the customer's card: Stripe under **Payments**, or on the LiteAPI page "The customer pays LiteAPI" with the Payment SDK key.
 
-The supplier's page shows a red notice naming what is missing. The number next to a partner's name on the results page counts only offers travellers can see.
+The supplier's page shows a notice naming what is missing. The number next to a partner's name on the results page counts only offers travellers can see.
 
 ### Who can do what
 

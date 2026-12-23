@@ -110,20 +110,25 @@ function Requests({ manager }: { manager: boolean }) {
       {rows && rows.length > 0 && (
         <div class="scroll-x">
           <table class="t">
-            <thead><tr><th>Reference</th><th>When</th><th>Flight</th><th>Travellers</th><th>Price seen</th><th>Status</th>{manager && <th></th>}</tr></thead>
+            <thead><tr><th>Reference</th><th>When</th><th>Trip</th><th>Travellers</th><th>Price seen</th><th>Status</th>{manager && <th></th>}</tr></thead>
             <tbody>{rows.map((r) => {
               const d = r.details || {};
               const e = edit[r.id];
               return (
                 <tr>
-                  <td><code>{r.reference}</code><div class="muted small">{d.kind === 'own_fare' ? 'Own fare' : `Rule · seen on ${d.provider || r.connector_id}`}</div></td>
+                  <td><code>{r.reference}</code><div class="muted small">{d.kind === 'own_fare' ? 'Own fare' : d.kind === 'team' ? `Booking supplier · ${r.connector_id}` : `Rule · seen on ${d.provider || r.connector_id}`}</div></td>
                   <td class="nowrap">{fmtDate(r.created_at)}</td>
                   <td>
+                    {d.category === 'hotels' ? <>
+                      <strong>{d.hotel_name || 'Hotel'}</strong>{d.city ? ` · ${d.city}` : ''}
+                      <div class="muted small">{d.check_in} → {d.check_out} · {d.rooms ?? 1} room(s){d.room ? ` · ${d.room}` : ''}</div>
+                    </> : <>
                     <strong>{d.origin}–{d.destination}</strong> · {d.airline_name || d.airline || ''} {d.flight_number || ''}
                     <div class="muted small">{String(d.depart_at || '').replace('T', ' ').slice(0, 16)}{d.return_at ? ` → ${String(d.return_at).replace('T', ' ').slice(0, 16)}` : ''} · {d.cabin || 'economy'}{d.baggage ? ` · ${d.baggage}` : ''}</div>
+                    </>}
                   </td>
                   <td>{d.adults ?? 1}A{d.children ? ` ${d.children}C` : ''}{d.infants ? ` ${d.infants}I` : ''}</td>
-                  <td class="nowrap">{d.price != null ? `${Number(d.price).toLocaleString('en-GB', { maximumFractionDigits: 0 })} ${d.currency || ''}` : '—'}</td>
+                  <td class="nowrap">{d.price != null ? `${Number(d.price).toLocaleString('en-GB', { maximumFractionDigits: 0 })} ${d.currency || ''}` : '—'}{d.cost != null && <div class="muted small">your cost {Number(d.cost).toLocaleString('en-GB', { maximumFractionDigits: 2 })} {d.cost_currency}</div>}</td>
                   <td>
                     {e ? (
                       <div class="stack">
@@ -169,7 +174,7 @@ export default function OwnBooking({ user, tab }: { user: User; tab?: string }) 
       {s && (
         <div class="card stack">
           <div class="row between">
-            <Toggle checked={!!s.enabled} disabled={!manager} label={s.enabled ? 'On: GraceLink fares and WhatsApp buttons show in flight results' : 'Off: nothing shows on the site'} onChange={(v) => setup.change({ ...s, enabled: v })} />
+            <Toggle checked={!!s.enabled} disabled={!manager} label={s.enabled ? 'On: GraceLink fares and WhatsApp buttons show in flight results' : 'Off: your own fares and rules are hidden. Requests for supplier flights and hotels still arrive below'} onChange={(v) => setup.change({ ...s, enabled: v })} />
           </div>
           <Field label="WhatsApp number for booking requests" hint={contactWa ? `Empty = the contact WhatsApp number (${contactWa})` : 'International format, e.g. +966 55 043 0050. Required: no contact WhatsApp number is set in Content → Contact details.'}>
             <Text value={s.whatsapp} placeholder={contactWa || '+966 …'} disabled={!manager} onInput={(v) => setup.change({ ...s, whatsapp: v })} />

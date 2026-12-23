@@ -65,29 +65,46 @@ export function vatInMargin(setup: SellSetup, marginMinor: number): number {
 
 /**
  * Turn directly bookable offers (price = supplier price) into GraceLink selling prices.
- * Offers are dropped when direct selling is switched off or the currency cannot be charged, and,
- * with `ownPayments` false (no Stripe account set up), when GraceLink would have to take the card.
+ * An offer that cannot be paid on the site (direct selling is off, its currency cannot be charged, or,
+ * with `ownPayments` false, there is no Stripe account to take the card) is booked with the team on
+ * WhatsApp when `whatsapp` is true, and left out otherwise. A supplier's test offers are never sent to
+ * the team: their prices are not real.
  * Offers paid to the supplier already carry their final price, so no markup is added to them.
  */
-export function priceDirectOffers(offers: NormalizedOffer[], setup: SellSetup, q: { adults: number; children: number; infants: number; cabin?: string }, ownPayments = true): NormalizedOffer[] {
+export function priceDirectOffers(offers: NormalizedOffer[], setup: SellSetup, q: { adults: number; children: number; infants: number; cabin?: string }, ownPayments = true, whatsapp = false): NormalizedOffer[] {
   const out: NormalizedOffer[] = [];
   for (const o of offers) {
     if (!o.direct || !o._supplier) { out.push(o); continue; }
-    if (!setup.enabled || !setup.checkout.chargeCurrencies.includes(o._supplier.supplier_currency)) continue;
     const s = o._supplier;
+    const online = setup.enabled && setup.checkout.chargeCurrencies.includes(s.supplier_currency) && (s.hosted || ownPayments);
+    if (!online && (!whatsapp || o.direct.test_mode)) continue;
+    let priced: NormalizedOffer;
     if (s.hosted) {
       // the supplier sells at exactly this price, so one below its public minimum cannot be shown
-      if (!s.min_sell_minor || s.supplier_amount_minor >= s.min_sell_minor) out.push(o);
-      continue;
+      if (s.min_sell_minor && s.supplier_amount_minor < s.min_sell_minor) continue;
+      priced = o;
+    } else {
+      const p = priceOffer(setup, s.supplier_amount_minor, s.supplier_currency, {
+        supplier: o.direct.supplier, airline: o.airline, origin: o.origin, destination: o.destination, cabin: o.cabin ?? q.cabin,
+        passengers: s.supplier_passenger_ids.length || q.adults + q.children + q.infants, minSellMinor: s.min_sell_minor,
+      });
+      priced = { ...o, price: Number(fromMinor(p.sell_minor, p.currency)), currency: p.currency, _supplier: { ...s, markup_minor: p.markup_minor, rule_id: p.rule_id } };
     }
-    if (!ownPayments) continue;
-    const p = priceOffer(setup, s.supplier_amount_minor, s.supplier_currency, {
-      supplier: o.direct.supplier, airline: o.airline, origin: o.origin, destination: o.destination, cabin: o.cabin ?? q.cabin,
-      passengers: s.supplier_passenger_ids.length || q.adults + q.children + q.infants, minSellMinor: s.min_sell_minor,
-    });
-    out.push({ ...o, price: Number(fromMinor(p.sell_minor, p.currency)), currency: p.currency, _supplier: { ...s, markup_minor: p.markup_minor, rule_id: p.rule_id } });
+    out.push(online ? priced : forTeam(priced));
   }
   return out;
+}
+
+/** The same offer, booked with the team on WhatsApp instead of on the site. */
+function forTeam({ direct, ...o }: NormalizedOffer): NormalizedOffer {
+  return {
+    ...o,
+    own_booking: {
+      kind: 'team',
+      ...(direct?.refundable !== undefined ? { refundable: direct.refundable } : {}),
+      ...(direct?.free_cancel_until ? { free_cancel_until: direct.free_cancel_until } : {}),
+    },
+  };
 }
 
 /** An offer as it may leave the server: supplier cost and ids removed. */
