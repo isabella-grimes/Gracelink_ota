@@ -217,7 +217,19 @@ describe('stage 2: a flight partner end to end', () => {
     expect(r.json.providers).toEqual([]);
     // past clicks keep the partner's name in the report
     expect((await call('GET', '/api/admin/analytics')).json.connectors.find((c: any) => c.id === 'tp_main')).toMatchObject({ name: 'Aviasales', clicks: 1 });
-    await db.run("DELETE FROM clicks WHERE id='old1'");
+    // the next update deletes it, with its token, logs and clicks; customers' WhatsApp requests and commissions stay
+    await db.run("INSERT INTO clicks(id,connector_id,category,sub_id,status,channel,created_at) VALUES('old2','tp_main','flights','glold2','redirected','whatsapp',1), ('old3','liteapi_flights_main','flights','glold3','redirected','partner',1)");
+    await db.run("INSERT INTO secrets(connector_id,name,ciphertext,hint,updated_at) VALUES('tp_main','token','x','••••1234',1), ('duffel_main','kept','x','••••1234',1)");
+    await db.run("INSERT INTO provider_logs(connector_id,label,created_at) VALUES('tp_main','search',1)");
+    await db.run("INSERT INTO conversions(id,connector_id,external_id,commission,created_at,updated_at) VALUES('conv-old','tp_main','e1',5,1,1)");
+    const remove = readFileSync(join(import.meta.dirname, '../migrations/0011_delete_travelpayouts.sql'), 'utf8').replace(/^--.*$/gm, '').split(/;\s*$/m).filter((x) => x.trim());
+    for (let twice = 0; twice < 2; twice++) for (const statement of remove) await db.run(statement);
+    const left = async (table: string) => (await db.first<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table} WHERE ${table === 'connectors' ? 'id' : 'connector_id'}='tp_main'`))!.n;
+    expect([await left('connectors'), await left('secrets'), await left('provider_logs'), await left('clicks'), await left('conversions')]).toEqual([0, 0, 0, 1, 1]);
+    expect((await db.all<{ id: string }>("SELECT id FROM clicks WHERE id LIKE 'old%' ORDER BY id")).map((x) => x.id)).toEqual(['old2', 'old3']);
+    expect(await db.first("SELECT COUNT(*) AS n FROM secrets WHERE name='kept'")).toEqual({ n: 1 });
+    expect(await db.all("SELECT user_email, action FROM audit_log WHERE target_id='tp_main'")).toEqual([{ user_email: 'site update', action: 'connector.deleted' }]);
+    for (const sql of ["DELETE FROM clicks WHERE id LIKE 'old%'", "DELETE FROM secrets WHERE name='kept'", "DELETE FROM conversions WHERE id='conv-old'"]) await db.run(sql);
   });
 
   it('adds the partner, stores its token encrypted and masked', async () => {

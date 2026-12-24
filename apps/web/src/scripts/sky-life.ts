@@ -1,15 +1,16 @@
 /**
- * What flies in the home page's sky behind the search box: now and then an airliner in GraceLink's colours close by, a
+ * What flies in the home page's sky behind the search box: now and then an airliner with GraceLink's logo close by (white
+ * with the blue logo in the light theme, navy with the golden one in the dark theme), a
  * high flight drawing its vapour trail behind the clouds, and a flock of gulls. Each comes at random and takes the light
  * of the sky it flies through: daylight, an orange evening, or at night the Moon, lit cabin windows and flashing lamps.
  *
- * Loaded by space-scene.ts after everything else. The shapes and the paint are worked out here (sky-life-models.ts),
- * nothing is downloaded. Each group is drawn, with smooth edges, into a small picture just big enough for it, and laid
+ * Loaded by space-scene.ts after everything else. The shapes and the paint are worked out here (sky-life-models.ts); the
+ * only pictures are those of the logo, which the page's header and footer use too. Each group is drawn, with smooth edges, into a small picture just big enough for it, and laid
  * over the sky.
  *
  * World axes are right, up, back (towards the viewer), in metres, with the camera at 0; "units" are half the shorter side of the screen.
  */
-import { airliner, gull, LIGHTS, paintLivery, STRIDE, type Mesh } from './sky-life-models';
+import { airliner, gull, LIGHTS, paintLivery, STRIDE, type LogoArt, type Mesh } from './sky-life-models';
 import {
   BIRD_FRAGMENT, BIRD_VERTEX, LAMP_FRAGMENT, LAMP_VERTEX, LAYER_FRAGMENT, LAYER_VERTEX, PLANE_FRAGMENT, PLANE_VERTEX, SHADOW_FRAGMENT, SHADOW_VERTEX, TRAIL_FRAGMENT, TRAIL_VERTEX,
 } from './sky-life-shader';
@@ -114,19 +115,34 @@ export async function createSkyLife(gl: WebGL2RenderingContext): Promise<SkyLife
 
   // ---------- paint, shadow, and the small picture with smooth edges ----------
   await rest();
-  const livery = paintLivery(touch ? 1024 : 2048);
   const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
-  for (const [unit, img, format] of [[5, livery.paint, gl.SRGB8_ALPHA8], [6, livery.glow, gl.RGBA8]] as const) {
-    await rest();
+  for (const unit of [5, 6]) {
     gl.activeTexture(gl.TEXTURE0 + unit);
     gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-    gl.texImage2D(gl.TEXTURE_2D, 0, format, gl.RGBA, gl.UNSIGNED_BYTE, img);
-    gl.generateMipmap(gl.TEXTURE_2D);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT) as number));
   }
+  const wanted = () => document.documentElement.dataset.theme === 'dark';
+  let painted: boolean | null = null, painting = false; // which livery is on: true the dark theme's
+  const repaint = async () => {
+    const dark = wanted(), tone = dark ? 'gold' : 'blue';
+    painting = true;
+    try {
+      const load = async (name: string) => { const i = new Image(); i.src = `/brand/${name}.webp`; try { await i.decode(); return i; } catch { return null; } };
+      const [word, land, craft] = await Promise.all([load(`wordmark-${tone}-tag`), load(dark ? 'earth-gold' : 'earth-white'), load(`plane-${tone}`)]);
+      await rest();
+      const livery = paintLivery(touch ? 1024 : 2048, dark, { word, land, plane: craft } satisfies LogoArt);
+      for (const [unit, img, format] of [[5, livery.paint, gl.SRGB8_ALPHA8], [6, livery.glow, gl.RGBA8]] as const) {
+        await rest();
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        gl.texImage2D(gl.TEXTURE_2D, 0, format, gl.RGBA, gl.UNSIGNED_BYTE, img);
+        gl.generateMipmap(gl.TEXTURE_2D);
+      }
+    } finally { painted = dark; painting = false; }
+  };
+  await repaint();
   const SHADOW = 1024, LAYER = touch ? [768, 512] : [1280, 640];
   gl.activeTexture(gl.TEXTURE8);
   const shadowTex = gl.createTexture(), shadowFbo = gl.createFramebuffer();
@@ -274,6 +290,7 @@ export async function createSkyLife(gl: WebGL2RenderingContext): Promise<SkyLife
       gl.uniformMatrix3fv(u.uTurn, false, turn); gl.uniform3fv(u.uAt, at); gl.uniformMatrix4fv(u.uShadowFrom, false, shadowFrom);
       gl.uniform1i(u.uPaint, 5); gl.uniform1i(u.uGlow, 6); gl.uniform1i(u.uShadow, 8);
       gl.uniform1f(u.uDark, l.dark);
+      gl.uniform3fv(u.uTrim, painted ? [0.006, 0.011, 0.038] : [0.004, 0.033, 0.195]); gl.uniform3fv(u.uLine, [0.64, 0.36, 0.08]);
       setLight(u, l, f);
       gl.bindVertexArray(plane.vao);
       gl.drawElements(gl.TRIANGLES, plane.count, gl.UNSIGNED_SHORT, 0);
@@ -378,7 +395,8 @@ export async function createSkyLife(gl: WebGL2RenderingContext): Promise<SkyLife
       for (const t of flights) { t.s += t.way.speed * dt; if (t.s > t.way.length) t.after += dt; }
       flights = flights.filter((t) => t.after < (t.high ? 12 : 0.01));
       if (flock && (flock.t += dt) > flock.lasts) { flock = null; nextBirds = rand(...PAUSE.birds); }
-      if (f.hold || blind) return;
+      if (!flights.length && !painting && wanted() !== painted) repaint().catch((e) => console.warn('space scene:', e)); // the theme has turned: a new livery, before the next one comes
+      if (f.hold || blind || painting) return;
       if (!flights.length && (nextPlane -= dt) <= 0) { flights.push(newFlight(f, f.air.clouds < 0.7 && Math.random() < 0.35)); nextPlane = rand(...PAUSE.plane); }
       if (!flock && rough < 0.6 && (nextBirds -= dt) <= 0) flock = newFlock(f);
     },

@@ -62,7 +62,8 @@ in vec2 vUv;
 flat in int vKind;
 uniform sampler2D uPaint, uGlow;
 uniform sampler2DShadow uShadow;
-uniform float uDark;                    // 0 by day, 1 at night: windows, and the lamps that light up the fin
+uniform float uDark;                    // 0 by day, 1 at night: windows, and the lamps that light up the logo
+uniform vec3 uTrim, uLine;              // colours of the wing tips and engines, and of the thin line on them
 out vec4 outColor;
 ${LIGHT}
 float shadow() {
@@ -82,19 +83,20 @@ void main() {
     shine = 1.0; tight = 220.0;
     if (vKind == 0) {
       base *= 1.0 - 0.1 * (joint(vUv.x, 0.2, 0.0006) + joint(vUv.x, 0.41, 0.0006) + joint(vUv.x, 0.66, 0.0006) + joint(vUv.x, 0.855, 0.0006));
-      glow = vec3(1.0, 0.74, 0.42) * texture(uGlow, vUv).r * uDark * 1.5;
-    } else glow = base * vec3(1.0, 0.93, 0.82) * uDark * 0.42 * smoothstep(1.02, 0.72, (vUv.y - 0.75) * 4.0); // logo lights shine up from the tailplane
+      vec2 lights = texture(uGlow, vUv).rg;
+      glow = (vec3(1.0, 0.74, 0.42) * lights.r * 1.5 + base * lights.g * 0.55) * uDark;
+    } else glow = base * vec3(1.0, 0.93, 0.82) * uDark * 0.5 * smoothstep(1.02, 0.72, (vUv.y - 0.6) * 2.5); // logo lights shine up from the tailplane
   } else if (vKind == 1) {
-    // wing: a polished front edge, joints along the flaps, a navy and gold tip
+    // wing: a polished front edge, joints along the flaps, a painted tip
     float k = abs(2.0 * vUv.y - 1.0), chord = 0.5 - 0.5 * cos(3.14159265 * k);
     base *= 1.0 - 0.45 * joint(chord, 0.7, 0.003) - 0.25 * joint(chord, 0.17, 0.002);
     base *= 1.0 - 0.3 * step(0.7, chord) * (joint(vUv.x, 0.31, 0.002) + joint(vUv.x, 0.64, 0.002) + joint(vUv.x, 0.84, 0.002));
     metal = 0.6 * smoothstep(0.075, 0.05, chord);
-    base = mix(base, vec3(0.64, 0.36, 0.08), smoothstep(0.888, 0.892, vUv.x));
-    base = mix(base, vec3(0.006, 0.011, 0.038), smoothstep(0.904, 0.908, vUv.x));
+    base = mix(base, uLine, smoothstep(0.888, 0.892, vUv.x));
+    base = mix(base, uTrim, smoothstep(0.904, 0.908, vUv.x));
   } else if (vKind == 3) {
-    base = mix(vec3(0.6), vec3(0.006, 0.011, 0.038), smoothstep(0.075, 0.08, vUv.x));
-    base = mix(base, vec3(0.64, 0.36, 0.08), smoothstep(0.3, 0.303, vUv.x) * smoothstep(0.328, 0.325, vUv.x));
+    base = mix(vec3(0.6), uTrim, smoothstep(0.075, 0.08, vUv.x));
+    base = mix(base, uLine, smoothstep(0.3, 0.303, vUv.x) * smoothstep(0.328, 0.325, vUv.x));
     metal = 1.0 - smoothstep(0.075, 0.08, vUv.x); shine = 1.0; tight = 180.0;
   } else if (vKind == 4) { base = vec3(0.012); shine = 0.25; }
   else if (vKind == 5) { base = vec3(0.2, 0.19, 0.18); metal = 0.7; tight = 40.0; }

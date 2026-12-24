@@ -1,6 +1,6 @@
 /**
  * The shapes for scripts/sky-life.ts, worked out in code when they are first needed, so there is nothing to download:
- * a twin-engine airliner in GraceLink's colours and a gull whose wings bend at the shoulder and the wrist.
+ * a twin-engine airliner that carries GraceLink's logo and a gull whose wings bend at the shoulder and the wrist.
  * Metres; x points forward, y up, z to the right.
  */
 import type { V3 } from './vec';
@@ -79,8 +79,10 @@ function hull(s: number): { x: number; r: number; y: number } {
   const q = clamp((s - 0.62) / 0.38), r = R * (1 - 0.93 * q ** 1.75);
   return { x, r, y: (R - r) * 0.74 };
 }
-/** Bands of the livery picture (paintLivery): each side of the fuselage, then the fin. */
-const SIDE = 0.375;
+/** Bands of the livery picture (paintLivery): each side of the fuselage, then the fin, once for each of its sides. */
+const SIDE = 0.3;
+/** What the fin's part of the picture covers, in metres: from its foremost point backwards, and from its top down. */
+const FIN = { front: -10.3, long: 9.8, top: 8.2, tall: 7 };
 
 /** Lights: place, colour, size, kind (0 always on, 1 white flashes, 2 red beacon, 3 headlights shining forward). */
 export const LIGHTS: { at: V3; color: V3; size: number; kind: 0 | 1 | 2 | 3 }[] = [
@@ -122,60 +124,110 @@ export function airliner(): Mesh {
     }
   }
   // fin; its foot runs forward into the back of the fuselage
-  b.sheet(20, 18, lifting((t) => ({ x: -10.4 - 5.6 * t - 1.6 * (1 - (1 - clamp(t / 0.22)) ** 2), chord: mix(7.6, 2.35, t ** 0.72), y: 1.35 + 6.7 * t, z: 0, thick: 0.085 })),
-    M.fin, 1, (t, v) => [Math.abs(2 * v - 1), 2 * SIDE + (1 - t) * 0.25]);
+  const fin = lifting((t) => ({ x: -10.4 - 5.6 * t - 1.6 * (1 - (1 - clamp(t / 0.22)) ** 2), chord: mix(7.6, 2.35, t ** 0.72), y: 1.35 + 6.7 * t, z: 0, thick: 0.085 }));
+  for (const half of [0, 1] as const) { // the left side, then the right one; painted flat from the side, so that the logo keeps its shape
+    const f = (t: number, v: number) => fin(t, (v + half) / 2);
+    b.sheet(20, 10, f, M.fin, 1, (t, v) => { const q = f(t, v), back = (FIN.front - q[0]) / FIN.long; return [half ? 1 - back / 2 : back / 2, 2 * SIDE + ((FIN.top - q[1]) / FIN.tall) * (1 - 2 * SIDE)]; });
+  }
   return b.mesh();
 }
 
+/** The logo's pictures for the paint; one that could not be loaded is left out. */
+export interface LogoArt { word: HTMLImageElement | null; land: HTMLImageElement | null; plane: HTMLImageElement | null }
+/** Where the lines of the wordmark lie in its picture (brand/wordmark-*-tag.webp, 480 wide): from, height. */
+const LINES = { top: [0, 20], name: [27, 62], bottom: [104, 19] } as const;
+
 /**
- * The airliner's paint, and which parts of it light up at night (windows). One picture holds the left side, the right side
- * (its lettering mirrored, because the nose is on the other hand) and the fin.
+ * The airliner's paint, and which parts of it light up at night (red: windows, green: the lettering). One picture holds
+ * the right side of the fuselage, the left side (its lettering mirrored, because the nose is on the other hand) and the
+ * fin, once for each side. `dark`: navy with the golden logo, for the dark theme; otherwise white with the blue one.
  */
-export function paintLivery(wide: number): { paint: HTMLCanvasElement; glow: HTMLCanvasElement } {
-  const make = () => { const c = document.createElement('canvas'); c.width = wide; c.height = wide / 2; return c; };
+export function paintLivery(wide: number, dark: boolean, art: LogoArt): { paint: HTMLCanvasElement; glow: HTMLCanvasElement } {
+  const W = wide, H = Math.round(wide * 0.625), band = SIDE * H;
+  const make = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; return c; };
   const paint = make(), glow = make(), p = paint.getContext('2d')!, g = glow.getContext('2d')!;
-  const W = wide, H = wide / 2, band = SIDE * H;
-  const NAVY = '#0e1735', GOLD = '#d2a04c';
+  const body = dark ? '#121b3b' : '#eef0f3', belly = dark ? '#070c1e' : '#0d337a', line = dark ? '#d8b25e' : '#c4862c';
   g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
-  p.fillStyle = '#eef0f3'; p.fillRect(0, 0, W, H);
+  p.fillStyle = body; p.fillRect(0, 0, W, H);
+  // the lettering as light only, for the night
+  const lit = document.createElement('canvas');
+  if (art.word) {
+    lit.width = art.word.naturalWidth; lit.height = art.word.naturalHeight;
+    const c = lit.getContext('2d')!;
+    c.drawImage(art.word, 0, 0); c.globalCompositeOperation = 'source-in'; c.fillStyle = '#0f0'; c.fillRect(0, 0, lit.width, lit.height);
+  }
   for (const right of [false, true]) {
     const y0 = right ? band : 0, Y = (v: number) => y0 + v * band;
     p.save(); g.save();
-    for (const c of [p, g]) { c.beginPath(); c.rect(0, y0, W, band); c.clip(); }
-    // the belly in navy, rising over the tail, with a gold line along its edge
-    const edge = (c: CanvasRenderingContext2D, lift: number) => { c.beginPath(); c.moveTo(0, Y(0.8 - lift)); c.bezierCurveTo(W * 0.3, Y(0.8 - lift), W * 0.55, Y(0.78 - lift), W * 0.7, Y(0.56 - lift)); c.bezierCurveTo(W * 0.78, Y(0.42 - lift), W * 0.86, Y(0.12 - lift), W * 0.9, Y(-0.05 - lift)); c.lineTo(W, Y(-0.1)); c.lineTo(W, Y(1.1)); c.lineTo(0, Y(1.1)); c.closePath(); };
-    p.fillStyle = GOLD; edge(p, 0.022); p.fill();
-    p.fillStyle = NAVY; edge(p, 0); p.fill();
+    for (const c of [p, g]) { c.beginPath(); c.rect(0, y0, W, band); c.clip(); c.imageSmoothingQuality = 'high'; }
+    // the belly, rising towards the tail, with a line along its edge
+    const edge = (lift: number) => { p.beginPath(); p.moveTo(0, Y(0.82 - lift)); p.bezierCurveTo(W * 0.35, Y(0.83 - lift), W * 0.66, Y(0.82 - lift), W * 0.8, Y(0.66 - lift)); p.bezierCurveTo(W * 0.88, Y(0.55 - lift), W * 0.94, Y(0.4 - lift), W, Y(0.3 - lift)); p.lineTo(W, Y(1.1)); p.lineTo(0, Y(1.1)); p.closePath(); };
+    p.fillStyle = line; edge(0.02); p.fill();
+    p.fillStyle = belly; edge(0); p.fill();
     // cabin windows, doors and the cockpit's glass
     for (let x = 0.135; x < 0.8; x += 0.0128) {
       if (Math.abs(x - 0.335) < 0.012 || Math.abs(x - 0.58) < 0.012) continue;
-      for (const [c, col] of [[p, '#1a2233'], [g, '#fff']] as const) { c.fillStyle = col; c.beginPath(); c.ellipse(W * x, Y(0.43), W * 0.0029, band * 0.03, 0, 0, 7); c.fill(); }
+      for (const [c, col] of [[p, dark ? '#05070f' : '#1a2233'], [g, '#f00']] as const) { c.fillStyle = col; c.beginPath(); c.ellipse(W * x, Y(0.44), W * 0.0029, band * 0.028, 0, 0, 7); c.fill(); }
     }
-    p.strokeStyle = 'rgba(40,50,70,.5)'; p.lineWidth = W / 1400;
+    p.strokeStyle = dark ? 'rgba(150,165,205,.35)' : 'rgba(40,50,70,.4)'; p.lineWidth = W / 1600;
     for (const x of [0.108, 0.335, 0.58, 0.815]) p.strokeRect(W * (x - 0.009), Y(0.35), W * 0.018, band * 0.27);
     p.fillStyle = '#0a0f1c';
     p.beginPath(); p.moveTo(W * 0.031, Y(0.31)); p.lineTo(W * 0.036, Y(0.02)); p.lineTo(W * 0.05, Y(0.02)); p.lineTo(W * 0.066, Y(0.3)); p.lineTo(W * 0.06, Y(0.39)); p.lineTo(W * 0.036, Y(0.41)); p.closePath(); p.fill();
-    // the name, readable from either side
-    p.save();
-    p.translate(W * 0.292, Y(0.27)); if (right) p.scale(-1, 1);
-    p.font = `800 ${band * 0.225}px "Helvetica Neue", Arial, sans-serif`; p.textAlign = 'center'; p.textBaseline = 'middle'; p.fillStyle = NAVY;
-    // the paint is stretched round the fuselage, so the letters are drawn wide, with even gaps between them
-    const name = [...'GRACELINK'], wides = name.map((ch) => p.measureText(ch).width * 1.45), gap = W * 0.0052;
-    let at = -(wides.reduce((a, b) => a + b + gap, -gap)) / 2;
-    name.forEach((ch, i) => { p.save(); p.translate(at + wides[i] / 2, 0); p.scale(1.45, 1); p.fillText(ch, 0, 0); p.restore(); at += wides[i] + gap; });
-    p.restore();
+    // the logo's name above the windows and its two small lines, one behind the other, below them; readable from either side
+    if (art.word) for (const [c, img] of [[p, art.word], [g, lit]] as const) {
+      const row = ([from, high]: readonly [number, number], s: number, v: number, long: number) => {
+        const k = art.word!.naturalWidth / 480, tall = ((high / 480) * long * PLANE_LENGTH) / ((Math.PI * 1.02 * R) / 0.98); // same scale along and round the fuselage
+        c.save();
+        c.translate(W * s, Y(v));
+        if (right) { c.translate(W * long, 0); c.scale(-1, 1); }
+        c.drawImage(img, 0, from * k, 480 * k, high * k, 0, 0, W * long, tall * band);
+        c.restore();
+      };
+      row(LINES.name, 0.128, 0.085, 0.43);
+      row(LINES.top, right ? 0.44 : 0.13, 0.515, 0.31);
+      row(LINES.bottom, right ? 0.13 : 0.44, 0.515, 0.31);
+    }
     p.restore(); g.restore();
   }
-  // the fin: navy with the globe and its golden ring
-  const fy = 2 * SIDE * H, fh = 0.25 * H;
-  const sky = p.createLinearGradient(0, fy, 0, fy + fh); sky.addColorStop(0, '#16224c'); sky.addColorStop(1, NAVY);
-  p.fillStyle = sky; p.fillRect(0, fy, W, fh);
-  p.save(); p.translate(W * 0.52, fy + fh * 0.46); p.scale(W / 1000, fh / 118);
-  const ball = p.createRadialGradient(-60, -9, 5, 0, 0, 170); ball.addColorStop(0, '#f3d596'); ball.addColorStop(1, '#a8742a');
-  p.fillStyle = ball; p.beginPath(); p.ellipse(0, 0, 165, 27, 0, 0, 7); p.fill();
-  p.strokeStyle = GOLD; p.lineWidth = 7; p.beginPath(); p.ellipse(0, 0, 300, 15, -0.09, 0, 7); p.stroke();
-  p.restore();
+  // the fin, with the logo's globe and the little plane flying round it, always towards the nose
+  const fy = 2 * SIDE * H, fh = H - fy;
+  for (const right of [true, false]) {
+    p.save();
+    p.beginPath(); p.rect(right ? W / 2 : 0, fy, W / 2, fh); p.clip();
+    const back = p.createLinearGradient(0, fy, 0, fy + fh);
+    back.addColorStop(0, dark ? '#1b2859' : '#fbfcfe'); back.addColorStop(1, body);
+    p.fillStyle = back; p.fillRect(0, fy, W, fh);
+    // from here on in metres, from the corner of the fin's area
+    p.translate(right ? W / 2 : 0, fy); p.scale(W / 2 / FIN.long, fh / FIN.tall);
+    const at = [-17.35, 3.62];
+    p.translate(right ? at[0] - (FIN.front - FIN.long) : FIN.front - at[0], FIN.top - at[1]);
+    emblem(p, 1.45, right ? 1 : -1, dark, art, dark ? '#16214a' : '#f5f7fa');
+    p.restore();
+  }
   return { paint, glow };
+}
+
+/** The logo's globe with the swoosh and the plane, of radius r round 0; `way`: 1 the plane is at the right, -1 at the left. */
+function emblem(p: CanvasRenderingContext2D, r: number, way: 1 | -1, dark: boolean, art: LogoArt, ground: string): void {
+  const fade = (stops: string[], x0: number, y0: number, x1: number, y1: number) => { const l = p.createLinearGradient(x0, y0, x1, y1); stops.forEach((c, i) => l.addColorStop(i / (stops.length - 1), c)); return l; };
+  const disc = () => { p.beginPath(); p.arc(0, 0, r, 0, 7); };
+  p.imageSmoothingQuality = 'high';
+  if (!dark) { const sea = p.createRadialGradient(-0.25 * r, -0.35 * r, 0, 0, 0, r); sea.addColorStop(0, '#4a9af0'); sea.addColorStop(0.6, '#2468c4'); sea.addColorStop(1, '#123f8c'); p.fillStyle = sea; disc(); p.fill(); }
+  // the land, from America to Arabia, as in the logo (the picture is the whole Earth, 4.8 r wide)
+  p.save(); disc(); p.clip(); if (art.land) p.drawImage(art.land, -2.04 * r, -r, 4.8 * r, 2 * r); p.restore();
+  if (dark) { p.strokeStyle = fade(['#f7dc8c', '#c9973a', '#a87a2c'], -r, -r, r, r); p.lineWidth = 0.05 * r; p.beginPath(); p.arc(0, 0, 0.975 * r, 0, 7); p.stroke(); }
+  // the swoosh: from the plane, round the front of the globe and out behind it, thinning at both ends
+  p.save();
+  p.scale(way, 1); p.rotate(-22 * Math.PI / 180);
+  const edge = (side: 1 | -1, q: number): [number, number] => { const a = Math.PI * 1.3 * q, w = side * 0.085 * r * Math.min(1, 0.3 + 1.6 * q) * (1 - smooth(0.72, 1, q)); return [(1.45 * r + w) * Math.cos(a), (0.42 * r + w) * Math.sin(a)]; };
+  p.beginPath();
+  for (let i = 0; i <= 60; i++) p.lineTo(...edge(1, i / 60));
+  for (let i = 60; i >= 0; i--) p.lineTo(...edge(-1, i / 60));
+  p.closePath();
+  p.strokeStyle = ground; p.lineWidth = 0.09 * r; p.lineJoin = 'round'; p.stroke();
+  p.fillStyle = dark ? fade(['#a8742a', '#f6dc8d', '#e0b45c'], -1.45 * r, 0, 1.45 * r, 0) : fade(['#1b4fa3', '#2f7ce0'], -1.45 * r, 0, 1.45 * r, 0); p.fill();
+  if (art.plane) { p.translate(1.47 * r, -0.1 * r); p.rotate(-28 * Math.PI / 180); p.drawImage(art.plane, -0.4 * r, -0.316 * r, 0.8 * r, 0.632 * r); }
+  p.restore();
 }
 
 // ---------- the gull ----------
