@@ -8,6 +8,8 @@ import { loadOwnBooking, loadStoredOffer, makeContext, rateLimitAllow, routeOf, 
 import { encryptSecret, hashIp, shortId, timingSafeEqual, visaTravellersAad } from './security';
 import { hasTamreerCredentials, tamreerCheck } from './tamreer';
 import { currentWeather } from './weather';
+import { getSellSetup, supplierTakesCards } from './selling';
+import { stripeStatus } from './stripe';
 import { clickPlace, clientIp, logVisit, placeOf } from './visitor';
 import { FALLBACK_PLACES } from '@gracelink/core/places';
 
@@ -261,6 +263,21 @@ publicRoutes.get('/categories', async (c) => {
   const s = await getSettings(app.db);
   c.header('cache-control', 'public, max-age=60');
   return c.json({ categories: CATEGORIES.filter((x) => cats.includes(x)), currencies: s.currencies, defaultCurrency: s.defaultCurrency, defaultOrigin: s.defaultOrigin });
+});
+
+/**
+ * The payment logos the footer may show: only what a customer can really pay with, so none while online booking is off.
+ * Stripe's payment page offers cards, Apple Pay and Google Pay; on LiteAPI's own payment form only cards are certain.
+ */
+publicRoutes.get('/pay-logos', async (c) => {
+  const app = c.get('app');
+  let logos: string[] = [];
+  if ((await getSellSetup(app.db)).enabled) {
+    if ((await stripeStatus(app)).ready) logos = ['visa', 'mastercard', 'applepay', 'googlepay'];
+    else if (await supplierTakesCards(app)) logos = ['visa', 'mastercard'];
+  }
+  c.header('cache-control', 'public, max-age=120');
+  return c.json({ logos });
 });
 
 /** Airport / city autocomplete: names from an open online list (English and Arabic, no account), with a local fallback. */

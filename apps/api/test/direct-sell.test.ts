@@ -117,6 +117,8 @@ describe('direct selling: setup', () => {
     expect(t.json?.ok ?? t.json?.health?.ok ?? true).toBeTruthy();
   });
 
+  const payLogos = async () => (await call('GET', '/api/pay-logos', undefined, { auth: false })).json.logos;
+
   it('hides directly bookable fares while selling is off', async () => {
     const r = await searchDirect();
     expect(r.json.offers).toHaveLength(0);
@@ -139,6 +141,7 @@ describe('direct selling: setup', () => {
     expect((await call('POST', '/api/admin/payments/stripe/test')).json).toMatchObject({ ok: true, livemode: false });
     const stored = await db.all<{ ciphertext: string }>('SELECT ciphertext FROM app_secrets');
     expect(stored.every((s) => !s.ciphertext.includes('sk_test_51AbCdEfGhIjKl'))).toBe(true);
+    expect(await payLogos()).toEqual([]); // Stripe is ready, but nothing is sold on the site yet
   });
 
   it('switches selling on with a markup and VAT on the margin', async () => {
@@ -161,6 +164,7 @@ describe('direct selling: setup', () => {
     }
     expect((await call('PUT', '/api/admin/selling', { ...setup, checkout: { ...setup.checkout, termsUrl: 'https://gracelinktravel.com/legal/terms' } })).status).toBe(200);
     expect((await call('PUT', '/api/admin/selling', setup)).status).toBe(200);
+    expect(await payLogos()).toEqual(['visa', 'mastercard', 'applepay', 'googlepay']);
   });
 });
 

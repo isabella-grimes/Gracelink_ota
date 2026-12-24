@@ -100,6 +100,8 @@ describe('setup', () => {
     for (const id of ['liteapi_hotels_main', 'liteapi_flights_main']) expect((await call('POST', `/api/admin/connectors/${id}/enabled`, { enabled: true })).status).toBe(200);
     // GraceLink's own markup must not be added on top of a price LiteAPI charges
     expect((await call('PUT', '/api/admin/selling', { ...setup, enabled: true, defaultMarkup: { ...setup.defaultMarkup, percent: 25, fixed: 9 } })).status).toBe(200);
+    // the footer promises only what LiteAPI's payment form is sure to take
+    expect((await call('GET', '/api/pay-logos')).json.logos).toEqual(['visa', 'mastercard']);
   });
 });
 

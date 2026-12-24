@@ -359,6 +359,8 @@ section.block { padding-block: clamp(2.5rem, 6vw, 4.5rem); }
 .site-footer a:hover { text-decoration: underline; }
 .site-footer ul { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: .15rem 1.1rem; }
 .phone { direction: ltr; unicode-bidi: isolate; white-space: nowrap; }
+.site-footer .foot-pay { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.1rem; margin-top: .9rem; color: var(--foot-ink); font-size: .82rem; }
+.site-footer .foot-pay[hidden] { display: none; }
 .site-footer .legal { border-top: 1px solid var(--foot-line); margin: .9rem 0 0; padding-top: .7rem; font-size: .76rem; display: flex; flex-wrap: wrap; justify-content: space-between; gap: .3rem 1.5rem; }
 @media (max-width: 979px) { .site-footer .legal { padding-inline-end: 60px; } } /* clear of the WhatsApp button */
 @media (min-width: 980px) {
@@ -373,6 +375,7 @@ section.block { padding-block: clamp(2.5rem, 6vw, 4.5rem); }
   .site-footer h3 { font-size: .95rem; line-height: 1.3; }
   .site-footer .company { font-size: .72rem; line-height: 1.3; margin-bottom: .15rem; }
   .site-footer .phone { font-size: .8rem; line-height: 1.4; }
+  .site-footer .foot-pay { margin-top: .5rem; gap: .4rem .9rem; font-size: .76rem; }
   .site-footer .legal { margin-top: .5rem; padding-top: .45rem; font-size: .7rem; line-height: 1.35; gap: .1rem .9rem; justify-content: flex-start; } }
 /* home page: the footer is the shore. Its sand is the end of the sea picture (scripts/coast.ts); the plain colour is the fallback. */
 .site-footer.shore { margin-top: 0; border-top: 0; background: #c6ab8b; color: #2b2118; --foot-ink: #1a130c; --foot-line: rgba(43,33,24,.28); padding-top: .6rem; }

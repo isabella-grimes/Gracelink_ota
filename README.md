@@ -118,6 +118,7 @@ Build-time variables (Cloudflare Pages → Settings → Variables, or your shell
 | `wordmark-blue-tag.webp` | Blue and gold text: admin sign-in, with the blue globe |
 | `gracelink-logo.png` | Still logo for search engines (structured data) |
 | `favicon-32.png`, `favicon-192.png`, `apple-touch-icon.png` | Browser tab and home-screen icons |
+| `pay-logos.svg` | Payment logos in the footer (shapes from [Simple Icons](https://simpleicons.org/), CC0; the marks belong to their owners) |
 
 **Home page opening.** The home page opens in space, with a close-up of the Earth at night and the Sun about to rise over its edge. The page title is shown over it, and the section stays pinned while scrolling moves the scene in three chapters:
 1. **"Wake up to the whole world":** the Sun rises over the edge of the Earth, above the city lights of Egypt, Arabia and Europe.
@@ -288,6 +289,8 @@ Each booking moves through these statuses, each move checked against the current
 5. **VAT.** Choose how VAT applies to your margin: "none", or "margin includes VAT" at a rate you set (as in the UK Tour Operators' Margin Scheme). **Your accountant decides which applies**; nothing here is tax advice. VAT can be shown on invoices only once a VAT number is saved.
 6. **Invoices.** Invoice and credit-note prefixes (numbers run without gaps: `GLT-2026-000001`), footer, terms, the terms link shown at checkout, how long passport details are kept after the trip (default 90 days), and the currencies customers can pay in.
 7. **Selling & pricing → Online booking: on.** The checklist above the switch shows anything still missing.
+
+   **Payment logos.** While online booking is on, the footer shows what customers can pay with: Visa, Mastercard, Apple Pay and Google Pay through Stripe, or only Visa and Mastercard when customers pay LiteAPI. They come and go by themselves, without rebuilding the site (`/api/pay-logos`). If you switch Apple Pay or Google Pay off in the Stripe dashboard, take it out of that list in `apps/api/src/routes-public.ts` too.
 
 ### Running the business in the admin panel
 

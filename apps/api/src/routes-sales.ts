@@ -19,7 +19,7 @@ import { loadOwnBooking } from './search';
 import { bookingDisputes, moneyAlerts } from './disputes';
 import { audit, listConnectors, now, setPrivateSetting } from './repo';
 import { decryptSecret } from './security';
-import { getSellSetup, saveSellSetup } from './selling';
+import { getSellSetup, saveSellSetup, supplierTakesCards } from './selling';
 import { STRIPE_PERMISSIONS, STRIPE_SECRETS, stripeKeyMode, stripeStatus, testStripeKey } from './stripe';
 
 type Role = 'super_admin' | 'manager' | 'viewer';
@@ -103,11 +103,6 @@ salesRoutes.post('/payments/stripe/test', role('manager'), async (c) => {
 });
 
 // ---------------- selling setup ----------------
-
-/** An enabled supplier where the customer pays the supplier: no Stripe account of GraceLink's own is needed. */
-async function supplierTakesCards(app: AppContext): Promise<boolean> {
-  return (await listConnectors(app.db)).some((r) => { try { return !!r.enabled && r.kind === 'builtin' && JSON.parse(r.definition).paymentMethod === 'TRANSACTION_ID'; } catch { return false; } });
-}
 
 salesRoutes.get('/selling', async (c) => {
   const app = c.get('app');

@@ -188,6 +188,7 @@ const org = {
           </div>
         ))}
       </div>
+      <div class="foot-pay" data-pay-logos hidden><span>{t('footer.pay')}</span></div>
       <!-- The picture and weather licences (CC BY 4.0) need their credit: it is on the terms page, so keep this link. -->
       <p class="legal"><span>© 2009 {contacts.brand}. {t('footer.rights')}</span> <a href={`${localePath(locale, '/terms/')}#credits`}>{t('footer.terms')}</a> <span>{t('footer.powered')}</span></p>
     </div>
@@ -199,9 +200,11 @@ const org = {
   )}
   <script>
     import { initCurrencySelect } from '../scripts/common';
+    import { showPayLogos } from '../scripts/pay-logos';
     import { pauseLogoMarks } from '../lib/logo-mark';
     initCurrencySelect();
     pauseLogoMarks();
+    showPayLogos();
   </script>
   <!-- One line in the visitor log (Admin → Logs → Visitors): the page and the site the visitor came from, never the query string. -->
   <script is:inline define:vars={{ apiBase, locale }}>
