@@ -1,6 +1,6 @@
 /** GraceLink admin panel (client-only SPA). Hash routing keeps it a single static page. */
 import { useEffect, useState } from 'preact/hooks';
-import { can, get, post, setCsrf, type User } from './api';
+import { ApiError, can, get, post, setCsrf, type TwoStep, type User } from './api';
 import { ErrorBox, Field, Text, useAsync } from './ui';
 import Dashboard from './Dashboard';
 import Connectors from './Connectors';
@@ -15,6 +15,7 @@ import { logoMarkSvg, pauseLogoMarks } from '../lib/logo-mark';
 import Logs from './Logs';
 import Crm from './Crm';
 import Users from './Users';
+import Account, { CodeField, TwoStepSetup } from './TwoStep';
 import { Accounting, BookingDetail, Bookings, Invoices, SalesOverview } from './Sales';
 import { Payments, Selling, Suppliers } from './Selling';
 import { Icon } from './icons';
@@ -29,21 +30,31 @@ function useHash() {
   return hash;
 }
 
-function Login({ onLogin }: { onLogin: (u: User) => void }) {
+function Login({ onLogin }: { onLogin: (u: User, t: TwoStep) => void }) {
   const [needsSetup, setNeedsSetup] = useState<boolean | null>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [setupToken, setSetupToken] = useState('');
+  /** the password was right: now the code */
+  const [step, setStep] = useState<'' | 'app' | 'recovery'>('');
+  const [code, setCode] = useState('');
   const a = useAsync<void>();
   useEffect(() => { get('/setup').then((r) => setNeedsSetup(r.needsSetup)).catch(() => setNeedsSetup(false)); }, []);
   useEffect(() => pauseLogoMarks(), []);
   const submit = (e: Event) => {
     e.preventDefault();
     a.run(async () => {
-      if (needsSetup) await post('/setup', { setupToken, email, password });
+      if (step) {
+        const r = await post('/login/code', { code }).catch((err) => { setCode(''); if ((err as ApiError).code === 'start_again') setStep(''); throw err; });
+        setCsrf(r.csrfToken);
+        return onLogin(r.user, r.twoStep);
+      }
+      if (needsSetup) { await post('/setup', { setupToken, email, password }); setNeedsSetup(false); }
       const r = await post('/login', { email, password });
+      setPassword('');
+      if (r.twoStep === true) { setCode(''); return setStep('app'); }
       setCsrf(r.csrfToken);
-      onLogin(r.user);
+      onLogin(r.user, r.twoStep);
     });
   };
   return (
@@ -54,13 +65,25 @@ function Login({ onLogin }: { onLogin: (u: User) => void }) {
           <img src="/brand/wordmark-blue-tag.webp" width="480" height="123" alt="GraceLink Travel & Tourism" />
         </div>
         <div class="brand-a">Admin</div>
-        <h1>{needsSetup ? 'Create the super admin' : 'Sign in'}</h1>
+        <h1>{step ? 'Enter your code' : needsSetup ? 'Create the super admin' : 'Sign in'}</h1>
+        {step && (<>
+          <p class="muted">{step === 'app' ? 'Open the authenticator app on your phone and enter the 6 digits for “GraceLink Admin”.' : 'Enter one of the recovery codes you saved. Each works once.'}</p>
+          <CodeField key={step} value={code} onInput={setCode} recovery={step === 'recovery'} focus />
+          <ErrorBox error={a.error} />
+          <button class="b primary" disabled={a.busy || code.replace(/[\s-]/g, '').length < (step === 'app' ? 6 : 10)}>{a.busy ? '…' : 'Sign in'}</button>
+          <div class="row between">
+            <button type="button" class="linkish" onClick={() => { a.setError(null); setCode(''); setStep(step === 'app' ? 'recovery' : 'app'); }}>{step === 'app' ? 'Use a recovery code' : 'Use my app'}</button>
+            <button type="button" class="linkish" onClick={() => { a.setError(null); setStep(''); }}>Back</button>
+          </div>
+        </>)}
+        {!step && (<>
         {needsSetup && <p class="muted">First run. Enter the setup token: on your own server it was printed at the end of the install, and is <code>SETUP_TOKEN</code> in <code>deploy/server/.env</code> (show it with <code>sudo grep SETUP_TOKEN deploy/server/.env</code>). On Cloudflare it is the <code>SETUP_TOKEN</code> secret you set.</p>}
         {needsSetup && <Field label="Setup token"><Text type="password" value={setupToken} onInput={setSetupToken} /></Field>}
         <Field label="Email"><Text type="email" value={email} onInput={setEmail} autocomplete="username" /></Field>
         <Field label="Password" hint={needsSetup ? 'At least 12 characters' : undefined}><Text type="password" value={password} onInput={setPassword} autocomplete={needsSetup ? 'new-password' : 'current-password'} /></Field>
         <ErrorBox error={a.error} />
         <button class="b primary" disabled={a.busy}>{a.busy ? '…' : needsSetup ? 'Create & sign in' : 'Sign in'}</button>
+        </>)}
       </form>
     </div>
   );
@@ -103,18 +126,36 @@ const NAV: { group: string; items: NavItem[] }[] = [
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [checked, setChecked] = useState(false);
+  const [twoStep, setTwoStep] = useState<TwoStep>({ on: true, on_at: null, recovery_left: 10, required: false });
+  const [later, setLater] = useState(() => sessionStorage.getItem('gl_2fa_later') === '1');
   const hash = useHash();
   const [menu, setMenu] = useState(false);
   useEffect(() => setMenu(false), [hash]);
   useEffect(() => {
-    get('/me').then((r) => { setCsrf(r.csrfToken); setUser(r.user); }).catch(() => setUser(null)).finally(() => setChecked(true));
+    get('/me').then((r) => { setCsrf(r.csrfToken); setTwoStep(r.twoStep); setUser(r.user); }).catch(() => setUser(null)).finally(() => setChecked(true));
     const out = () => setUser(null);
+    // a super admin made two-step login a must while this person was signed in
+    const must = () => { get('/me').then((r) => setTwoStep(r.twoStep)).catch(() => {}); };
     window.addEventListener('gl:logout', out);
-    return () => window.removeEventListener('gl:logout', out);
+    window.addEventListener('gl:two-step', must);
+    return () => { window.removeEventListener('gl:logout', out); window.removeEventListener('gl:two-step', must); };
   }, []);
   useEffect(() => { if (user) pauseLogoMarks(); }, [user]);
   if (!checked) return <div class="login"><p class="muted">Loading…</p></div>;
-  if (!user) return <Login onLogin={setUser} />;
+  if (!user) return <Login onLogin={(u, t) => { setTwoStep(t); setUser(u); }} />;
+  const signOut = async () => { await post('/logout').catch(() => {}); setUser(null); };
+  if (twoStep.required && !twoStep.on) {
+    return (
+      <div class="login">
+        <div class="card wide">
+          <h1>Set up your authenticator app</h1>
+          <p class="muted">Everyone who works in this admin needs two-step login: a code from an app on your phone after the password.</p>
+          <TwoStepSetup user={user} onDone={() => { get('/me').then((r) => setTwoStep(r.twoStep)).catch(() => setUser(null)); }} />
+          <div><button type="button" class="linkish" onClick={signOut}>Sign out</button></div>
+        </div>
+      </div>
+    );
+  }
 
   const [path, qs = ''] = hash.split('?');
   const query = new URLSearchParams(qs);
@@ -138,6 +179,7 @@ export default function App() {
     case 'logs': page = <Logs key={id || ''} tab={id} />; break;
     case 'crm': page = <Crm id={id} user={user} />; break;
     case 'users': page = <Users user={user} />; break;
+    case 'account': page = <Account user={user} state={twoStep} onState={setTwoStep} />; break;
     default: page = <Dashboard />;
   }
   const current = '/' + (id === 'new-hotels' ? 'hotels' : section || 'dashboard');
@@ -169,12 +211,21 @@ export default function App() {
           <div class="me-name">{user.name || user.email}</div>
           <div class="muted">{user.role.replace('_', ' ')}</div>
           <div class="row">
-            <button class="b ghost sm" onClick={async () => { await post('/logout').catch(() => {}); setUser(null); }}>Sign out</button>
+            <a class="b ghost sm" href="#/account">My account</a>
+            <button class="b ghost sm" onClick={signOut}>Sign out</button>
             <a class="b ghost sm" href="/" target="_blank" rel="noopener">View site <Icon name="external" size={14} /></a>
           </div>
         </div>
       </aside>
-      <main class="main">{page}</main>
+      <main class="main">
+        {!twoStep.on && !later && section !== 'account' && (
+          <div class="card info remind">
+            <div><strong>Protect this admin with an authenticator app.</strong> <span class="muted">Anyone with your password can sign in now. It takes a minute to set up.</span></div>
+            <div class="row"><a class="b primary sm" href="#/account">Set up</a><button class="b ghost sm" onClick={() => { sessionStorage.setItem('gl_2fa_later', '1'); setLater(true); }}>Later</button></div>
+          </div>
+        )}
+        {page}
+      </main>
     </div>
   );
 }

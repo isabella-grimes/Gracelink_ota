@@ -112,5 +112,6 @@ export async function scheduled(app: AppContext) {
     { sql: 'DELETE FROM search_results WHERE expires_at<?', params: [now()] },
     { sql: 'DELETE FROM rate_counters WHERE expires_at<?', params: [now()] },
     { sql: 'DELETE FROM sessions WHERE expires_at<?', params: [now()] },
+    { sql: 'DELETE FROM login_challenges WHERE expires_at<?', params: [now()] },
   ]);
 }

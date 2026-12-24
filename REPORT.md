@@ -92,7 +92,7 @@ What was tested: a real price-calendar widget in the protected frame looks the s
 | Viator booking access | Viator (affiliateapi@tripadvisor.com) | Needs their approval, certification forms and a yearly PCI SAQ A. Then the sandbox key, later the live key: Admin → Booking suppliers → Viator |
 | Viator card form hosts | `apps/web/public/_headers`, `deploy/server/Caddyfile` | Taken from Viator's payment guide, for the sandbox and live. If the form stays empty, compare them with the browser's error messages |
 | Viator `voucherDisplayedPostPayment` | not sent | Viator's web pages mention it, the API description we were given does not. **To confirm with Viator** during certification |
-| Stripe secret key and webhook secret | Admin → Payments (super admin) | Add the webhook endpoint and its 4 events in Stripe |
+| Stripe secret key and webhook secret | Admin → Payments (super admin) | Add the webhook endpoint and its events (listed on the Payments page) in Stripe |
 | Company address, company number, VAT number | Admin → Selling & pricing → Company | Printed on invoices; empty until you fill them in |
 | VAT treatment and rate | Admin → Selling & pricing → Company | Confirm with your accountant |
 | Markup and fees | Admin → Selling & pricing → Pricing | Default markup is 0 until you set it |

@@ -1,11 +1,11 @@
-/** The customer's booking page: status (updates while the ticket is issued), tickets and invoice. */
+/** The customer's booking page: status (updates while the ticket is issued), tickets, and the confirmation and invoice as PDF. */
 import { api, esc, t } from './common';
 import { completeBooking, moneyExact, tripHtml } from './checkout';
 import { tc } from './stay';
 
 interface PublicBooking {
   ref: string; category?: string; status: string; summary: string; offer: any; total: { amount_minor: number; currency: string }; airline_ref: string | null;
-  passengers: { name: string; type: string; tickets: string[] }[]; conditions: string[]; test_mode: boolean; created_at: number; invoice: { number: string } | null;
+  passengers: { name: string; type: string; tickets: string[] }[]; conditions: string[]; test_mode: boolean; created_at: number; invoice: { number: string } | null; has_pdf?: boolean;
   /** the card payment was taken by the booking partner */
   paid_to_supplier?: boolean;
   /** tours */
@@ -39,6 +39,13 @@ export function initBooking() {
     const statusKey = `bk.status.${b.status}${hosted && (b.status === 'failed' || b.status === 'expired') ? hosted : ''}`;
     const slow = b.status === 'booking' && (tour || Date.now() - b.created_at > 10 * 60_000);
     const explain = tour && ['cancelled', 'failed'].includes(b.status) ? tc(c, `bk.explain.${b.status}`) : b.status === 'confirmed' || b.status === 'failed' || b.status === 'needs_attention' ? (hosted && b.status === 'failed' ? t('bk.explain.failed.s') : tc(c, `bk.explain.${b.status}`)) : slow ? (hosted && !tour ? t('bk.explain.waiting.s') : tc(c, 'bk.explain.waiting')) : pending ? t('bk.explain.pending') : '';
+    // a form, so what opens the booking never sits in an address
+    const paper = (path: string, label: string) => `<form method="post" action="${api(path)}" class="bk-invoice">
+          <input type="hidden" name="ref" value="${esc(b.ref)}">
+          ${creds?.token ? `<input type="hidden" name="token" value="${esc(creds.token)}">` : `<input type="hidden" name="email" value="${esc(creds?.email || '')}">`}
+          <span>${label}</span>
+          <button class="btn btn-ghost" type="submit" aria-label="${esc(t('bk.downloadPdf'))}: ${label}">${esc(t('bk.downloadPdf'))}</button>
+        </form>`;
     view.innerHTML = `
       ${b.test_mode ? `<p class="notice warn">${esc(tc(c, 'co.testMode'))}</p>` : ''}
       <div class="bk-head">
@@ -54,12 +61,8 @@ export function initBooking() {
       ${b.passengers.length ? `<div class="bk-pax"><h2>${esc(tc(c, 'co.passengers'))}</h2><ul>${b.passengers.map((p) => `<li><strong dir="ltr">${esc(p.name)}</strong> ${tour ? '' : `<span class="muted">${esc(t(`co.type.${p.type}`))}</span>`}${p.tickets.length ? `<div class="muted">${esc(t('bk.tickets'))}: <span dir="ltr">${p.tickets.map(esc).join(', ')}</span></div>` : ''}</li>`).join('')}</ul></div>` : ''}
       <div class="bk-kv"><span>${esc(t(pending && tour ? 'co.total' : 'bk.total'))}</span><strong>${esc(moneyExact(b.total.amount_minor, b.total.currency))}</strong></div>
       ${b.conditions.length ? `<details class="bk-cond"><summary>${esc(tc(c, 'co.conditions'))}</summary><ul>${b.conditions.map((c) => `<li dir="auto">${esc(c)}</li>`).join('')}</ul></details>` : ''}
-      ${b.invoice ? `<form method="post" action="${api('/booking/invoice')}" target="_blank" class="bk-invoice">
-          <input type="hidden" name="ref" value="${esc(b.ref)}">
-          ${creds?.token ? `<input type="hidden" name="token" value="${esc(creds.token)}">` : `<input type="hidden" name="email" value="${esc(creds?.email || '')}">`}
-          <span>${esc(t('bk.invoice', { number: b.invoice.number }))}</span>
-          <button class="btn btn-ghost" type="submit">${esc(t('bk.downloadInvoice'))}</button>
-        </form>` : ''}
+      ${b.has_pdf ? paper(`/booking/pdf?lang=${document.documentElement.lang === 'ar' ? 'ar' : 'en'}`, esc(t('bk.confirmation'))) : ''}
+      ${b.invoice ? paper('/booking/invoice', esc(t('bk.invoice', { number: b.invoice.number }))) : ''}
       <p class="muted">${esc(t('bk.help'))}</p>`;
     view.hidden = false;
     findForm.hidden = true;

@@ -27,6 +27,16 @@ export const STATUS: Record<string, { label: string; tone: 'ok' | 'warn' | 'bad'
 };
 export const StatusBadge = ({ s }: { s: string }) => <Badge tone={STATUS[s]?.tone ?? 'muted'}>{STATUS[s]?.label ?? s}</Badge>;
 
+/** The same figures as a PDF to send or print, or as a CSV for a spreadsheet. */
+function Downloads({ path, query, csv }: { path: string; query: string; csv?: boolean }) {
+  return (
+    <div class="row wrap">
+      <a class="b" href={`${BASE}${path}?format=pdf&${query}`}>Download PDF</a>
+      {csv && <a class="b" href={`${BASE}${path}?format=csv&${query}`}>Download CSV</a>}
+    </div>
+  );
+}
+
 function Range({ from, to, setFrom, setTo, children }: { from: string; to: string; setFrom: (v: string) => void; setTo: (v: string) => void; children?: ComponentChildren }) {
   const preset = (d: number) => { setFrom(daysAgo(d - 1)); setTo(today()); };
   return (
@@ -149,7 +159,7 @@ export function SalesOverview() {
     <div>
       <header class="ph">
         <div><h1>Sales</h1><p class="muted">Flights and hotels GraceLink sold itself (paid by card on the site). Affiliate clicks and commission are under Revenue &amp; analytics.</p></div>
-        <a class="b" href="#/bookings">All bookings →</a>
+        <div class="row wrap"><Downloads path="/sales/summary" query={`from=${from}&to=${to}`} /><a class="b" href="#/bookings">All bookings →</a></div>
       </header>
       <Range from={from} to={to} setFrom={setFrom} setTo={setTo} />
       <ErrorBox error={a.error} />
@@ -314,6 +324,12 @@ export function BookingDetail({ id, user }: { id: string; user: User }) {
           <h1 class="row wrap"><span class="mono">{b.ref}</span> <StatusBadge s={b.status} /> {b.test_mode ? <Badge tone="warn">Test mode</Badge> : null}</h1>
           <p class="muted">{b.summary} · created {fmtDate(b.created_at)}{b.confirmed_at ? ` · confirmed ${fmtDate(b.confirmed_at)}` : ''}</p>
         </div>
+        {b.confirmed_at && ['confirmed', 'cancelled'].includes(b.status) ? (
+          <div class="row wrap">
+            <a class="b" href={`${BASE}/bookings/${b.id}/pdf`}>Confirmation PDF</a>
+            <a class="b" href={`${BASE}/bookings/${b.id}/pdf?lang=ar`}>Confirmation PDF in Arabic</a>
+          </div>
+        ) : null}
       </header>
       {b.error && <div class={b.status === 'needs_attention' ? 'err' : 'warn-box'} style="margin-bottom:.8rem">{b.error}</div>}
       {(b.disputes as any[]).filter((d) => d.status.endsWith('needs_response')).map((d) => (
@@ -391,7 +407,7 @@ export function BookingDetail({ id, user }: { id: string; user: User }) {
           )}
           <div class="card flush">
             <h3 class="pad">Invoices and credit notes</h3>
-            <table class="t compact"><tbody>{(b.invoices as any[]).map((i) => <tr><td><a href={`${BASE}/invoices/${i.id}/html`} target="_blank" rel="noopener" class="mono">{i.number}</a></td><td>{i.kind === 'invoice' ? 'Invoice' : 'Credit note'}{i.voided_at ? <> <Badge>Void</Badge></> : null}</td><td>{i.issued_on}</td><td class="n">{money(i.total_minor, i.currency)}</td></tr>)}
+            <table class="t compact"><tbody>{(b.invoices as any[]).map((i) => <tr><td><a href={`${BASE}/invoices/${i.id}/html`} target="_blank" rel="noopener" class="mono">{i.number}</a> <a class="small" href={`${BASE}/invoices/${i.id}/pdf`} aria-label={`Download ${i.number} as PDF`}>PDF</a></td><td>{i.kind === 'invoice' ? 'Invoice' : 'Credit note'}{i.voided_at ? <> <Badge>Void</Badge></> : null}</td><td>{i.issued_on}</td><td class="n">{money(i.total_minor, i.currency)}</td></tr>)}
               {!b.invoices.length && <tr><td class="muted">{hosted ? `None: the customer paid ${payee}, which is the seller on the card statement.` : 'Issued automatically when the booking is confirmed.'}</td></tr>}</tbody></table>
           </div>
           <div class="card flush">
@@ -489,7 +505,7 @@ export function Invoices() {
     <div>
       <header class="ph">
         <div><h1>Invoices</h1><p class="muted">Issued automatically: an invoice when a booking is confirmed, a credit note for each refund. Numbers are sequential with no gaps; documents are never edited.</p></div>
-        <a class="b" href={`${BASE}/invoices?format=csv&from=${from}&to=${to}${kind ? `&kind=${kind}` : ''}`}>Download CSV</a>
+        <Downloads path="/invoices" query={`from=${from}&to=${to}${kind ? `&kind=${kind}` : ''}`} csv />
       </header>
       <Range from={from} to={to} setFrom={setFrom} setTo={setTo}>
         <label>Type <Select value={kind} onChange={setKind} options={[['', 'All'], ['invoice', 'Invoices'], ['credit_note', 'Credit notes']]} /></label>
@@ -498,7 +514,7 @@ export function Invoices() {
       {totals.size > 0 && <div class="kpis">{[...totals].map(([cur, t]) => <div class="kpi"><span>Net invoiced ({cur})</span><strong>{money(t.total, cur)}</strong><small>VAT shown {money(t.vat, cur)}</small></div>)}</div>}
       <div class="card flush">
         <table class="t">
-          <thead><tr><th>Number</th><th>Type</th><th>Issued</th><th>Customer</th><th>Booking</th><th class="n">Total</th><th class="n">VAT</th></tr></thead>
+          <thead><tr><th>Number</th><th>Type</th><th>Issued</th><th>Customer</th><th>Booking</th><th class="n">Total</th><th class="n">VAT</th><th></th></tr></thead>
           <tbody>
             {(d?.invoices ?? []).map((i: any) => (
               <tr>
@@ -509,9 +525,10 @@ export function Invoices() {
                 <td>{i.booking_id ? <a class="mono" href={`#/bookings/${i.booking_id}`}>{i.booking_ref}</a> : '—'}</td>
                 <td class="n">{i.kind === 'credit_note' ? '−' : ''}{money(i.total_minor, i.currency)}</td>
                 <td class="n">{i.kind === 'credit_note' && i.vat_minor ? '−' : ''}{money(i.vat_minor, i.currency)}</td>
+                <td class="n"><a href={`${BASE}/invoices/${i.id}/pdf`} aria-label={`Download ${i.number} as PDF`}>PDF</a></td>
               </tr>
             ))}
-            {d && !d.invoices.length && <tr><td colSpan={7} class="muted">No invoices in this period.</td></tr>}
+            {d && !d.invoices.length && <tr><td colSpan={8} class="muted">No invoices in this period.</td></tr>}
           </tbody>
         </table>
       </div>
@@ -529,6 +546,7 @@ function Reports({ from, to, accounts }: { from: string; to: string; accounts: a
   if (!d) return <ErrorBox error={a.error} />;
   return (
     <div class="stack">
+      <Downloads path="/accounting/reports" query={`from=${from}&to=${to}`} />
       <div class="grid g2">
         {(d.profitAndLoss as any[]).map((p) => (
           <div class="card flush">
@@ -585,7 +603,7 @@ function Journal({ from, to, accounts, account, user }: { from: string; to: stri
       <div class="row wrap between">
         <label class="row">Account <select value={acc} onChange={(e) => setAcc((e.target as HTMLSelectElement).value)}><option value="">All accounts</option>{accounts.map((x) => <option value={x.code}>{x.code} {x.name}</option>)}</select></label>
         <div class="row">
-          <a class="b" href={`${BASE}/accounting/journal?format=csv&from=${from}&to=${to}${acc ? `&account=${acc}` : ''}`}>Download CSV</a>
+          <Downloads path="/accounting/journal" query={`from=${from}&to=${to}${acc ? `&account=${acc}` : ''}`} csv />
           {can(user, 'manager') && !entry && <button class="b primary" onClick={() => setEntry({ date: today(), memo: '', lines: [newLine(), newLine()] })}>New journal entry</button>}
         </div>
       </div>

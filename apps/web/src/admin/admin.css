@@ -334,3 +334,33 @@ fieldset.rule.off { opacity: .6; }
 .crm-board section { display: grid; gap: .6rem; min-width: 0; }
 .crm-board h3 { margin: 0; }
 .crm-board .card { padding: .7rem .8rem; display: grid; gap: .35rem; overflow-wrap: anywhere; margin: 0; }
+
+/* two-step login */
+.login .card.wide { width: min(620px, 100%); }
+.code-in { font-size: 1.3rem; letter-spacing: .18em; max-width: 15rem; }
+.login .code-in { max-width: none; text-align: center; }
+.qr-row { display: flex; gap: 1.2rem; align-items: flex-start; flex-wrap: wrap; }
+.qr-row > .stack { flex: 1 1 220px; min-width: 0; }
+.qr-row p { margin: 0; }
+.qr { width: 200px; height: 200px; border: 1px solid var(--line); border-radius: 10px; background: #fff; flex: none; }
+.secret { font-size: .95rem; background: #f6f7fa; border: 1px solid var(--line); border-radius: 8px; padding: .45rem .6rem; overflow-wrap: anywhere; user-select: all; }
+.rcodes { columns: 2; margin: 0; padding: .7rem .7rem .7rem 2.4rem; background: #f6f7fa; border: 1px solid var(--line); border-radius: 8px; font-size: 1rem; max-width: 26rem; }
+.rcodes li { padding: .15rem 0; }
+.account .stack > p, .account .stack > h3, .login .stack > p, .login .stack > h3, .login .card > p, .sub-card.stack > p { margin: 0; }
+.login .card button.primary { justify-content: center; }
+.users select { min-width: 9.5rem; }
+.users td.actions { white-space: normal; }
+.users td.actions .b { margin-block: 0 .3rem; }
+@media (max-width: 1250px) {
+  .users thead { display: none; }
+  .users tr { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .9rem; padding: .75rem 0; border-bottom: 1px solid var(--line); }
+  .users td { border: 0; padding: 0; }
+  .users td:first-child, .users td.actions { flex-basis: 100%; }
+  .users td.actions { text-align: start; }
+  .users td.actions .b { margin: 0 .3rem .3rem 0; }
+  .users td[data-l]::before { content: attr(data-l) ' '; color: var(--muted); font-size: .85rem; }
+}
+.check { display: flex; gap: .5rem; align-items: center; }
+.check input { width: auto; }
+.remind { display: flex; justify-content: space-between; align-items: center; gap: .8rem; flex-wrap: wrap; }
+.sr { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); }

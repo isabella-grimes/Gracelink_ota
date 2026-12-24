@@ -29,6 +29,8 @@ export interface InvoiceDoc {
   credits?: string;
   /** a credit note whose refund failed: the number stays used, the document no longer counts */
   voided_on?: string;
+  /** made while a supplier or Stripe was in test mode: no real sale */
+  test?: boolean;
   lines: InvoiceLine[];
   total: number;
   vat_total: number;
@@ -91,6 +93,7 @@ footer{margin-top:30px;border-top:1px solid #e6e8ef;padding-top:14px}
   <div style="text-align:right"><h1>${esc(title)}</h1>
     <div><strong>${esc(d.number)}</strong></div><div class="muted">Issued ${esc(d.issued_on)}</div>
     ${d.credits ? `<div class="muted">Corrects invoice ${esc(d.credits)}</div>` : ''}
+    ${d.test ? '<div style="margin-top:8px"><span class="tag void">TEST: not a real sale</span></div>' : ''}
     <div style="margin-top:8px">${d.voided_on ? `<span class="tag void">VOID since ${esc(d.voided_on)}: the refund failed</span>` : d.kind === 'credit_note' ? '<span class="tag cn">Credit note</span>' : d.paid ? '<span class="tag">Paid</span>' : ''}</div>
   </div>
 </header>
@@ -111,5 +114,5 @@ ${d.vat_note ? `<p class="small muted">${esc(d.vat_note)}</p>` : ''}
 ${(d.notes || []).map((n) => `<p class="small">${nl2br(n)}</p>`).join('')}
 <footer class="small muted">${d.footer ? `<p>${nl2br(d.footer)}</p>` : ''}${d.terms ? `<p>${nl2br(d.terms)}</p>` : ''}
 <p>${esc(c.tradingName)}${c.email ? ' · ' + esc(c.email) : ''}${c.phone ? ' · ' + esc(c.phone) : ''}${c.website ? ' · ' + esc(c.website) : ''}</p></footer>
-</main><p class="print">To save a PDF: use your browser's Print and choose "Save as PDF".</p></body></html>`;
+</main><p class="print"><a href="pdf">Download PDF</a></p></body></html>`;
 }

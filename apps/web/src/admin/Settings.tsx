@@ -1,4 +1,4 @@
-/** Settings: currency and rates, result ordering, cache, limits, site rebuild hook, own password. */
+/** Settings: currency and rates, result ordering, cache, limits, site rebuild hook. */
 import { useEffect, useState } from 'preact/hooks';
 import { can, post, put, get, type User } from './api';
 import { ErrorBox, Field, Num, Select, Text, Toggle, useAsync } from './ui';
@@ -10,10 +10,8 @@ export default function Settings({ user }: { user: User }) {
   const [dirty, setDirty] = useState(false);
   const [msg, setMsg] = useState('');
   const [hook, setHook] = useState('');
-  const [pw, setPw] = useState({ current: '', next: '' });
   const a = useAsync<void>();
   const h = useAsync<void>();
-  const p = useAsync<void>();
   const manager = can(user, 'manager');
   useEffect(() => { a.run(async () => { const r = await get('/settings'); setS(r.settings); setHookSet(r.deployHookConfigured); setServerRebuild(!!r.serverRebuild); }); }, []);
   const set = (patch: any) => { setS({ ...s, ...patch }); setDirty(true); setMsg(''); };
@@ -79,15 +77,7 @@ export default function Settings({ user }: { user: User }) {
         <ErrorBox error={h.error} />
       </div>
 
-      <div class="card stack">
-        <h2>Your password</h2>
-        <div class="grid g3">
-          <Field label="Current password"><Text type="password" value={pw.current} onInput={(v) => setPw({ ...pw, current: v })} autocomplete="current-password" /></Field>
-          <Field label="New password" hint="At least 12 characters"><Text type="password" value={pw.next} onInput={(v) => setPw({ ...pw, next: v })} autocomplete="new-password" /></Field>
-        </div>
-        <div><button class="b ghost" disabled={!pw.current || pw.next.length < 12 || p.busy} onClick={() => p.run(async () => { await post('/me/password', { current: pw.current, next: pw.next }); setPw({ current: '', next: '' }); alert('Password changed. Other sessions were signed out.'); })}>Change password</button></div>
-        <ErrorBox error={p.error} />
-      </div>
+      <p class="muted">Your own password and authenticator app: <a href="#/account">My account</a></p>
     </div>
   );
 }

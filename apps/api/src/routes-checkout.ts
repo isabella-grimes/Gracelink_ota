@@ -1,16 +1,18 @@
 /** Public checkout for directly sold offers, the customer's booking page, and the Stripe webhook. */
 import { Hono } from 'hono';
-import { renderInvoiceHtml, verifyStripeSignature, VIATOR_PAYMENT_TOKEN } from '@gracelink/core';
+import { verifyStripeSignature, VIATOR_PAYMENT_TOKEN } from '@gracelink/core';
 import { z } from 'zod';
 import type { AppContext } from './platform';
 import { getAppSecret } from './app-secrets';
 import {
-  advanceBooking, applyStripeRefund, BookInput, checkAccess, CheckoutError, completeHosted, getBooking, getBookingByRef, loadInvoiceDoc, moveBooking, publicBooking, quoteOffer, startCheckout,
+  advanceBooking, applyStripeRefund, BookInput, checkAccess, CheckoutError, completeHosted, getBooking, getBookingByRef, hasConfirmation, loadInvoiceDoc, moveBooking, publicBooking, quoteOffer, startCheckout, type BookingRow,
 } from './booking';
 import { applyStripeDispute } from './disputes';
+import { pdfDocs, sendPdf } from './pdf';
 import { now } from './repo';
 import { rateLimitAllow } from './search';
 import { hashIp } from './security';
+import { getSellSetup } from './selling';
 import { STRIPE_SECRETS } from './stripe';
 import { pageOrigin, startTourCheckout, TourAskInput, TourBookInput, tourAvailability, tourPage } from './tours';
 import { clientIp, logVisit } from './visitor';
@@ -138,20 +140,36 @@ checkoutRoutes.post('/booking/lookup', async (c) => {
   return c.json({ booking: await publicBooking(app, b) });
 });
 
-/** Invoice as a printable page (form POST, so the access token never sits in a URL). */
+/** Drawing a PDF costs more than a look-up, and a wrong guess here counts like one there. */
+const paperLimit = async (app: AppContext, c: any) => (await limit(app, c, 'lookup', 20)) && (await limit(app, c, 'pdf', 10));
+
+/** The booking a form asks a paper for, if the sender may see it. */
+async function lookupForDownload(app: AppContext, c: any): Promise<BookingRow | null> {
+  const p = await readLookup(c);
+  const b = p.success ? await getBookingByRef(app, p.data.ref) : null;
+  return p.success && b && (await checkAccess(app, b, p.data.token, p.data.email)) ? b : null;
+}
+
+/** Booking confirmation as a PDF (form POST, so the access token never sits in a URL). */
+checkoutRoutes.post('/booking/pdf', async (c) => {
+  const app = c.get('app');
+  if (!(await paperLimit(app, c))) return c.text('Too many requests, please wait a minute.', 429);
+  const b = await lookupForDownload(app, c);
+  if (!b || !hasConfirmation(b)) return c.text('Not found', 404);
+  const lang = c.req.query('lang') === 'ar' ? 'ar' : 'en';
+  return sendPdf(c, await (await pdfDocs()).bookingPdf(await publicBooking(app, b), (await getSellSetup(app.db)).company, lang), `GraceLink-booking-${b.ref}${lang === 'ar' ? '-ar' : ''}`);
+});
+
+/** Invoice as a PDF. */
 checkoutRoutes.post('/booking/invoice', async (c) => {
   const app = c.get('app');
-  if (!(await limit(app, c, 'lookup', 20))) return c.text('Too many requests', 429);
-  const p = await readLookup(c);
-  if (!p.success) return c.text('Not found', 404);
-  const b = await getBookingByRef(app, p.data.ref);
-  if (!b || !(await checkAccess(app, b, p.data.token, p.data.email))) return c.text('Not found', 404);
+  if (!(await paperLimit(app, c))) return c.text('Too many requests, please wait a minute.', 429);
+  const b = await lookupForDownload(app, c);
+  if (!b) return c.text('Not found', 404);
   const inv = await app.db.first<{ id: string }>("SELECT id FROM invoices WHERE booking_id=? AND kind='invoice'", b.id);
   const doc = inv ? await loadInvoiceDoc(app, inv.id) : null;
   if (!doc) return c.text('No invoice yet', 404);
-  c.header('cache-control', 'no-store');
-  c.header('content-security-policy', "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'");
-  return c.html(renderInvoiceHtml(doc));
+  return sendPdf(c, await (await pdfDocs()).invoicePdf(doc), doc.number);
 });
 
 /**

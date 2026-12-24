@@ -11,6 +11,7 @@ import { bookingHousekeeping } from '../src/booking';
 import { MemoryCache, type AppContext, type Env } from '../src/platform';
 import { NodeDb } from '../dev/node-db';
 import { createBookingMock } from '../dev/mock-booking';
+import { pdfText } from './pdf-text';
 
 const KEY = Buffer.alloc(32, 9).toString('base64');
 const sent: any[] = [];
@@ -304,15 +305,58 @@ describe('direct selling: customer journey', () => {
     expect((await call('POST', '/api/booking/lookup', { ref: booking.ref }, { auth: false })).status).toBe(404);
   });
 
-  it('serves the invoice as a printable page, with no script', async () => {
-    const r = await app.request('/api/booking/invoice', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'cf-connecting-ip': '198.51.100.7' }, body: new URLSearchParams({ ref: booking.ref, token: booking.token }).toString() });
+  const paper = (path: string, form: Record<string, string>, ip = '198.51.100.41') => app.request(path, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'cf-connecting-ip': ip }, body: new URLSearchParams(form).toString() });
+
+  it('gives the customer the invoice and the confirmation as PDF files', async () => {
+    const number = `GLT-${new Date().getFullYear()}-000001`;
+    const r = await paper('/api/booking/invoice', { ref: booking.ref, token: booking.token });
     expect(r.status).toBe(200);
-    const html = await r.text();
-    expect(html).toContain(`GLT-${new Date().getFullYear()}-000001`);
-    expect(html).toContain('GB123456789');
-    expect(html).toContain('Booking service fee');
-    expect(html).not.toMatch(/<script/i);
-    expect(r.headers.get('content-security-policy')).toBe("default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'");
+    expect(r.headers.get('content-type')).toBe('application/pdf');
+    expect(r.headers.get('content-disposition')).toBe(`attachment; filename="${number}.pdf"`);
+    expect(r.headers.get('cache-control')).toBe('no-store');
+    const inv = (await pdfText(await r.arrayBuffer())).text;
+    for (const t of [number, 'GB123456789', 'Booking service fee', '£247.00', 'TEST: not a real sale']) expect(inv).toContain(t);
+
+    const c = await paper('/api/booking/pdf', { ref: booking.ref, email: 'adam.khan@example.com' });
+    expect(c.headers.get('content-disposition')).toBe(`attachment; filename="GraceLink-booking-${booking.ref}.pdf"`);
+    const conf = (await pdfText(await c.arrayBuffer())).text;
+    for (const t of ['Booking confirmation', booking.ref, 'MR Adam Khan', '£247.00']) expect(conf).toContain(t);
+    expect(conf).not.toMatch(/4567|225\.00/); // no passport, not what the ticket cost us
+    const ar = await paper('/api/booking/pdf?lang=ar', { ref: booking.ref, token: booking.token });
+    expect((await pdfText(await ar.arrayBuffer())).text).toMatch(/[\u0600-\u06ff\ufb50-\ufeff]/);
+  });
+
+  it('gives no paper to anybody else, and not without end', async () => {
+    for (const path of ['/api/booking/invoice', '/api/booking/pdf']) {
+      for (const form of [{ ref: booking.ref, email: 'someone@else.com' }, { ref: booking.ref, token: 'x'.repeat(32) }, { ref: booking.ref }, { ref: 'GLAAAAAAAA', email: 'adam.khan@example.com' }, { ref: "GL' OR 1=1" }] as Record<string, string>[]) {
+        expect((await paper(path, form, '198.51.100.42')).status, `${path} ${JSON.stringify(form)}`).toBe(404);
+      }
+    }
+    expect((await paper('/api/booking/pdf', { ref: booking.ref, token: booking.token }, '198.51.100.42')).status).toBe(429);
+    for (const path of [`/bookings/${bookingId}/pdf`, '/invoices?format=pdf', '/sales/summary?format=pdf', '/accounting/reports?format=pdf', '/accounting/journal?format=pdf']) {
+      expect((await call('GET', `/api/admin${path}`, undefined, { auth: false })).status, path).toBe(401);
+    }
+  });
+
+  it('gives staff the same papers and the reports as PDF', async () => {
+    const pdf = async (path: string) => {
+      const r = await app.request(`/api/admin${path}`, { headers: { cookie, 'cf-connecting-ip': '198.51.100.7' } });
+      expect(r.status, path).toBe(200);
+      expect(r.headers.get('content-type')).toBe('application/pdf');
+      return { name: r.headers.get('content-disposition'), text: (await pdfText(await r.arrayBuffer())).text };
+    };
+    const inv = (await call('GET', '/api/admin/invoices')).json.invoices[0];
+    expect((await pdf(`/invoices/${inv.id}/pdf`)).text).toContain(inv.number);
+    expect((await pdf(`/bookings/${bookingId}/pdf`)).text).toContain(booking.ref);
+    const list = await pdf('/invoices?format=pdf');
+    expect(list.name).toMatch(/^attachment; filename="gracelink-invoices-\d{4}-\d\d-\d\d-to-\d{4}-\d\d-\d\d\.pdf"$/);
+    expect(list.text).toContain(inv.number);
+    const sales = await pdf('/sales/summary?format=pdf');
+    for (const t of ['Sales report', '£247.00', '£22.00', 'Duffel']) expect(sales.text).toContain(t);
+    expect((await pdf('/accounting/reports?format=pdf')).text).toContain('Trial balance');
+    expect((await pdf('/accounting/journal?format=pdf')).text).toContain(booking.ref);
+    expect((await call('GET', '/api/admin/invoices/nope/pdf')).status).toBe(404);
+    expect((await call('GET', '/api/admin/bookings/nope/pdf')).status).toBe(404);
   });
 
   it('shows the booking to staff with the passport masked, and accounts that balance', async () => {

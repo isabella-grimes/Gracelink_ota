@@ -742,8 +742,8 @@ export async function issueInvoice(app: AppContext, b: BookingRow, setup: SellSe
 }
 
 export async function loadInvoiceDoc(app: AppContext, id: string): Promise<InvoiceDoc | null> {
-  const r = await app.db.first<{ number: string; doc: string; voided_at: number | null }>('SELECT number, doc, voided_at FROM invoices WHERE id=?', id);
-  return r ? { ...(JSON.parse(r.doc) as InvoiceDoc), number: r.number, ...(r.voided_at ? { voided_on: new Date(r.voided_at).toISOString().slice(0, 10) } : {}) } : null;
+  const r = await app.db.first<{ number: string; doc: string; voided_at: number | null; test_mode: number | null }>('SELECT i.number, i.doc, i.voided_at, b.test_mode FROM invoices i LEFT JOIN bookings b ON b.id=i.booking_id WHERE i.id=?', id);
+  return r ? { ...(JSON.parse(r.doc) as InvoiceDoc), number: r.number, ...(r.test_mode ? { test: true } : {}), ...(r.voided_at ? { voided_on: new Date(r.voided_at).toISOString().slice(0, 10) } : {}) } : null;
 }
 
 // ---------------- refunds and cancellations (admin) ----------------
@@ -999,6 +999,9 @@ const STATUS_TEXT: Record<BookingStatus, string> = {
   needs_attention: 'Our team is checking your booking',
 };
 
+/** Only a booking that was made has a confirmation to download; a cancelled one says so on the paper. */
+export const hasConfirmation = (b: Pick<BookingRow, 'status' | 'confirmed_at'>) => !!b.confirmed_at && (b.status === 'confirmed' || b.status === 'cancelled');
+
 export async function publicBooking(app: AppContext, b: BookingRow) {
   const tickets: { number: string; passenger: number }[] = b.tickets ? JSON.parse(b.tickets) : [];
   let passengers: { name: string; type: string; tickets: string[] }[] = [];
@@ -1015,7 +1018,7 @@ export async function publicBooking(app: AppContext, b: BookingRow) {
     ref: b.ref, category: b.category, status: b.status, status_text: OTHER_STATUS_TEXT[b.category]?.[b.status] || STATUS_TEXT[b.status], summary: b.summary, offer: JSON.parse(b.offer),
     total: { amount_minor: b.sell_minor, currency: b.currency }, airline_ref: b.status === 'confirmed' ? b.supplier_ref : null,
     passengers, conditions: b.conditions ? JSON.parse(b.conditions) : [], test_mode: !!b.test_mode, created_at: b.created_at,
-    invoice: invoice ? { number: invoice.number } : null, ...(b.pay_mode === 'supplier' ? { paid_to_supplier: true } : {}),
+    invoice: invoice ? { number: invoice.number } : null, has_pdf: hasConfirmation(b), ...(b.pay_mode === 'supplier' ? { paid_to_supplier: true } : {}),
     ...(voucher ? { voucher: voucher.restricted ? { by_email: true } : { url: voucher.url, format: voucher.format } } : {}), ...(pickup ? { pickup } : {}),
     ...(b.status === 'failed' && b.category === 'tours' && publicReason(b) ? { reason: publicReason(b) } : {}),
   };

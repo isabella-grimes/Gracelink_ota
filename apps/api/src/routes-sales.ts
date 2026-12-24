@@ -12,13 +12,15 @@ import {
 import type { AppContext } from './platform';
 import { deleteAppSecret, setAppSecret } from './app-secrets';
 import {
-  advanceBooking, attachOrderAndCapture, bookingEvent, CheckoutError, completeHosted, confirmSupplierCancel, getBooking, loadInvoiceDoc, postJournal, quoteSupplierCancel,
+  advanceBooking, attachOrderAndCapture, bookingEvent, CheckoutError, completeHosted, confirmSupplierCancel, getBooking, hasConfirmation, loadInvoiceDoc, postJournal, publicBooking, quoteSupplierCancel,
   refundCustomer, resolveWithSupplier, refundedSoFar, releaseAuthorization, sendBookingEmail, syncSupplierOrder, type BookingRow, type StoredTour,
 } from './booking';
 import { loadOwnBooking } from './search';
 import { bookingDisputes, moneyAlerts } from './disputes';
 import { audit, listConnectors, now, setPrivateSetting } from './repo';
+import type { InvoiceRow, SalesSummary } from './pdf/documents';
 import { decryptSecret } from './security';
+import { pdfDocs, sendPdf } from './pdf';
 import { getSellSetup, saveSellSetup, supplierTakesCards } from './selling';
 import { STRIPE_PERMISSIONS, STRIPE_SECRETS, stripeKeyMode, stripeStatus, testStripeKey } from './stripe';
 
@@ -244,14 +246,26 @@ salesRoutes.post('/bookings/:id/:action', role('manager'), async (c) => {
   } catch (e) { return fail(c, e); }
 });
 
+/** The same paper the customer can download. */
+salesRoutes.get('/bookings/:id/pdf', async (c) => {
+  const app = c.get('app');
+  const b = await getBooking(app, param(c, 'id'));
+  if (!b) return c.json({ error: 'Not found' }, 404);
+  if (!hasConfirmation(b)) return c.json({ error: 'There is a confirmation once the booking is confirmed' }, 409);
+  const lang = c.req.query('lang') === 'ar' ? 'ar' : 'en';
+  return sendPdf(c, await (await pdfDocs()).bookingPdf(await publicBooking(app, b), (await getSellSetup(app.db)).company, lang), `GraceLink-booking-${b.ref}${lang === 'ar' ? '-ar' : ''}`);
+});
+
 // ---------------- invoices ----------------
+
+const INVOICE_LIMIT = 1000, JOURNAL_LIMIT = 5000;
 
 salesRoutes.get('/invoices', async (c) => {
   const app = c.get('app');
   const r = range(c, 90);
   const kind = c.req.query('kind');
   const rows = await app.db.all(`SELECT i.id, i.number, i.kind, i.issued_on, i.currency, i.total_minor, i.vat_minor, i.voided_at, i.customer_name, i.customer_email, b.ref AS booking_ref, b.id AS booking_id
-    FROM invoices i LEFT JOIN bookings b ON b.id=i.booking_id WHERE i.issued_on>=? AND i.issued_on<=? ${kind === 'invoice' || kind === 'credit_note' ? 'AND i.kind=?' : ''} ORDER BY i.issued_on DESC, i.number DESC LIMIT 1000`,
+    FROM invoices i LEFT JOIN bookings b ON b.id=i.booking_id WHERE i.issued_on>=? AND i.issued_on<=? ${kind === 'invoice' || kind === 'credit_note' ? 'AND i.kind=?' : ''} ORDER BY i.issued_on DESC, i.number DESC LIMIT ${INVOICE_LIMIT}`,
   ...[r.from, r.to, ...(kind === 'invoice' || kind === 'credit_note' ? [kind] : [])]);
   if (c.req.query('format') === 'csv') {
     const esc = (v: unknown) => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
@@ -260,7 +274,14 @@ salesRoutes.get('/invoices', async (c) => {
     c.header('content-disposition', `attachment; filename="gracelink-invoices-${r.from}-to-${r.to}.csv"`);
     return c.body(csv);
   }
+  if (c.req.query('format') === 'pdf') return sendPdf(c, await (await pdfDocs()).invoiceListPdf(rows as unknown as InvoiceRow[], r, (await getSellSetup(app.db)).company, INVOICE_LIMIT), `gracelink-invoices-${r.from}-to-${r.to}`);
   return c.json({ invoices: rows, range: { from: r.from, to: r.to } });
+});
+
+salesRoutes.get('/invoices/:id/pdf', async (c) => {
+  const doc = await loadInvoiceDoc(c.get('app'), param(c, 'id'));
+  if (!doc) return c.text('Not found', 404);
+  return sendPdf(c, await (await pdfDocs()).invoicePdf(doc), doc.number);
 });
 
 salesRoutes.get('/invoices/:id/html', async (c) => {
@@ -311,13 +332,14 @@ salesRoutes.get('/accounting/journal', async (c) => {
   const account = c.req.query('account');
   const rows = await app.db.all<any>(`SELECT e.id AS entry_id, e.date, e.kind, e.memo, e.booking_id, e.reverses, e.created_by, l.line, l.account, a.name AS account_name, l.debit, l.credit, l.currency, l.memo AS line_memo, b.ref AS booking_ref
     FROM journal_entries e JOIN journal_lines l ON l.entry_id=e.id LEFT JOIN accounts a ON a.code=l.account LEFT JOIN bookings b ON b.id=e.booking_id
-    WHERE e.date>=? AND e.date<=? ${account && /^\d{4}$/.test(account) ? 'AND e.id IN (SELECT entry_id FROM journal_lines WHERE account=?)' : ''} ORDER BY e.date DESC, e.created_at DESC, l.line LIMIT 5000`,
+    WHERE e.date>=? AND e.date<=? ${account && /^\d{4}$/.test(account) ? 'AND e.id IN (SELECT entry_id FROM journal_lines WHERE account=?)' : ''} ORDER BY e.date DESC, e.created_at DESC, e.id, l.line LIMIT ${JOURNAL_LIMIT}`,
   ...[r.from, r.to, ...(account && /^\d{4}$/.test(account) ? [account] : [])]);
   if (c.req.query('format') === 'csv') {
     c.header('content-type', 'text/csv; charset=utf-8');
     c.header('content-disposition', `attachment; filename="gracelink-journal-${r.from}-to-${r.to}.csv"`);
     return c.body(journalCsv(rows.map((x) => ({ entry_id: x.entry_id, date: x.date, kind: x.kind, memo: x.line_memo ? `${x.memo} – ${x.line_memo}` : x.memo, account: x.account, account_name: x.account_name, debit: x.debit, credit: x.credit, currency: x.currency, reference: x.booking_ref || '' })), fromMinor));
   }
+  if (c.req.query('format') === 'pdf') return sendPdf(c, await (await pdfDocs()).journalPdf(rows.map((x) => ({ ...x, memo: x.line_memo ? `${x.memo} – ${x.line_memo}` : x.memo })), r, (await getSellSetup(app.db)).company, JOURNAL_LIMIT), `gracelink-journal-${r.from}-to-${r.to}`);
   const entries = new Map<string, any>();
   for (const x of rows) {
     const e = entries.get(x.entry_id) ?? { id: x.entry_id, date: x.date, kind: x.kind, memo: x.memo, booking_id: x.booking_id, booking_ref: x.booking_ref, reverses: x.reverses, created_by: x.created_by, lines: [] };
@@ -379,7 +401,9 @@ salesRoutes.get('/accounting/reports', async (c) => {
   const accs = await accounts(app);
   const period = await ledger(app, r.from, r.to);
   const toDate = await ledger(app, '0000-01-01', r.to); // balance sheet accounts: everything up to the end date
-  return c.json({ range: { from: r.from, to: r.to }, accounts: accs, profitAndLoss: profitAndLoss(period, accs), trialBalance: trialBalance(toDate), vat: vatReport(period) });
+  const report = { range: { from: r.from, to: r.to }, accounts: accs, profitAndLoss: profitAndLoss(period, accs), trialBalance: trialBalance(toDate), vat: vatReport(period) };
+  if (c.req.query('format') === 'pdf') return sendPdf(c, await (await pdfDocs()).accountingPdf(report, (await getSellSetup(app.db)).company), `gracelink-accounts-${r.from}-to-${r.to}`);
+  return c.json(report);
 });
 
 // ---------------- sales reports ----------------
@@ -400,5 +424,10 @@ salesRoutes.get('/sales/summary', async (c) => {
     app.db.first<{ n: number }>('SELECT COUNT(*) AS n FROM bookings WHERE created_at>=? AND created_at<?', ...span),
   ]);
   const confirmed = (statuses as { status: string; n: number }[]).filter((s) => s.status === 'confirmed' || s.status === 'cancelled').reduce((a, s) => a + s.n, 0);
-  return c.json({ range: { from: r.from, to: r.to }, alerts: await moneyAlerts(app), totals, statuses, daily, routes, airlines, hotels, suppliers, refunds, checkouts: started?.n ?? 0, conversion: started?.n ? confirmed / started.n : null });
+  const summary = { range: { from: r.from, to: r.to }, totals, statuses, daily, routes, airlines, hotels, suppliers, refunds, checkouts: started?.n ?? 0, conversion: started?.n ? confirmed / started.n : null };
+  if (c.req.query('format') === 'pdf') {
+    const named = (suppliers as { supplier: string }[]).map((x) => ({ ...x, supplier: SUPPLIER_CATALOG.find((s) => s.id === x.supplier)?.name ?? x.supplier }));
+    return sendPdf(c, await (await pdfDocs()).salesPdf({ ...summary, suppliers: named } as unknown as SalesSummary, (await getSellSetup(app.db)).company), `gracelink-sales-${r.from}-to-${r.to}`);
+  }
+  return c.json({ ...summary, alerts: await moneyAlerts(app) });
 });

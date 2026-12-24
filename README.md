@@ -36,7 +36,7 @@ Browser ──► Cloudflare Pages (static pages + /admin)
 - `GET /api/go/:searchId/:offerId` builds the partner deep link on the server with a fresh sub-ID, checks the host against the connector's allow-list, logs the click and answers with a 302. Failed redirects are logged and sent to `/redirect-error/`.
 - `GET|POST /api/postback/:connectorId/:token` receives conversion and commission postbacks and matches them to clicks by sub-ID.
 - `GET /api/checkout/quote` re-prices a GraceLink fare with the supplier; `POST /api/checkout/book` stores the passengers (encrypted) and opens a Stripe Checkout page; `POST /api/payments/stripe/webhook` moves the booking on once the card is authorised. See [Direct selling](#direct-selling-own-ota).
-- `POST /api/booking/lookup` and `POST /api/booking/invoice` let customers see their booking and invoice with their reference and email.
+- `POST /api/booking/lookup`, `POST /api/booking/pdf` and `POST /api/booking/invoice` let customers see their booking and download its confirmation and invoice as PDF, with their reference and email.
 - A cron trigger every 15 minutes updates connector health, finishes bookings whose webhook never came, expires unpaid checkouts, erases passport details after the retention period and prunes old logs.
 
 ## Local development
@@ -64,7 +64,7 @@ To run the real Workers runtime locally instead: `npm run db:migrate:local --wor
 Checks:
 
 ```bash
-npm test               # 138 tests: engine, mapping, SSRF, auth, adapters, pricing, invoices, ledger, Stripe, booking flow, API end to end
+npm test               # engine, mapping, SSRF, auth, adapters, pricing, invoices, ledger, Stripe, booking flow, two-step login, PDFs, API end to end
 npm run typecheck      # core, API, site and the Pages Function
 npm run build:web
 ```
@@ -241,13 +241,13 @@ Open `https://gracelinktravel.com/admin/`, enter `SETUP_TOKEN` and create the su
 1. **Partner APIs**: connect the referral partners you have a key for. See [Partner APIs](#partner-apis). Travelpayouts widgets go in **Content → Official partners** instead: see [Our official partners](#our-official-partners).
 2. **Settings**: check currencies and replace the placeholder exchange rates (only SAR/USD is a real peg).
 3. **Content**: review contacts, popular routes (shown as related routes on route pages) and destinations (their own pages), add your partner widgets under **Official partners**, then **Rebuild site**. The home page no longer lists deals, popular routes or destinations; deals saved in the admin are kept but not shown.
-4. **Users & audit**: add managers (manage connectors, content, settings, bookings) and viewers (read-only).
+4. **My account** (bottom of the menu): set up your authenticator app. Then **Users & audit**: add managers (manage connectors, content, settings, bookings) and viewers (read-only), and switch on **Everyone must use an authenticator app**. See [Two-step login](#two-step-login-authenticator-app).
 5. **Direct selling** (to sell tickets and rooms yourself): Duffel and/or LiteAPI, Stripe, company and VAT details, pricing, then switch on online booking. See [Direct selling](#direct-selling-own-ota).
 6. **GraceLink fares** (optional): flights your own team issues, booked over WhatsApp. See [GraceLink fares](#gracelink-fares-flights-issued-by-your-team-booked-over-whatsapp).
 7. **Visa services** (optional): KSA exit/re-entry and related requests, sent to your team on WhatsApp, and instant visa checks through Muqeem's Tamreer API. See [Visa services](#visa-services-ksa-visa-requests-on-whatsapp-and-instant-visa-checks).
 8. **Hotel APIs** (optional): connect hotel partners: LiteAPI from **Partner APIs**, or any other hotel API with the wizard. See [Hotel APIs](#hotel-apis).
 
-Updating an existing deployment: run `npm run db:migrate:remote` in `apps/api` before `npm run deploy`, so new migrations (`0002_own_booking.sql` to `0005_direct_sell.sql`) are applied.
+Updating an existing deployment: run `npm run db:migrate:remote` in `apps/api` before `npm run deploy`, so new migrations are applied.
 
 ## Direct selling (own OTA)
 
@@ -263,7 +263,7 @@ GraceLink sells flights and hotels itself: the customer pays GraceLink, GraceLin
    - The supplier refuses (sold out, higher price, worse hotel cancellation terms or meals): the hold on the card is released. The customer pays nothing.
    - The outcome is unclear (timeout, network error): the booking goes to **Needs attention** and nobody is charged until a person checks. For LiteAPI, **Ask the supplier and finish** looks the booking up by reference. GraceLink never orders twice by guessing.
    - The supplier has the order but the airline has not confirmed it yet (LiteAPI flights): the card stays on hold and GraceLink keeps asking. After a day it goes to **Needs attention**.
-5. **Manage booking** (`/booking/`): the customer sees the booking, tickets and invoice with the booking reference (GL + 8 characters) and their email.
+5. **Manage booking** (`/booking/`): the customer sees the booking and tickets, and downloads the confirmation (English or Arabic) and the invoice as PDF, with the booking reference (GL + 8 characters) and their email.
 
 Each booking moves through these statuses, each move checked against the current one so two processes can never both act on a booking:
 
@@ -304,8 +304,22 @@ Each booking moves through these statuses, each move checked against the current
   - see refunds made by hand in the Stripe dashboard: they are recorded here too, with their credit note and journal entry. If a refund fails later, its credit note is marked void, the journal entry is reversed, and the booking shows an alert until you refund again or mark it as dealt with;
   - see card disputes (chargebacks), with the deadline to reply and a link to Stripe, where the evidence is sent. **Sales overview** and **Bookings** show the open ones at the top. The books are not changed for a dispute: record a lost one under Accounting;
   - resend the confirmation email and add notes for the team.
-- **Invoices:** invoices and credit notes, printable, with CSV export.
-- **Accounting:** double-entry books in each currency. Every sale, card fee, refund and supplier cost is posted automatically, once (a repeated event cannot post twice). Reports: profit and loss, VAT, trial balance (shows whether the books balance). Also: journal with CSV export, manual journal entries (must balance) and reversals, and your own accounts next to the standard ones.
+- **Invoices:** invoices and credit notes, each as a PDF, and the list as PDF or CSV.
+- **Accounting:** double-entry books in each currency. Every sale, card fee, refund and supplier cost is posted automatically, once (a repeated event cannot post twice). Reports: profit and loss, VAT, trial balance (shows whether the books balance). Also: journal with PDF and CSV export, manual journal entries (must balance) and reversals, and your own accounts next to the standard ones.
+
+### PDF downloads
+
+| PDF | Who can download it | Where |
+|---|---|---|
+| Booking confirmation, in English or Arabic | Customer; every staff role | **Manage booking** page (in the language of the page); the booking in the admin (both languages) |
+| Invoice, credit note (English) | Customer (invoice); every staff role | **Manage booking** page; **Invoices** and the booking in the admin |
+| Sales report, accounting report, journal, list of invoices | Every staff role | **Download PDF** on each page, for the dates chosen there |
+
+- The confirmation has names and ticket numbers, never passport numbers or birth dates. A cancelled booking, and one made with test keys, says in red that it is not valid for travel. For a tour it says that the ticket itself comes from the tour partner.
+- The company details come from **Selling & pricing → Company**. An invoice keeps the details it was issued with.
+- A list holds the newest 1,000 invoices or 5,000 journal lines. The PDF says so when there are more: choose a shorter period.
+- The PDFs are made on the server (`apps/api/src/pdf`), with the fonts Inter and Cairo (SIL Open Font License, `apps/api/src/pdf/OFL.txt`). Nothing is sent to a PDF service. After changing the layout, `npx tsx apps/api/dev/pdf-samples.ts <folder>` writes one example of each.
+- Making a PDF takes about 0.1 to 0.2 seconds of processor time, up to 1.5 seconds for the longest lists. That is more than Cloudflare's free Workers plan allows per request, so on Cloudflare this needs the paid plan.
 
 ### LiteAPI as a booking supplier
 
@@ -664,9 +678,25 @@ Deep links additionally: `deeplink provider_offer_id sub_id click_id price airli
 Guests per room: `{occupancies}` is JSON such as `[{"adults":2}]`. Insert it into a JSON body with `{occupancies|raw}` (the only variable `raw` accepts), or into a link with `{occupancies|base64|urlencode}`.
 Mapping: `min` and `max` pick the lowest or highest of several values; `{{path}}` inside a `$$` path inserts a value from the current item, to look up related details by ID.
 
+## Two-step login (authenticator app)
+
+After the password, the admin asks for a 6-digit code from an app on the person's phone: Google Authenticator, Microsoft Authenticator, 1Password or any other app for time-based codes. Someone who finds out a password still cannot get in.
+
+- **Set up:** **My account** at the bottom of the menu → **Set up**. Enter your password, scan the QR code and enter the first code. Then save the ten recovery codes: they are shown once, and each works for one login.
+- **For everyone:** a super admin who uses it can switch on **Everyone must use an authenticator app** under **Users & audit**. Whoever has none sets it up at the next sign-in and can do nothing else before. It is off by default; until then, a reminder is shown.
+- **New phone:** **My account** → **Move to a new phone**, with a code from the old phone or a recovery code.
+- **Lost phone:** sign in with a recovery code (**Use a recovery code**). None left? A super admin opens **Users & audit** → **Reset authenticator app**. Make sure the request really comes from that person.
+- **Nobody can get in any more:** on your own server, run `sudo deploy/server/two-step-off.sh name@example.com`. On Cloudflare, in `apps/api`:
+
+```bash
+npx wrangler d1 execute gracelink --remote --command "UPDATE users SET totp_enc=NULL, totp_on_at=NULL, totp_last_step=NULL, totp_pending=NULL, failed_logins=0, locked_until=NULL WHERE email='name@example.com'"
+```
+
+The phone's clock must be set automatically, or its codes do not match. Five wrong codes lock the account for 15 minutes.
+
 ## Security summary
 
-- Admin: PBKDF2 password hashing, `__Host-` session cookie (HttpOnly, Secure, SameSite=Strict, 8 h, 2 h idle), CSRF token header plus Origin check, login rate limiting and account lock-out, roles (super admin / manager / viewer), audit log of every change to connectors, secrets, content, settings and users.
+- Admin: PBKDF2 password hashing, two-step login (RFC 6238 codes that work once, secret encrypted at rest, recovery codes stored only as keyed hashes; changing it asks for the password and a code again), `__Host-` session cookie (HttpOnly, Secure, SameSite=Strict, 8 h, 2 h idle), CSRF token header plus Origin check, login rate limiting and account lock-out, roles (super admin / manager / viewer), audit log of every change to connectors, secrets, content, settings and users.
 - Secrets: AES-256-GCM at rest, bound to connector and secret name, write-only in the UI, masked in every log and test response.
 - Universal connector: HTTPS only, standard ports, no credentials or IP literals in URLs, private/loopback/link-local/internal ranges blocked (also after DNS resolution and on every redirect), response size cap, timeouts, template and mapping validation, XML DOCTYPE/entity rejection, deep-link host allow-list.
 - Public API: input validation (zod), per-IP rate limiting, request body limits, security headers and CSP.

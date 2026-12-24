@@ -5,6 +5,7 @@ import { advanceBooking, bookingHousekeeping, publicReason } from '../src/bookin
 import { MemoryCache, type AppContext, type Env } from '../src/platform';
 import { NodeDb } from '../dev/node-db';
 import { createBookingMock } from '../dev/mock-booking';
+import { pdfText } from './pdf-text';
 
 const SITE = 'https://gracelink.example';
 const mails: any[] = [];
@@ -157,6 +158,12 @@ describe('booking a tour', () => {
     expect(mails[0]).toMatchObject({ to: 'zoe.khan@example.com', subject: `Your booking ${b.ref} is confirmed` });
     expect(mails[0].text).toMatch(/Total paid: 85\.00 GBP.*tour partner/);
     expect(mails[0].text).not.toMatch(/viator|airline|flight/i);
+
+    const r2 = await app.request('/api/booking/pdf', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'cf-connecting-ip': '198.51.100.9' }, body: new URLSearchParams({ ref: b.ref, email: 'zoe.khan@example.com' }).toString() });
+    expect(r2.status).toBe(200);
+    const paper = await pdfText(await r2.arrayBuffer());
+    expect(paper.text).toContain('This is not your ticket');
+    expect(paper.text + paper.title).not.toMatch(/viator|airline|flight/i);
   });
 
   it('sends the operator what it asked, and nothing the page made up', async () => {

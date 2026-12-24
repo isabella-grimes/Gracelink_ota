@@ -100,7 +100,8 @@ If that Caddy itself runs in Docker, `127.0.0.1` means its own container. In tha
 `setup.sh` prints a one-time setup token; it is also `SETUP_TOKEN` in `.env`.
 1. Open `https://<your domain>/admin/`.
 2. Enter the token, your email and a password to create the super admin.
-3. Continue with "First configuration in the admin panel" in the main README.
+3. Open **My account** at the bottom of the menu and set up your authenticator app (two-step login).
+4. Continue with "First configuration in the admin panel" in the main README.
 
 Add `--test` to `setup.sh` for a test server: every page then gets `noindex`, and `robots.txt` blocks search engines.
 
@@ -112,7 +113,7 @@ Everything is done in the admin panel, with no code and no redeploy. Keys are st
 | --- | --- | --- |
 | Flights you sell and ticket yourself | **Booking suppliers → Duffel** | An access token starting `duffel_test_` books test flights only |
 | Hotels and flights you sell yourself through LiteAPI | **Booking suppliers → LiteAPI** | A key starting `sand_` uses the sandbox; one key covers both |
-| Card payments for those bookings | **Payments** (super admin) | Stripe **test** keys (`sk_test_…`). In Stripe → Developers → Webhooks, add `https://<your domain>/api/payments/stripe/webhook` with the 4 events listed on the Payments page |
+| Card payments for those bookings | **Payments** (super admin) | Stripe **test** keys (`sk_test_…`). In Stripe → Developers → Webhooks, add `https://<your domain>/api/payments/stripe/webhook` with the events listed on the Payments page |
 | Any flight, hotel, car, tour, insurance, eSIM or transfer API (REST, GraphQL, JSON or XML) | **All connectors → + New connector**, or **Hotel APIs** | Choose environment "sandbox" and the partner's sandbox address |
 | Referral partners: LiteAPI, Viator, GetYourGuide | **Partner APIs → Connect** | Your key; LiteAPI and Viator have test keys or a test environment |
 | Travelpayouts widgets and banners | **Content → Official partners** | Paste the code from Travelpayouts, then **Save** and **Rebuild site** |
@@ -135,6 +136,7 @@ Things to know about your server:
 | Status | `docker compose ps` |
 | Logs | `docker compose logs -f` (or `logs -f api`) |
 | Back up the database | `./backup.sh` → `backups/gracelink-<time>.sqlite` (keeps the newest 14) |
+| An admin lost their phone and has no recovery codes | `sudo ./two-step-off.sh name@example.com` (turns two-step login off for that person; they sign in with the password and set it up again) |
 | Restart | `docker compose restart` |
 | Stop | `docker compose down` (data stays; `down -v` would delete it) |
 
