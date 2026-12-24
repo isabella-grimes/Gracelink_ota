@@ -201,7 +201,7 @@ describe('stage 2: a flight partner end to end', () => {
 
   it('starts with the booking suppliers only, and leaves an old Travelpayouts connection out of everything', async () => {
     const list = await call('GET', '/api/admin/connectors');
-    expect(list.json.connectors.map((c: any) => c.id).sort()).toEqual(['duffel_main', 'liteapi_flights_main', 'liteapi_hotels_main']);
+    expect(list.json.connectors.map((c: any) => c.id).sort()).toEqual(['duffel_main', 'liteapi_flights_main', 'liteapi_hotels_main', 'viator_main']);
     // as a site that used the old built-in connection has it in its database
     await db.run("INSERT INTO connectors(id,kind,builtin,name,category,enabled,priority,definition,version,postback_token,created_at,updated_at) VALUES('tp_main','builtin','travelpayouts','Aviasales','flights',1,60,'{}',1,'tok',1,1)");
     await db.run("INSERT INTO clicks(id,connector_id,category,sub_id,status,created_at) VALUES('old1','tp_main','flights','glold','redirected',?)", Date.now());

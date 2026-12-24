@@ -12,11 +12,13 @@ interface Props {
   path: string;
   solidHeader?: boolean;
   noindex?: boolean;
+  /** pages that show a tour (its own page, the booking page): the `tp.` texts go to the browser as well */
+  tour?: boolean;
   /** the footer is the shore of the sea above it (home page, components/Coast.astro) */
   shore?: boolean;
   jsonLd?: Record<string, unknown> | Record<string, unknown>[];
 }
-const { locale, title, description, path, solidHeader = false, noindex = false, shore = false, jsonLd } = Astro.props;
+const { locale, title, description, path, solidHeader = false, noindex = false, shore = false, tour = false, jsonLd } = Astro.props;
 const content = await getContent();
 const overrides = content.translations?.[locale] || {};
 const t = makeT(locale, overrides);
@@ -27,7 +29,7 @@ const canonical = SITE + localePath(locale, path);
 const contacts = content.contacts;
 const dir = locale === 'ar' ? 'rtl' : 'ltr';
 const other: Locale = locale === 'ar' ? 'en' : 'ar';
-const clientDict = { ...DICTS[locale], ...overrides };
+const clientDict = Object.fromEntries(Object.entries({ ...DICTS[locale], ...overrides }).filter(([k]) => tour || !k.startsWith('tp.')));
 const apiBase = import.meta.env.PUBLIC_API_BASE || '/api';
 const org = {
   '@context': 'https://schema.org', '@type': 'TravelAgency', name: contacts.brand, url: SITE,

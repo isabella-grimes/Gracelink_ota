@@ -157,7 +157,7 @@ export default function Partners({ user, open }: { user: User; open?: string }) 
             </div>
             <div class="card option">
               <strong>Selling it yourself</strong>
-              <p class="small">Duffel (flights) and LiteAPI (flights and hotels) are booking suppliers: you sell and the customer pays you, instead of being sent to a partner.</p>
+              <p class="small">Duffel (flights), LiteAPI (flights and hotels) and Viator (tours, with its booking access) are booking suppliers: customers book and pay on your site instead of being sent to a partner.</p>
               <a class="b" href="#/suppliers">Booking suppliers</a>
             </div>
           </div>

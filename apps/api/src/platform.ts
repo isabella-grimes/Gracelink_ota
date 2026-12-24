@@ -69,6 +69,7 @@ export interface Env {
   DEV_DUFFEL_BASE?: string;
   /** local development only: send LiteAPI calls (both hosts) to a mock server */
   DEV_LITEAPI_BASE?: string;
+  DEV_VIATOR_BASE?: string;
   /** local development only: send Stripe calls to a mock server */
   DEV_STRIPE_BASE?: string;
   /** optional Cloudflare Email Service binding for booking confirmations (send_email) */

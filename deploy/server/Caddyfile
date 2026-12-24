@@ -47,7 +47,14 @@
 			X-Frame-Options SAMEORIGIN
 			Content-Security-Policy "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms; default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https:; style-src 'unsafe-inline' https:; font-src data: https:; img-src data: blob: https:; media-src https:; connect-src https:; frame-src https:; form-action https:; base-uri 'none'; frame-ancestors 'self'"
 		}
-		@public not path /admin /admin/* /partner-widget /partner-widget/*
+		# the tour partner's card form, with its fraud check, may only load on the page where a tour is paid
+		@tour path /tour /tour/* /ar/tour /ar/tour/*
+		header @tour {
+			X-Robots-Tag noindex
+			X-Frame-Options SAMEORIGIN
+			Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' https://checkout-assets.payments.tamg.cloud https://prod.accdab.net https://test.accdab.net https://www.cdn-net.com https://six.cdn-net.com https://staging.cdn-net.com https://beacon.riskified.com https://js.stripe.com https://*.js.stripe.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https:; frame-src 'self' https:; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+		}
+		@public not path /admin /admin/* /partner-widget /partner-widget/* /tour /tour/* /ar/tour /ar/tour/*
 		header @public {
 			X-Frame-Options SAMEORIGIN
 			Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' https://js.stripe.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https:; frame-src 'self' https:; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"

@@ -6,14 +6,14 @@
 import { Hono, type Context, type Next } from 'hono';
 import { z } from 'zod';
 import {
-  fromMinor, journalCsv, profitAndLoss, renderInvoiceHtml, SellSetupSchema, SUPPLIER_CATALOG, toMinor, trialBalance, vatReport,
+  fromMinor, isPrivateAnswer, journalCsv, profitAndLoss, renderInvoiceHtml, SellSetupSchema, SUPPLIER_CATALOG, toMinor, trialBalance, vatReport,
   type Account, type JournalEntry, type LedgerLine,
 } from '@gracelink/core';
 import type { AppContext } from './platform';
 import { deleteAppSecret, setAppSecret } from './app-secrets';
 import {
   advanceBooking, attachOrderAndCapture, bookingEvent, CheckoutError, completeHosted, confirmSupplierCancel, getBooking, loadInvoiceDoc, postJournal, quoteSupplierCancel,
-  refundCustomer, resolveWithSupplier, refundedSoFar, releaseAuthorization, sendBookingEmail, syncSupplierOrder, type BookingRow,
+  refundCustomer, resolveWithSupplier, refundedSoFar, releaseAuthorization, sendBookingEmail, syncSupplierOrder, type BookingRow, type StoredTour,
 } from './booking';
 import { loadOwnBooking } from './search';
 import { bookingDisputes, moneyAlerts } from './disputes';
@@ -121,7 +121,7 @@ salesRoutes.put('/selling', role('manager'), async (c) => {
   const ids = p.data.markupRules.map((r) => r.id);
   if (new Set(ids).size !== ids.length) return c.json({ error: 'Pricing rule ids must be unique' }, 400);
   if (p.data.vat.treatment !== 'none' && p.data.vat.showOnInvoice && !p.data.company.vatNumber.trim()) return c.json({ error: 'Add the company VAT registration number before showing VAT on invoices' }, 400);
-  if (p.data.enabled && !(await stripeStatus(app)).ready && !(await supplierTakesCards(app))) return c.json({ error: 'Set up card payments (Admin → Payments), or let customers pay LiteAPI (Booking suppliers → LiteAPI), before switching online booking on' }, 400);
+  if (p.data.enabled && !(await stripeStatus(app)).ready && !(await supplierTakesCards(app))) return c.json({ error: 'Set up card payments (Admin → Payments), or let customers pay the supplier (Booking suppliers → LiteAPI or Viator), before switching online booking on' }, 400);
   await saveSellSetup(app.db, p.data);
   await audit(app.db, c.get('user'), 'selling.updated', 'settings', 'selling', { enabled: p.data.enabled, rules: p.data.markupRules.length, vat: p.data.vat.treatment }, null);
   return c.json({ setup: p.data });
@@ -155,9 +155,17 @@ async function bookingDetail(app: AppContext, b: BookingRow, role: Role) {
     bookingDisputes(app, b.id),
   ]);
   let passengers: unknown[] = [];
+  let tour: unknown = null;
   if (b.passengers_enc) {
     try {
-      const list = JSON.parse(await decryptSecret(b.passengers_enc, app.env.ENCRYPTION_KEY, `booking:${b.id}`)) as any[];
+      const stored = JSON.parse(await decryptSecret(b.passengers_enc, app.env.ENCRYPTION_KEY, `booking:${b.id}`)) as any[] | StoredTour;
+      const list = Array.isArray(stored) ? stored : [];
+      if (!Array.isArray(stored)) {
+        passengers = [{ type: 'booker', name: `${stored.booker.given_name} ${stored.booker.family_name}` }];
+        // passport, birth date, height and weight went to the tour operator; nobody here needs to read them
+        const readable = (stored.answers ?? []).filter((a) => !isPrivateAnswer(a.question) && a.question !== 'AGEBAND');
+        tour = { pax: stored.pax, language: stored.language ?? null, pickup: stored.pickup ?? null, ...(RANK[role] >= RANK.manager ? { answers: readable, hidden_answers: (stored.answers ?? []).filter((a) => isPrivateAnswer(a.question)).length } : {}) };
+      } else
       // passport numbers are only ever shown masked; viewers see names only
       passengers = list.map((p) => ({
         type: p.type, name: `${String(p.title || '').toUpperCase()} ${p.given_name} ${p.family_name}`,
@@ -168,7 +176,7 @@ async function bookingDetail(app: AppContext, b: BookingRow, role: Role) {
   const { passengers_enc: _p, access_hash: _a, pay_session: _s, ...rest } = b;
   return {
     ...rest, offer: JSON.parse(b.offer), tickets: b.tickets ? JSON.parse(b.tickets) : [], conditions: b.conditions ? JSON.parse(b.conditions) : [],
-    passengers, pii_erased: !!b.pii_purged_at, events, payments, invoices, journal, disputes, refunded_minor: await refundedSoFar(app, b.id),
+    voucher: b.voucher ? JSON.parse(b.voucher) : null, passengers, tour, pii_erased: !!b.pii_purged_at, events, payments, invoices, journal, disputes, refunded_minor: await refundedSoFar(app, b.id),
   };
 }
 

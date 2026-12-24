@@ -1,5 +1,5 @@
 /**
- * Booking suppliers shown in Admin → Suppliers. Duffel and LiteAPI have built-in adapters; the
+ * Booking suppliers shown in Admin → Suppliers. Duffel, LiteAPI and Viator have built-in adapters; the
  * others need a commercial agreement first, and their API details come with that agreement, so
  * no endpoints are assumed here. CONFIGURATION POINT: add an adapter once access is granted.
  */
@@ -31,6 +31,16 @@ export const SUPPLIER_CATALOG: SupplierInfo[] = [
       'For live flights: flights activated on your LiteAPI account.',
     ],
     docs: 'https://docs.nuitee.com',
+  },
+  {
+    id: 'viator', name: 'Viator', status: 'built_in', products: 'Tours and activities',
+    summary: 'Travellers choose the date, answer the operator\'s questions and pay on your site. Viator takes the card in its own form, sends the ticket and handles refunds; you earn the commission.',
+    needs: [
+      'A Viator partner account with "Full Access + Booking Affiliate" access. Viator reviews each partner before it gives this access; Basic Access can only link to viator.com (Partner APIs).',
+      'The sandbox key first. Viator then checks your site (certification) before the live key may be used.',
+      'A yearly PCI self-assessment (SAQ A) sent to Viator, because its card form sits on your page.',
+    ],
+    docs: 'https://docs.viator.com/partner-api/technical/',
   },
   {
     id: 'amadeus', name: 'Amadeus (Enterprise)', status: 'contract_required', products: 'Flights, hotels, cars',

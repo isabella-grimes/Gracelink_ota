@@ -1,7 +1,7 @@
 # GraceLink Travel & Tourism: online travel agency and metasearch
 
 GraceLink Travel is two things on one site, run by Grace Link Travel & Tourism Company Ltd. (UK):
-- **An online travel agency.** Customers book and pay for flights and hotels on gracelinktravel.com. GraceLink orders the tickets and rooms from a booking supplier (Duffel for flights and LiteAPI for flights and hotels are built in; Amadeus and Sabre slot in once their contracts exist), takes the payment by card through Stripe, issues the invoice, and keeps the books.
+- **An online travel agency.** Customers book and pay for flights, hotels and tours on gracelinktravel.com. GraceLink orders them from a booking supplier (Duffel for flights, LiteAPI for flights and hotels and Viator for tours are built in; Amadeus and Sabre slot in once their contracts exist), takes the payment by card through Stripe, issues the invoice, and keeps the books.
 - **A metasearch site.** Results from affiliate partners are shown next to GraceLink's own fares; the traveller is redirected to the partner to book, and GraceLink earns commission. Partners are connected from the admin panel without code changes or redeploys. Travelpayouts widgets have their own place, the **Our official partners** section on the home page.
 
 The admin panel has sales reports, bookings with staff actions, invoices and credit notes, double-entry accounting with VAT and profit-and-loss reports, pricing rules, and everything for partners and site content.
@@ -11,7 +11,7 @@ apps/web       Public site (Astro, static) + admin panel (Preact SPA at /admin) 
 apps/api       Backend (Hono on a Cloudflare Worker) + D1 database          → Cloudflare Workers
 packages/core  Shared engine: normalized schema, templates, JSONPath/XPath mapping,
                SSRF-safe HTTP, auth (API key/Bearer/Basic/OAuth2/HMAC), generic connector,
-               Duffel and LiteAPI adapters, merge/de-dupe/sort,
+               Duffel, LiteAPI and Viator adapters, merge/de-dupe/sort,
                booking domain (pricing, money, invoices, double-entry accounting, Stripe)
 examples/      Connector export files used in the guide below
 ```
@@ -27,7 +27,7 @@ Browser ──► Cloudflare Pages (static pages + /admin)
                                                                               │      bookings, payments, invoices, ledger)
                                                                               ├─ Cache API (search + provider caches)
                                                                               ├─ partner APIs (parallel, rate-limited, time-boxed)
-                                                                              ├─ Duffel, LiteAPI (prices, orders, cancellations)
+                                                                              ├─ Duffel, LiteAPI, Viator (prices, orders, cancellations)
                                                                               ├─ Stripe (checkout, capture, refunds) ◄── webhook
                                                                               └─ Cloudflare Email Service (booking confirmations)
 ```
@@ -55,7 +55,7 @@ npm run mock --workspace apps/api   # optional: fake hotel partner on :8790 (nee
 #   it also mocks Tamreer (Muqeem visa checks): set DEV_TAMREER_BASE=http://localhost:8790 in apps/api/.dev.vars, then use App ID TestApp1 / App Key test-app-key-123
 ```
 
-To try direct booking without real Duffel, LiteAPI or Stripe accounts, set `DEV_ALLOW_PRIVATE_NETWORK=true` and `DEV_BOOKING_MOCK=true` in `apps/api/.dev.vars`. The dev API then serves a fake Duffel, LiteAPI and Stripe under `/__mock`. In the admin panel, save the Duffel token `duffel_test_localmock` (Booking suppliers → Duffel), the LiteAPI key `sand_localmock` (Booking suppliers → LiteAPI) and the Stripe secret key `sk_test_localmock1234` (set `DEV_MOCK_LITEAPI_KEY=prod_localmock` to act like a live LiteAPI key) with any webhook secret of the form `whsec_` plus 10 characters (Payments). Then switch on online booking under Selling & pricing. The fake Stripe page has a "Pay" button that confirms at once. The mock only runs when `ENVIRONMENT=development`.
+To try direct booking without real Duffel, LiteAPI, Viator or Stripe accounts, set `DEV_ALLOW_PRIVATE_NETWORK=true` and `DEV_BOOKING_MOCK=true` in `apps/api/.dev.vars`. The dev API then serves a fake Duffel, LiteAPI, Viator and Stripe under `/__mock`. In the admin panel, save the Duffel token `duffel_test_localmock` (Booking suppliers → Duffel), the LiteAPI key `sand_localmock` (Booking suppliers → LiteAPI), the Viator key `viator-localmock-0001` (Booking suppliers → Viator; its card form comes from Viator's own server and refuses the fake booking, so the last step only works in the automated tests) and the Stripe secret key `sk_test_localmock1234` (set `DEV_MOCK_LITEAPI_KEY=prod_localmock` to act like a live LiteAPI key) with any webhook secret of the form `whsec_` plus 10 characters (Payments). Then switch on online booking under Selling & pricing. The fake Stripe page has a "Pay" button that confirms at once. The mock only runs when `ENVIRONMENT=development`.
 
 Open http://localhost:4321/admin/, enter the `SETUP_TOKEN` from `.dev.vars`, and create the super admin.
 
@@ -251,7 +251,7 @@ Updating an existing deployment: run `npm run db:migrate:remote` in `apps/api` b
 
 ## Direct selling (own OTA)
 
-GraceLink sells flights and hotels itself: the customer pays GraceLink, GraceLink buys the ticket or room from a booking supplier and keeps the difference as its margin.
+GraceLink sells flights and hotels itself: the customer pays GraceLink, GraceLink buys the ticket or room from a booking supplier and keeps the difference as its margin. Tours work differently: the customer books on GraceLink's site but pays Viator, and GraceLink earns a commission (see [Viator as a booking supplier](#viator-as-a-booking-supplier)).
 
 ### How a booking goes
 
@@ -280,8 +280,9 @@ Each booking moves through these statuses, each move checked against the current
 
 ### Setting it up
 
-1. **A booking supplier**, one or both:
+1. **A booking supplier**, one or more:
    - **LiteAPI (flights and hotels):** see [LiteAPI as a booking supplier](#liteapi-as-a-booking-supplier).
+   - **Viator (tours):** see [Viator as a booking supplier](#viator-as-a-booking-supplier).
    - **Duffel (flights): Booking suppliers → Duffel → Open connector.** Save an access token from the Duffel dashboard (Developers → Access tokens). A `duffel_test_` token books test flights only; use it until the whole flow works. Run **Test request**, then switch it on. For real tickets you need a live token and enough money in your Duffel balance.
 2. **Payments.** Super admins save the Stripe **secret key** and **webhook signing secret**. Use a limited key (`rk_…`) with only these permissions: Checkout Sessions: Write, PaymentIntents: Write, Charges and Refunds: Write, Balance: Read. In the Stripe dashboard (Developers → Webhooks), add the endpoint shown on that page, `https://gracelinktravel.com/api/payments/stripe/webhook`, with these events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.expired`, `refund.created`, `refund.updated`, `refund.failed`, `charge.dispute.created`, `charge.dispute.updated`, `charge.dispute.closed`. **Test Stripe** checks the key and names any missing permission.
 3. **Selling & pricing → Company.** Legal name, address, company number and VAT number as they should appear on invoices. Default: Grace Link Travel & Tourism Company Ltd., base currency GBP.
@@ -290,7 +291,7 @@ Each booking moves through these statuses, each move checked against the current
 6. **Invoices.** Invoice and credit-note prefixes (numbers run without gaps: `GLT-2026-000001`), footer, terms, the terms link shown at checkout, how long passport details are kept after the trip (default 90 days), and the currencies customers can pay in.
 7. **Selling & pricing → Online booking: on.** The checklist above the switch shows anything still missing.
 
-   **Payment logos.** While online booking is on, the footer shows what customers can pay with: Visa, Mastercard, Apple Pay and Google Pay through Stripe, or only Visa and Mastercard when customers pay LiteAPI. They come and go by themselves, without rebuilding the site (`/api/pay-logos`). If you switch Apple Pay or Google Pay off in the Stripe dashboard, take it out of that list in `apps/api/src/routes-public.ts` too.
+   **Payment logos.** While online booking is on, the footer shows what customers can pay with: Visa, Mastercard, Apple Pay and Google Pay through Stripe, or only Visa and Mastercard when customers pay only LiteAPI or Viator. They come and go by themselves, without rebuilding the site (`/api/pay-logos`). If you switch Apple Pay or Google Pay off in the Stripe dashboard, take it out of that list in `apps/api/src/routes-public.ts` too.
 
 ### Running the business in the admin panel
 
@@ -330,6 +331,29 @@ Good to know:
 - **Flight payment mode:** leave it on *Automatic* unless LiteAPI support says your account needs another setting.
 - **Not covered yet:** hotel searches with children (LiteAPI needs their ages) and multi-city flights. LiteAPI does not list e-ticket numbers, so the airline reference is shown instead.
 - This is separate from the [LiteAPI hotels](#liteapi-hotels) partner connection, which sends travellers to LiteAPI's own booking site. Switch on one of the two for hotels, otherwise the same hotel can appear twice.
+
+### Viator as a booking supplier
+
+Tours, activities and attraction tickets, booked and paid without leaving gracelinktravel.com. Viator (a Tripadvisor company) takes the card in its own form, sends the ticket by email, looks after the customer and pays refunds. GraceLink earns the commission. No Stripe account of your own is needed for this.
+
+**What the customer does:** searches tours → **See dates and book** → reads the tour page → picks a date and travellers, then a time → answers the operator's questions (names, pickup, flight number, weight and so on, only what that tour needs) → pays → gets the ticket. Some operators confirm by hand: the booking then waits for up to 72 hours and finishes by itself.
+
+**Setting it up**
+1. Ask Viator for **Full Access + Booking Affiliate**: write to affiliateapi@tripadvisor.com or your account manager. A normal affiliate account (Basic Access) cannot book. Say that you use their iframe payment form (`VIATOR_FORM`) and give your website address.
+2. **Booking suppliers → Viator → Open connector.** Save the **sandbox** key, press **Health check** and **Test request**, then switch it on. Online booking must be on under **Selling & pricing**. While the sandbox is on, visitors see test tours, so test on a test site or switch it off afterwards.
+3. Make one sandbox booking with a [Stripe test card](https://docs.stripe.com/testing) and cancel it under **Bookings**. Viator asks for both.
+4. Pass [Viator's certification](https://partnerresources.viator.com/travel-commerce/certification/): a back-end and a front-end form, sent to their API team. They also ask for a yearly PCI self-assessment (**SAQ A** with its attestation) from your company.
+5. Save the **live** key, choose **Live**, press **Save**, and make one low-cost real booking first.
+6. Switch off the affiliate Viator connection under **Partner APIs**, so the same tour is not offered in two ways.
+
+**Good to know**
+- **Prices** are Viator's; your markup is not added. Customers pay in GBP, USD or EUR. Visitors with another currency, such as SAR, see converted prices and are charged in the fallback currency; the tour page says so.
+- **The books** show the commission Viator states as *Commission receivable* until you record its payout. If Viator states none, nothing is posted. No GraceLink invoice is issued, because Viator is the seller on the card statement.
+- **Viator's name** may not appear on your site, except on tickets and reviews. The site therefore says "our tour partner". Keep it that way in your own texts, and do not put it in the seller name.
+- **Unclear outcome** (for example a timeout after paying): the booking is never sent twice. GraceLink asks Viator what happened, and after a while the booking goes to **Needs attention**.
+- **Cancelling:** under **Bookings**, "Get cancellation quote" shows what the customer gets back; Viator refunds the card. After the tour date only Viator's support can cancel.
+- **Private answers** (passport, date of birth, weight) are encrypted, never shown to staff, and erased with the other passenger details.
+- **Not included:** Arabic texts (Viator gives affiliates English only), pickup places that Viator lists without a name (tours that need one of those cannot be booked here), and Apple Pay or Google Pay (Viator's second payment option).
 
 ### Customers (CRM)
 
@@ -379,6 +403,7 @@ Passenger details are encrypted in the database. Managers see birth dates and th
 Every booking supplier implements one interface (`BookingSupplier` in `packages/core/src/booking/supplier.ts`): get and re-price an offer, create an order, read an order, quote a cancellation and confirm it. The checkout, payments, invoices and accounting work the same for every supplier.
 - **Duffel:** flights, built in.
 - **LiteAPI:** flights and hotels, built in.
+- **Viator:** tours, built in. The customer pays Viator.
 - **Amadeus:** Amadeus closed its Self-Service APIs in July 2026; booking needs an Amadeus Enterprise agreement, which comes with its own API access and documentation.
 - **Sabre:** needs a Sabre agency agreement and a Pseudo City Code (PCC).
 
@@ -645,7 +670,7 @@ Mapping: `min` and `max` pick the lowest or highest of several values; `{{path}}
 - Secrets: AES-256-GCM at rest, bound to connector and secret name, write-only in the UI, masked in every log and test response.
 - Universal connector: HTTPS only, standard ports, no credentials or IP literals in URLs, private/loopback/link-local/internal ranges blocked (also after DNS resolution and on every redirect), response size cap, timeouts, template and mapping validation, XML DOCTYPE/entity rejection, deep-link host allow-list.
 - Public API: input validation (zod), per-IP rate limiting, request body limits, security headers and CSP.
-- Payments: card details go straight to Stripe (its own page, or its frame on the checkout when LiteAPI takes the card) and never reach GraceLink. When LiteAPI takes the card, a booking only goes through if LiteAPI itself confirms that payment. The card is held first and charged only after the ticket is issued. Stripe webhooks are checked by signature (5-minute window) and each event is handled once. Every Stripe call that creates a payment page, charges, releases or refunds carries an idempotency key, so a retry cannot charge or refund twice.
+- Payments: card details go straight to Stripe (its own page, or its frame on the checkout when LiteAPI takes the card) or, for tours, to Viator's own card form, and never reach GraceLink. The scripts of Viator's form may only load on the tour pages (`/tour/`, `/ar/tour/`). When LiteAPI takes the card, a booking only goes through if LiteAPI itself confirms that payment. The card is held first and charged only after the ticket is issued. Stripe webhooks are checked by signature (5-minute window) and each event is handled once. Every Stripe call that creates a payment page, charges, releases or refunds carries an idempotency key, so a retry cannot charge or refund twice.
 - Bookings: prices are always re-checked with the supplier on the server; the browser never sets a price. Each status change is a compare-and-set, so two processes cannot both act on one booking. An unclear supplier outcome stops for a person rather than ordering twice. A cancellation quote is checked to belong to the booking's own airline order before it is confirmed.
 - Customer data: passenger details encrypted (AES-256-GCM, bound to the booking), passport numbers masked for staff and erased after the retention period. Customers see a booking only with its reference and their email or the token kept in their browser, and failed lookups are rate-limited and look the same whether the reference exists or not.
 - Accounting: amounts in whole pence (no rounding drift), each automatic journal entry posted once only, manual entries must balance, invoice numbers without gaps. CSV exports guard against spreadsheet formulas.

@@ -1,6 +1,6 @@
 /** Public checkout for directly sold offers, the customer's booking page, and the Stripe webhook. */
 import { Hono } from 'hono';
-import { renderInvoiceHtml, verifyStripeSignature } from '@gracelink/core';
+import { renderInvoiceHtml, verifyStripeSignature, VIATOR_PAYMENT_TOKEN } from '@gracelink/core';
 import { z } from 'zod';
 import type { AppContext } from './platform';
 import { getAppSecret } from './app-secrets';
@@ -12,6 +12,7 @@ import { now } from './repo';
 import { rateLimitAllow } from './search';
 import { hashIp } from './security';
 import { STRIPE_SECRETS } from './stripe';
+import { pageOrigin, startTourCheckout, TourAskInput, TourBookInput, tourAvailability, tourPage } from './tours';
 import { clientIp, logVisit } from './visitor';
 
 type HEnv = { Variables: { app: AppContext } };
@@ -57,6 +58,40 @@ checkoutRoutes.post('/checkout/book', async (c) => {
   } catch (e) { return fail(c, e); }
 });
 
+// ---------------- tours: details, live prices, hold ----------------
+
+checkoutRoutes.get('/checkout/tour', async (c) => {
+  const app = c.get('app');
+  if (!(await limit(app, c, 'quote', 30))) return c.json({ error: 'Too many requests, please wait a minute.' }, 429);
+  const p = ids.safeParse({ s: c.req.query('s'), o: c.req.query('o') });
+  if (!p.success) return c.json({ error: 'Invalid link' }, 400);
+  c.header('cache-control', 'no-store');
+  try { return c.json(await tourPage(app, p.data.s, p.data.o)); } catch (e) { return fail(c, e); }
+});
+
+checkoutRoutes.post('/checkout/tour/availability', async (c) => {
+  const app = c.get('app');
+  if (!(await limit(app, c, 'quote', 30))) return c.json({ error: 'Too many requests, please wait a minute.' }, 429);
+  const p = TourAskInput.safeParse(await c.req.json().catch(() => null));
+  if (!p.success) return c.json({ error: 'Please check the date and the travellers', code: 'invalid' }, 400);
+  c.header('cache-control', 'no-store');
+  try { return c.json(await tourAvailability(app, p.data)); } catch (e) { return fail(c, e); }
+});
+
+/** Date, travellers, answers → held for this customer, with the supplier's card form ready. */
+checkoutRoutes.post('/checkout/tour/book', async (c) => {
+  const app = c.get('app');
+  if (!(await limit(app, c, 'book', 10))) return c.json({ error: 'Too many attempts, please wait a minute.' }, 429);
+  const p = TourBookInput.safeParse(await c.req.json().catch(() => null));
+  if (!p.success) return c.json({ error: 'Please check the form', code: 'invalid', issues: p.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })) }, 400);
+  c.header('cache-control', 'no-store');
+  try {
+    const r = await startTourCheckout(app, p.data, pageOrigin(app, c.req.header('origin')));
+    logVisit(app, c, { kind: 'checkout', path: '/tour/', detail: r.ref, locale: p.data.locale });
+    return c.json(r);
+  } catch (e) { return fail(c, e); }
+});
+
 const Lookup = z.object({
   ref: z.string().trim().toUpperCase().regex(/^GL[A-Z0-9]{8}$/),
   token: z.string().max(80).optional(),
@@ -68,12 +103,14 @@ checkoutRoutes.post('/checkout/complete', async (c) => {
   const app = c.get('app');
   if (!(await limit(app, c, 'book', 10))) return c.json({ error: 'Too many attempts, please wait a minute.' }, 429);
   c.header('cache-control', 'no-store');
-  const p = z.object({ ref: Lookup.shape.ref, token: z.string().min(10).max(80) }).safeParse(await c.req.json().catch(() => null));
+  // payment_token: what a tour's card form hands over. It is passed on to the supplier once and never stored.
+  const p = z.object({ ref: Lookup.shape.ref, token: z.string().min(10).max(80), payment_token: z.string().regex(VIATOR_PAYMENT_TOKEN).optional() }).safeParse(await c.req.json().catch(() => null));
   const b = p.success ? await getBookingByRef(app, p.data.ref) : null;
   // the token only: knowing the email address is not enough to act on a booking
   if (!p.success || !b || !(await checkAccess(app, b, p.data.token))) return c.json({ error: 'We could not find a booking with these details.' }, 404);
   if (b.pay_mode !== 'supplier') return c.json({ error: 'This booking is not paid this way' }, 400);
-  const work = completeHosted(app, b);
+  if (b.category === 'tours' && b.status === 'awaiting_payment' && !p.data.payment_token) return c.json({ error: 'Please enter your card details again.', code: 'card' }, 400);
+  const work = completeHosted(app, b, 'customer', p.data.payment_token);
   app.defer(work.catch(() => undefined)); // goes on when the customer closes the page
   try { return c.json({ booking: await publicBooking(app, await work) }); } catch (e) { return fail(c, e); }
 });
@@ -94,7 +131,7 @@ checkoutRoutes.post('/booking/lookup', async (c) => {
   let b = await getBookingByRef(app, p.data.ref);
   if (!b || !(await checkAccess(app, b, p.data.token, p.data.email))) return notFound();
   // the customer is back from paying: move the booking on now rather than waiting for the webhook
-  if (((b.status === 'awaiting_payment' || b.status === 'authorized') && now() - b.updated_at > 10_000) || (b.status === 'booking' && b.supplier_order_id && now() - b.updated_at > 20_000)) {
+  if (((b.status === 'awaiting_payment' || b.status === 'authorized') && now() - b.updated_at > 10_000) || (b.status === 'booking' && b.supplier_order_id && now() - b.updated_at > 20_000 && now() >= (b.next_check_at ?? 0))) {
     try { b = (await advanceBooking(app, b.id, 'customer')) ?? b; } catch (e) { console.error('advance on lookup failed', e); }
   }
   c.header('cache-control', 'no-store');

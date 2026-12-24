@@ -81,8 +81,8 @@ export function Selling({ tab, user }: { tab?: string; user: User }) {
   const save = (next = s) => a.run(async () => { const r = await put('/selling', next); setD({ ...d, setup: r.setup }); setS(r.setup); setSaved('Saved.'); });
   const supplierReady = d.suppliers.some((x: any) => x.connectors.some((c: any) => c.enabled));
   const checks = [
-    { ok: d.stripe.ready || d.supplierPay, label: d.stripe.ready || !d.supplierPay ? 'Card payments set up' : 'Card payments set up (customers pay LiteAPI)', href: '#/payments', fix: 'Add your Stripe keys, or let customers pay LiteAPI (Booking suppliers → LiteAPI)' },
-    { ok: supplierReady, label: 'A booking supplier is connected and enabled', href: '#/suppliers', fix: 'Connect Duffel or LiteAPI' },
+    { ok: d.stripe.ready || d.supplierPay, label: d.stripe.ready || !d.supplierPay ? 'Card payments set up' : 'Card payments set up (customers pay the supplier)', href: '#/payments', fix: 'Add your Stripe keys, or let customers pay the supplier (Booking suppliers → LiteAPI or Viator)' },
+    { ok: supplierReady, label: 'A booking supplier is connected and enabled', href: '#/suppliers', fix: 'Connect Duffel, LiteAPI or Viator' },
     { ok: !!s.company.address.trim(), label: 'Company address for invoices', href: '#/selling/company', fix: 'Add it' },
     { ok: s.vat.treatment === 'none' || !!s.company.vatNumber.trim(), label: 'VAT number (needed when VAT applies)', href: '#/selling/company', fix: 'Add it' },
   ];
@@ -93,7 +93,7 @@ export function Selling({ tab, user }: { tab?: string; user: User }) {
   return (
     <div>
       <header class="ph">
-        <div><h1>Selling &amp; pricing</h1><p class="muted">Sell flights and hotels directly on gracelinktravel.com: travellers pay GraceLink by card, GraceLink books and pays the supplier.</p></div>
+        <div><h1>Selling &amp; pricing</h1><p class="muted">Sell flights, hotels and tours directly on gracelinktravel.com: travellers pay GraceLink by card, and GraceLink books and pays the supplier. Where the supplier takes the card (LiteAPI if you choose so, Viator always), you earn a commission instead.</p></div>
         <div class="row">{s.enabled ? <Badge tone="ok">Online booking on</Badge> : <Badge>Online booking off</Badge>}{d.stripe.mode === 'test' && <Badge tone="warn">Stripe test mode</Badge>}</div>
       </header>
       <nav class="tabs-a">
@@ -337,7 +337,7 @@ export function Suppliers() {
   useEffect(() => { a.run(async () => setD(await get('/selling'))); }, []);
   return (
     <div>
-      <header class="ph"><div><h1>Booking suppliers</h1><p class="muted">Suppliers GraceLink books flights and hotels through when it sells directly. Referral partners are under Connectors.</p></div></header>
+      <header class="ph"><div><h1>Booking suppliers</h1><p class="muted">Suppliers GraceLink books flights, hotels and tours through when it sells directly. Referral partners are under Connectors.</p></div></header>
       <ErrorBox error={a.error} />
       {d && !d.setup.enabled && <NotSoldNotice d={d} hosted={d.supplierPay} enabled={d.suppliers.some((s: any) => s.connectors.some((c: any) => c.enabled))} what="your suppliers' flights and hotels" />}
       <div class="supplier-grid">

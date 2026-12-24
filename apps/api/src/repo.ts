@@ -3,6 +3,7 @@ import {
   checkDefinition, ConnectorDefinitionSchema, DEFAULT_RATES, GenericConnector, maskValue,
   DuffelAdapter, DUFFEL_API, DUFFEL_DEFAULTS, isBookingSupplier,
   LiteApiFlightsAdapter, LiteApiHotelsAdapter, LITEAPI_API, LITEAPI_BOOK, LITEAPI_FLIGHTS_DEFAULTS, LITEAPI_HOTELS_DEFAULTS, LITEAPI_PAYMENTS, LITEAPI_PUBLISHABLE_KEY,
+  ViatorAdapter, VIATOR_DEFAULTS, VIATOR_LIVE, VIATOR_SANDBOX,
   PostbackSchema, DEFAULT_CONTENT, CONTENT_KEYS, type ContentKey, type ConnectorDefinition, type ProviderAdapter,
 } from '@gracelink/core';
 import { z } from 'zod';
@@ -154,13 +155,28 @@ export const BuiltinLiteApiHotelsSchema = z.object({
   respectSuggestedPrice: z.boolean().default(LITEAPI_HOTELS_DEFAULTS.respectSuggestedPrice),
 });
 
+/** Viator as a booking supplier. The hosts are fixed and chosen by `environment`; the key can never be sent anywhere else. */
+export const BuiltinViatorSchema = z.object({
+  name: z.string().min(2).max(80).default(VIATOR_DEFAULTS.name),
+  sellerName: z.string().min(2).max(60).refine((s) => !/viator/i.test(s), 'Viator does not allow its own name on partner pages').default(VIATOR_DEFAULTS.sellerName),
+  environment: z.enum(['sandbox', 'live']).default(VIATOR_DEFAULTS.environment),
+  fallbackCurrency: z.enum(['GBP', 'USD', 'EUR']).default('GBP'),
+  resultLimit: z.number().int().min(1).max(50).default(VIATOR_DEFAULTS.resultLimit),
+  timeoutMs: z.number().int().min(3000).max(30000).default(VIATOR_DEFAULTS.timeoutMs),
+  cacheSeconds: z.number().int().min(0).max(3600).default(VIATOR_DEFAULTS.cacheSeconds),
+  priority: z.number().int().min(0).max(100).default(VIATOR_DEFAULTS.priority),
+  rateLimit: z.object({ requests: z.number().int().min(1).max(100000), perSeconds: z.number().int().min(1).max(86400) }).default(VIATOR_DEFAULTS.rateLimit),
+  secrets: z.array(z.string()).default(['api_key']),
+});
+
 /** Built-in adapters an admin can add. Amadeus and Sabre join this list once their contracts and API access exist. */
-export const BUILTINS = ['duffel', 'liteapi_flights', 'liteapi_hotels'] as const;
+export const BUILTINS = ['duffel', 'liteapi_flights', 'liteapi_hotels', 'viator'] as const;
 export type BuiltinKind = (typeof BUILTINS)[number];
 /** Category and id prefix of each built-in adapter. */
-export const BUILTIN_INFO: Record<BuiltinKind, { category: 'flights' | 'hotels'; prefix: string }> = {
+export const BUILTIN_INFO: Record<BuiltinKind, { category: 'flights' | 'hotels' | 'tours'; prefix: string }> = {
   duffel: { category: 'flights', prefix: 'df' },
   liteapi_flights: { category: 'flights', prefix: 'laf' }, liteapi_hotels: { category: 'hotels', prefix: 'lah' },
+  viator: { category: 'tours', prefix: 'vi' },
 };
 export const builtinCategory = (builtin: string | null) => BUILTIN_INFO[builtin as BuiltinKind]?.category ?? 'flights';
 
@@ -169,6 +185,7 @@ export function parseConnectorDefinition(row: Pick<ConnectorRow, 'kind' | 'built
   if (row.kind === 'builtin' && row.builtin === 'duffel') return BuiltinDuffelSchema.parse(raw);
   if (row.kind === 'builtin' && row.builtin === 'liteapi_flights') return BuiltinLiteApiFlightsSchema.parse(raw);
   if (row.kind === 'builtin' && row.builtin === 'liteapi_hotels') return BuiltinLiteApiHotelsSchema.parse(raw);
+  if (row.kind === 'builtin' && row.builtin === 'viator') return BuiltinViatorSchema.parse(raw);
   if (row.kind === 'builtin') throw new Error(`Unknown built-in adapter ${row.builtin}`);
   return ConnectorDefinitionSchema.parse(raw) as ConnectorDefinition;
 }
@@ -188,6 +205,10 @@ export function validateConnectorInput(kind: "generic" | "builtin", builtin: str
     if (r.data.paymentMethod === 'TRANSACTION_ID' && !r.data.publishableKey) errs.push('publishableKey: add the Payment SDK key from your LiteAPI dashboard (pk_live_… or pk_test_…), so customers can pay LiteAPI');
     if ('supplierTimeoutSec' in r.data && Number(r.data.supplierTimeoutSec) * 1000 >= r.data.timeoutMs) errs.push('supplierTimeoutSec must be lower than timeoutMs, so LiteAPI answers with the hotels it has before GraceLink gives up');
     return { ok: errs.length === 0, errors: errs, definition: r.data };
+  }
+  if (kind === 'builtin' && builtin === 'viator') {
+    const r = BuiltinViatorSchema.safeParse(input);
+    return r.success ? { ok: true, errors: [], definition: r.data } : { ok: false, errors: r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`) };
   }
   if (kind === 'builtin') return { ok: false, errors: ['Unknown built-in adapter'] };
   const c = checkDefinition(input, { allowPrivate });
@@ -267,11 +288,17 @@ export function liteApiBases(env?: Env): [api: string, book: string] {
   return dev ? [dev, dev] : [LITEAPI_API, LITEAPI_BOOK];
 }
 
+/** Viator's host for the chosen environment; local development only may point it at a mock (DEV_VIATOR_BASE). */
+export function viatorBase(environment: 'sandbox' | 'live', env?: Env): string {
+  return env?.ENVIRONMENT === 'development' && env.DEV_VIATOR_BASE ? env.DEV_VIATOR_BASE.replace(/\/$/, '') : environment === 'live' ? VIATOR_LIVE : VIATOR_SANDBOX;
+}
+
 export function buildAdapter(row: Pick<ConnectorRow, 'id' | 'kind' | 'builtin' | 'definition'>, definitionOverride?: any, env?: Env): ProviderAdapter {
   const def = definitionOverride ?? parseConnectorDefinition(row);
   if (row.kind === 'builtin' && row.builtin === 'duffel') return new DuffelAdapter(row.id, { ...DUFFEL_DEFAULTS, ...def }, duffelBase(env));
   if (row.kind === 'builtin' && row.builtin === 'liteapi_flights') return new LiteApiFlightsAdapter(row.id, { ...LITEAPI_FLIGHTS_DEFAULTS, ...def }, ...liteApiBases(env));
   if (row.kind === 'builtin' && row.builtin === 'liteapi_hotels') return new LiteApiHotelsAdapter(row.id, { ...LITEAPI_HOTELS_DEFAULTS, ...def }, ...liteApiBases(env));
+  if (row.kind === 'builtin' && row.builtin === 'viator') return new ViatorAdapter(row.id, { ...VIATOR_DEFAULTS, ...def }, viatorBase(def.environment, env));
   return new GenericConnector({ id: row.id, definition: def });
 }
 

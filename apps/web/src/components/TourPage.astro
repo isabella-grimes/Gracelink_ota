@@ -1,0 +1,95 @@
+---
+/**
+ * A tour booked on this site: its details, then date and travellers, a time, the operator's questions and
+ * the tour partner's card form. Everything is filled in by scripts/tour.ts from /api/checkout/tour.
+ */
+import Base from '../layouts/Base.astro';
+import { makeT, type Locale } from '../lib/i18n';
+import { getContent } from '../lib/build-data';
+
+interface Props { locale: Locale }
+const { locale } = Astro.props;
+const content = await getContent();
+const t = makeT(locale, content.translations?.[locale] || {});
+const home = locale === 'ar' ? '/ar/' : '/';
+---
+<Base locale={locale} path="/tour/" title={t('tp.title')} noindex solidHeader tour>
+  <section class="block container checkout tour" data-tour>
+    <p class="muted" data-loading role="status"><span class="spinner" aria-hidden="true"></span> {t('tp.loading')}</p>
+    <div class="notice err" data-gone hidden>
+      <p data-gone-text>{t('tp.gone')}</p>
+      <a class="btn btn-ghost" href={home}>{t('co.backToSearch')}</a>
+    </div>
+    <div data-view hidden>
+      <p class="notice warn" data-test hidden>{t('co.testMode.t')}</p>
+      <header data-head></header>
+      <div class="co-layout">
+        <div class="co-main">
+          <div data-about></div>
+
+          <form class="co-pax tp-when" data-when novalidate>
+            <h2 id="tp-when" tabindex="-1">{t('tp.when')}</h2>
+            <div class="fields co-grid co-contact">
+              <div class="field" data-field="tp-date"><label for="tp-date">{t('tp.date')}</label><input id="tp-date" name="date" type="date" required /><small class="field-err" id="tp-date-err" hidden></small></div>
+            </div>
+            <div class="tp-bands" data-bands></div>
+            <p class="form-error" role="alert" data-when-error hidden></p>
+            <button class="btn btn-gold" type="submit">{t('tp.check')}</button>
+          </form>
+
+          <p class="notice" data-message hidden role="status"></p>
+          <section class="tp-slots" data-slots hidden aria-live="polite"></section>
+
+          <form class="co-main" data-form hidden novalidate autocomplete="on">
+            <fieldset class="co-pax">
+              <legend>{t('tp.booker')}</legend>
+              <p class="muted small">{t('tp.bookerHint')} {t('tp.contactHint')}</p>
+              <div class="fields co-grid co-contact">
+                <div class="field" data-field="tp-given"><label for="tp-given">{t('tp.given')}</label><input id="tp-given" name="given_name" autocomplete="given-name" dir="ltr" spellcheck="false" required maxlength="50" /><small class="field-err" id="tp-given-err" hidden></small></div>
+                <div class="field" data-field="tp-family"><label for="tp-family">{t('tp.family')}</label><input id="tp-family" name="family_name" autocomplete="family-name" dir="ltr" spellcheck="false" required maxlength="50" /><small class="field-err" id="tp-family-err" hidden></small></div>
+                <div class="field" data-field="tp-email"><label for="tp-email">{t('co.email')}</label><input id="tp-email" name="email" type="email" inputmode="email" autocomplete="email" dir="ltr" required maxlength="200" /><small class="field-err" id="tp-email-err" hidden></small></div>
+                <div class="field" data-field="tp-phone"><label for="tp-phone">{t('co.phone')}</label><input id="tp-phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" dir="ltr" required maxlength="20" placeholder="+44 7350 490078" /><small class="field-err" id="tp-phone-err" hidden></small></div>
+              </div>
+            </fieldset>
+            <div data-questions></div>
+            <label class="consent"><input type="checkbox" name="accept_terms" required /> <span>{t('tp.terms')} <a data-terms-link href={locale === 'ar' ? '/ar/terms/' : '/terms/'} target="_blank" rel="noopener">{t('co.termsLink')}</a></span></label>
+            <p class="form-error" role="alert" data-error hidden></p>
+            <button class="btn btn-gold wide" type="submit" data-submit>{t('tp.continue')}</button>
+            <p class="muted small">🔒 {t('tp.cardNote')}</p>
+          </form>
+
+          <form class="co-main co-hosted" data-pay hidden novalidate>
+            <h2>{t('tp.card')}</h2>
+            <p class="muted" data-held></p>
+            <div class="co-card">
+              <p class="muted" data-card-loading role="status"><span class="spinner" aria-hidden="true"></span> {t('tp.cardLoading')}</p>
+              <div id="tour-card" class="tp-card"></div>
+            </div>
+            <div class="fields co-grid">
+              <div class="field" data-field="tp-country"><label for="tp-country">{t('tp.country')}</label><select id="tp-country" name="country" autocomplete="billing country" required></select><small class="field-err" id="tp-country-err" hidden></small></div>
+              <div class="field" data-field="tp-postcode"><label for="tp-postcode">{t('tp.postcode')}</label><input id="tp-postcode" name="postcode" autocomplete="billing postal-code" dir="ltr" required maxlength="12" /><small class="field-err" id="tp-postcode-err" hidden></small></div>
+            </div>
+            <p class="form-error" role="alert" data-card-error hidden></p>
+            <button class="btn btn-gold wide" type="submit" data-pay-button disabled>{t('tp.card')}</button>
+            <button class="btn btn-ghost wide" type="button" data-again hidden>{t('tp.again')}</button>
+            <p class="muted small">🔒 {t('tp.cardNote')}</p>
+          </form>
+        </div>
+        <aside class="co-side" aria-label={t('co.trip.t')}>
+          <div class="co-card">
+            <h2>{t('co.trip.t')}</h2>
+            <div data-trip></div>
+            <div class="co-total"><span><b data-total-label></b><small data-all-in hidden>{t('tp.allIn')}</small></span><strong data-total></strong></div>
+            <button class="btn btn-gold wide" type="button" data-jump>{t('tp.pickDate')}</button>
+            <p class="muted small" data-extras hidden></p>
+            <p class="muted small"><span data-charged></span> <span data-confirmation></span></p>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </section>
+  <script>
+    import { initTour } from '../scripts/tour';
+    initTour();
+  </script>
+</Base>

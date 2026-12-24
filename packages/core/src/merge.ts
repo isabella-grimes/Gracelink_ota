@@ -55,7 +55,8 @@ export function mergeOffers(lists: NormalizedOffer[][], opts: MergeOptions): Nor
       const k = weak ? key + '|' + offer.id : key;
       const existing = byKey.get(k);
       if (!existing) { byKey.set(k, offer); continue; }
-      const better = offer.display_price! < existing.display_price! ||
+      // the same tour here and on a partner's site: booking it here comes first, whatever the starting price
+      const better = offer.category === 'tours' && !offer.direct !== !existing.direct ? !!offer.direct : offer.display_price! < existing.display_price! ||
         (offer.display_price === existing.display_price && (opts.priority[offer.provider_id] ?? 0) > (opts.priority[existing.provider_id] ?? 0));
       const [winner, loser] = better ? [offer, existing] : [existing, offer];
       const alts = [...(winner.alternatives || []), ...(loser.alternatives || []), { provider_id: loser.provider_id, provider_name: loser.provider_name, price: loser.display_price!, currency: opts.displayCurrency, offer_id: loser.id, ...(loser.direct ? { direct: true } : {}) }]

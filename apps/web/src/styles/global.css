@@ -570,6 +570,55 @@ section.block { padding-block: clamp(2.5rem, 6vw, 4.5rem); }
 .co-main .consent { display: flex; gap: .55rem; align-items: flex-start; font-size: .92rem; }
 .co-main .consent input { margin-top: .25rem; accent-color: var(--accent); width: 1.05rem; height: 1.05rem; flex: none; }
 .co-main .form-error, .booking .form-error { color: var(--err-ink); background: var(--err-bg); border-radius: 10px; padding: .6rem .8rem; margin: 0; }
+/* a tour's own page (components/TourPage.astro) */
+.tour h1 { margin-bottom: .35rem; overflow-wrap: anywhere; }
+.tour h2 { margin: 0; font-size: 1.2rem; }
+.tour h2:focus { outline: none; }
+.tour .co-side .btn { margin-top: .8rem; }
+.tour [hidden] { display: none; }
+.tour h4 { margin: .7rem 0 .2rem; }
+.tour .co-main, .tour .co-pax { min-width: 0; }
+.tp-facts { display: flex; flex-wrap: wrap; gap: .35rem .9rem; color: var(--muted); font-size: .92rem; margin: 0 0 .9rem; }
+.tp-facts strong { color: var(--ink); }
+.tp-gallery { margin-bottom: 1.2rem; }
+.tp-photo { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; max-height: 460px; object-fit: cover; border-radius: var(--radius); background: var(--card); }
+.tp-thumbs { display: flex; gap: .45rem; overflow-x: auto; padding: .5rem 3px 3px; scrollbar-width: thin; }
+.tp-thumbs button { flex: none; padding: 0; border: 2px solid transparent; border-radius: 10px; background: none; cursor: pointer; line-height: 0; }
+.tp-thumbs button[aria-current] { border-color: var(--accent); }
+.tp-thumbs img { width: 96px; height: 64px; object-fit: cover; border-radius: 8px; }
+.tp-text { white-space: pre-line; overflow-wrap: anywhere; }
+.tp-about > p { margin: .5rem 0; }
+.tp-more { border-top: 1px solid var(--line); padding: .55rem 0; }
+.tp-more summary { cursor: pointer; font-weight: 700; padding: .2rem 0; }
+.tp-more ul, .tp-more ol { margin: .4rem 0; padding-inline-start: 1.2rem; display: grid; gap: .35rem; }
+.tp-more p { margin: .4rem 0; }
+.tp-more small { color: var(--muted); }
+.tp-bands { display: grid; gap: .5rem; }
+.tp-band { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.tp-band small { display: block; color: var(--muted); }
+.tp-count { display: inline-flex; align-items: center; gap: .6rem; }
+.tp-count button { width: 2.75rem; height: 2.75rem; border-radius: 50%; border: 1px solid var(--line); background: var(--card); color: var(--ink); font-size: 1.25rem; line-height: 1; cursor: pointer; }
+.tp-count button:disabled { opacity: .4; cursor: default; }
+.tp-count output { min-width: 1.6rem; text-align: center; font-weight: 700; }
+.tp-slots { display: grid; gap: .6rem; }
+.tp-slots > p { margin: 0; }
+.tp-opt { margin: 0; }
+.tp-opt > p { margin: 0; }
+.tp-times { display: grid; gap: .55rem; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); }
+.tp-time { position: relative; display: block; }
+.tp-time input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.tp-time input:disabled { cursor: default; }
+.tp-time > span { display: grid; gap: .1rem; height: 100%; align-content: center; padding: .6rem .8rem; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+.tp-time small { color: var(--muted); }
+.tp-time s { color: var(--muted); font-weight: 400; font-size: .85em; }
+.tp-time input:checked + span { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.tp-time input:focus-visible + span { box-shadow: 0 0 0 3px var(--focus-ring); }
+.tp-time input:disabled + span { opacity: .6; }
+.tp-wide { grid-column: 1 / -1; }
+.tp-num { display: grid; grid-template-columns: 1fr auto; gap: .5rem; }
+.tour .field .tp-num select { width: auto; }
+.tp-card { min-height: 60px; }
+.co-total .tp-from { font-size: 1.1rem; }
 .co-side { order: -1; } /* phones: see the trip and price before the form */
 .co-leg { padding: .5rem 0; border-top: 1px dashed var(--line); }
 .co-leg:first-of-type { border-top: 0; }

@@ -77,7 +77,8 @@ export function priceDirectOffers(offers: NormalizedOffer[], setup: SellSetup, q
     if (!o.direct || !o._supplier) { out.push(o); continue; }
     const s = o._supplier;
     const online = setup.enabled && setup.checkout.chargeCurrencies.includes(s.supplier_currency) && (s.hosted || ownPayments);
-    if (!online && (!whatsapp || o.direct.test_mode)) continue;
+    // a tour's price only counts for a chosen date and group, so there is nothing to hand to the team
+    if (!online && (!whatsapp || o.direct.test_mode || o.category === 'tours')) continue;
     let priced: NormalizedOffer;
     if (s.hosted) {
       // the supplier sells at exactly this price, so one below its public minimum cannot be shown

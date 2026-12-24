@@ -301,10 +301,10 @@ export function BookingDetail({ id, user }: { id: string; user: User }) {
   const manager = can(user, 'manager');
   const refundable = b.sell_minor - b.refunded_minor;
   const charge = (b.payments as any[]).find((p) => p.kind === 'charge');
-  const hotel = b.category === 'hotels';
+  const hotel = b.category === 'hotels', tour = b.category === 'tours';
   const failedRefunds = (b.payments as any[]).filter((p) => p.kind === 'refund' && p.status === 'failed' && !p.handled_at);
-  // the customer paid LiteAPI: no capture, refund or invoice of our own
-  const hosted = b.pay_mode === 'supplier';
+  // the customer paid the supplier: no capture, refund or invoice of our own
+  const hosted = b.pay_mode === 'supplier', payee = tour ? 'Viator' : 'LiteAPI';
   const o = b.offer;
   return (
     <div>
@@ -331,10 +331,10 @@ export function BookingDetail({ id, user }: { id: string; user: User }) {
         <div class="kpi"><span>Customer paid</span><strong>{money(b.sell_minor, b.currency)}</strong><small>{charge ? `card ${charge.status}` : 'no payment yet'}</small></div>
         <div class="kpi"><span>Supplier cost</span><strong>{hosted && b.commission_minor == null ? '—' : money(b.supplier_minor, b.supplier_currency)}</strong><small>{b.supplier}{b.supplier_order_id ? ` · ${b.supplier_order_id}` : ''}</small></div>
         {hosted
-          ? <div class="kpi"><span>Your commission</span><strong>{b.commission_minor == null ? '—' : money(b.commission_minor, b.currency)}</strong><small>{b.commission_minor == null ? 'LiteAPI did not state it: see its dashboard' : 'paid out by LiteAPI'}</small></div>
+          ? <div class="kpi"><span>Your commission</span><strong>{b.commission_minor == null ? '—' : money(b.commission_minor, b.currency)}</strong><small>{b.commission_minor == null ? `${payee} did not state it: see its dashboard` : `paid out by ${payee}`}</small></div>
           : <div class="kpi"><span>Margin</span><strong>{money(b.sell_minor - b.supplier_minor, b.currency)}</strong><small>VAT inside {money(b.vat_minor, b.currency)}</small></div>}
         {hosted
-          ? <div class="kpi"><span>Card payment</span><strong>LiteAPI</strong><small>refunded {money(b.refunded_minor, b.currency)}</small></div>
+          ? <div class="kpi"><span>Card payment</span><strong>{payee}</strong><small>refunded {money(b.refunded_minor, b.currency)}</small></div>
           : <div class="kpi"><span>Card fee</span><strong>{money(b.fee_minor, b.currency)}</strong><small>refunded {money(b.refunded_minor, b.currency)}</small></div>}
       </div>
       <div class="split">
@@ -346,23 +346,33 @@ export function BookingDetail({ id, user }: { id: string; user: User }) {
                 <tr><th>Hotel</th><td>{o.hotel_name}{o.stars ? ` · ${o.stars}★` : ''}<div class="muted small">{[o.address, o.city].filter(Boolean).join(', ')}</div></td></tr>
                 <tr><th>Stay</th><td>{o.check_in} → {o.check_out}</td></tr>
                 <tr><th>Room</th><td>{[o.rooms ? `${o.rooms} room(s), ${o.guests || o.rooms} guest(s)` : '', o.room_name, o.board].filter(Boolean).join(' · ')}</td></tr>
+              </> : tour ? <>
+                <tr><th>Tour</th><td>{o.title}<div class="muted small mono">{o.tour?.code}</div></td></tr>
+                <tr><th>Date</th><td>{o.tour?.date}{o.tour?.start_time ? ` · ${o.tour.start_time}` : ''}{o.tour?.option_title ? ` · ${o.tour.option_title}` : ''}</td></tr>
+                <tr><th>Travellers</th><td>{((b.tour?.pax ?? o.tour?.pax ?? []) as any[]).map((p) => `${p.count} × ${p.band.toLowerCase()}`).join(', ')}{o.tour?.language ? ` · ${o.tour.language.language} (${o.tour.language.type.toLowerCase()})` : ''}</td></tr>
+                {b.tour?.pickup && <tr><th>Pickup</th><td>{b.tour.pickup}</td></tr>}
+                {o.tour?.extras?.length > 0 && <tr><th>Paid on the day</th><td>{(o.tour.extras as any[]).map((x) => `${x.name}: ${x.amount} ${x.currency}`).join(', ')}</td></tr>}
+                {b.voucher && <tr><th>Ticket</th><td>{b.voucher.restricted ? 'Sent only to the customer\'s email address by Viator. Do not share its link.' : /^https:\/\//.test(b.voucher.url) ? <a href={b.voucher.url} target="_blank" rel="noopener noreferrer">Open ticket ({b.voucher.format})</a> : '—'}</td></tr>}
+                {b.status === 'booking' && b.next_check_at && <tr><th>Next check</th><td>{fmtDate(b.next_check_at)} <span class="muted small">The operator may take up to 72 hours to confirm.</span></td></tr>}
               </> : <>
               <tr><th>Airline</th><td>{o.airline_name || o.airline} {o.flight_number}</td></tr>
               <tr><th>Outbound</th><td>{o.origin} → {o.destination} · {o.depart_at?.replace('T', ' ')}{o.stops != null ? ` · ${o.stops === 0 ? 'direct' : o.stops + ' stop(s)'}` : ''}</td></tr>
               {o.return_depart_at && <tr><th>Return</th><td>{o.destination} → {o.origin} · {o.return_depart_at.replace('T', ' ')}</td></tr>}
               {o.baggage && <tr><th>Baggage</th><td>{o.baggage}</td></tr>}
               </>}
-              <tr><th>{hotel ? 'Hotel confirmation' : 'Airline reference'}</th><td class="mono">{b.supplier_ref || '—'}</td></tr>
-              <tr><th>{hotel ? 'Cancellation and hotel rules' : 'Fare rules'}</th><td>{(b.conditions as string[]).join(' · ') || '—'}</td></tr>
+              <tr><th>{tour ? 'Viator booking' : hotel ? 'Hotel confirmation' : 'Airline reference'}</th><td class="mono">{b.supplier_ref || '—'}</td></tr>
+              <tr><th>{tour ? 'Cancellation' : hotel ? 'Cancellation and hotel rules' : 'Fare rules'}</th><td>{(b.conditions as string[]).join(' · ') || '—'}</td></tr>
             </tbody></table>
           </div>
           <div class="card">
-            <h2>{hotel ? 'Guests' : 'Passengers'} {b.pii_erased && <Badge>passport data erased</Badge>}</h2>
-            <table class="t compact"><thead><tr><th>Name</th><th>Type</th>{manager && !hotel && <><th>Born</th><th>Nationality</th><th>Passport</th></>}{!hotel && <th>E-ticket</th>}</tr></thead>
+            <h2>{tour ? 'Booked by' : hotel ? 'Guests' : 'Passengers'} {b.pii_erased && <Badge>{tour ? 'answers erased' : 'passport data erased'}</Badge>}</h2>
+            <table class="t compact"><thead><tr><th>Name</th><th>Type</th>{manager && !hotel && !tour && <><th>Born</th><th>Nationality</th><th>Passport</th></>}{!hotel && !tour && <th>E-ticket</th>}</tr></thead>
               <tbody>{(b.passengers as any[]).map((p, i) => (
-                <tr><td>{p.name}</td><td>{p.type.replace(/_/g, ' ')}</td>{manager && !hotel && <><td>{p.born_on || '—'}</td><td>{p.nationality || '—'}</td><td class="mono">{p.passport ? `${p.passport.number} · ${p.passport.country} · exp ${p.passport.expires_on}` : '—'}</td></>}
-                  {!hotel && <td class="mono">{(b.tickets as any[]).filter((t) => t.passenger === i).map((t) => t.number).join(', ') || '—'}</td>}</tr>
+                <tr><td>{p.name}</td><td>{p.type.replace(/_/g, ' ')}</td>{manager && !hotel && !tour && <><td>{p.born_on || '—'}</td><td>{p.nationality || '—'}</td><td class="mono">{p.passport ? `${p.passport.number} · ${p.passport.country} · exp ${p.passport.expires_on}` : '—'}</td></>}
+                  {!hotel && !tour && <td class="mono">{(b.tickets as any[]).filter((t) => t.passenger === i).map((t) => t.number).join(', ') || '—'}</td>}</tr>
               ))}</tbody></table>
+            {tour && b.tour?.answers?.length > 0 && <><h3>Answers for the operator</h3><table class="t facts compact"><tbody>{(b.tour.answers as any[]).map((x) => <tr><th>{x.question.replace(/^TRANSFER_/, '').replace(/_/g, ' ').toLowerCase()}{x.travelerNum ? ` (traveller ${x.travelerNum})` : ''}</th><td>{x.question === 'PICKUP_POINT' && b.tour.pickup && x.unit !== 'FREETEXT' ? b.tour.pickup : x.answer}{x.unit && !['FREETEXT', 'LOCATION_REFERENCE'].includes(x.unit) ? ` ${x.unit}` : ''}</td></tr>)}</tbody></table></>}
+            {tour && b.tour?.hidden_answers > 0 && <p class="muted small">{b.tour.hidden_answers} private answer(s), such as passport details, dates of birth or weight, went to the operator and are not shown here.</p>}
             <p class="muted small">Contact: {b.email} · {b.phone}</p>
           </div>
           <div class="card flush">
@@ -382,7 +392,7 @@ export function BookingDetail({ id, user }: { id: string; user: User }) {
           <div class="card flush">
             <h3 class="pad">Invoices and credit notes</h3>
             <table class="t compact"><tbody>{(b.invoices as any[]).map((i) => <tr><td><a href={`${BASE}/invoices/${i.id}/html`} target="_blank" rel="noopener" class="mono">{i.number}</a></td><td>{i.kind === 'invoice' ? 'Invoice' : 'Credit note'}{i.voided_at ? <> <Badge>Void</Badge></> : null}</td><td>{i.issued_on}</td><td class="n">{money(i.total_minor, i.currency)}</td></tr>)}
-              {!b.invoices.length && <tr><td class="muted">{hosted ? 'None: the customer paid LiteAPI, which is the seller on the card statement.' : 'Issued automatically when the booking is confirmed.'}</td></tr>}</tbody></table>
+              {!b.invoices.length && <tr><td class="muted">{hosted ? `None: the customer paid ${payee}, which is the seller on the card statement.` : 'Issued automatically when the booking is confirmed.'}</td></tr>}</tbody></table>
           </div>
           <div class="card flush">
             <h3 class="pad">Journal entries</h3>
@@ -396,28 +406,28 @@ export function BookingDetail({ id, user }: { id: string; user: User }) {
             <div class="card">
               <h2>Actions</h2>
               <div class="stack">
-                {(b.status === 'awaiting_payment' || b.status === 'authorized' || b.status === 'expired') && (
+                {(b.status === 'awaiting_payment' || b.status === 'authorized' || b.status === 'expired') && !tour && (
                   <div><Act label="Check payment and continue" busy={a.busy} confirmText={hosted ? 'Ask LiteAPI to book with this payment? If the customer has not paid, the booking is closed as failed.' : undefined} onClick={() => act('advance', {}, () => setMsg(hosted ? 'Checked with LiteAPI.' : 'Checked with Stripe.'))} /><p class="muted small">{hosted ? 'For a customer who says they paid. LiteAPI only books when it has the payment.' : 'Asks Stripe whether the customer paid, then books with the supplier.'}</p></div>
                 )}
-                {b.supplier_order_id && <div><Act label={hotel ? 'Refresh from hotel supplier' : 'Refresh from airline'} busy={a.busy} onClick={() => act('sync', {}, () => setMsg('Synced with the supplier.'))} /></div>}
+                {b.supplier_order_id && <div><Act label={tour ? 'Refresh from Viator' : hotel ? 'Refresh from hotel supplier' : 'Refresh from airline'} busy={a.busy} onClick={() => act('sync', {}, () => setMsg('Synced with the supplier.'))} /></div>}
                 {b.status === 'needs_attention' && (
                   <fieldset>
                     <legend>Resolve</legend>
-                    <p class="muted small">Ask the supplier first. If it cannot tell, look for an order with reference <span class="mono">{b.ref}</span> in the supplier dashboard. If there is one, attach it and the card is charged. If there is none, release the card hold.</p>
-                    {(b.supplier_order_id || b.supplier === 'liteapi_hotels') && <Act label="Ask the supplier and finish" busy={a.busy} tone="primary" confirmText="Ask the supplier about this booking? If it is confirmed there, the customer's card is charged." onClick={() => act('resolve', {}, (r) => setMsg(r.result?.message || 'Checked with the supplier.'))} />}
+                    <p class="muted small">Ask the supplier first. If it cannot tell, look for an order with reference <span class="mono">{b.ref}</span> in the supplier dashboard. {tour ? 'Viator says within minutes whether it knows the booking. If it is not there, close it as not booked: Viator has then not charged the card.' : 'If there is one, attach it and the card is charged. If there is none, release the card hold.'}</p>
+                    {(b.supplier_order_id || b.supplier === 'liteapi_hotels' || tour) && <Act label="Ask the supplier and finish" busy={a.busy} tone="primary" confirmText="Ask the supplier about this booking? If it is confirmed there, it is finished here too." onClick={() => act('resolve', {}, (r) => setMsg(r.result?.message || 'Checked with the supplier.'))} />}
                     <div class="row"><input class="grow mono" placeholder="Supplier order or booking id" value={orderId} onInput={(e) => setOrderId((e.target as HTMLInputElement).value)} />
-                      <Act label="Attach and charge" busy={a.busy || !orderId} tone="primary" confirmText="Attach this order and charge the customer's card?" onClick={() => act('attach-order', { order_id: orderId.trim() }, () => setMsg('Order attached.'))} /></div>
-                    {!b.supplier_order_id && <Act label="Release card hold (not booked)" busy={a.busy} tone="danger" confirmText="Release the card authorisation and close this booking as failed?" onClick={() => act('release', {}, () => setMsg('Card hold released.'))} />}
+                      <Act label={tour ? 'Attach' : 'Attach and charge'} busy={a.busy || !orderId} tone="primary" confirmText={tour ? 'Attach this Viator booking?' : 'Attach this order and charge the customer\'s card?'} onClick={() => act('attach-order', { order_id: orderId.trim() }, () => setMsg('Order attached.'))} /></div>
+                    {!b.supplier_order_id && <Act label={tour ? 'Close as not booked' : 'Release card hold (not booked)'} busy={a.busy} tone="danger" confirmText={tour ? 'Close this booking as not booked? Ask Viator first: if the booking exists there, the customer has paid.' : 'Release the card authorisation and close this booking as failed?'} onClick={() => act('release', {}, () => setMsg(tour ? 'Closed as not booked.' : 'Card hold released.'))} />}
                   </fieldset>
                 )}
                 {(b.status === 'confirmed' || b.status === 'needs_attention') && b.supplier_order_id && (
                   <fieldset>
-                    <legend>{hotel ? 'Cancel the hotel booking' : 'Cancel with the airline'}</legend>
+                    <legend>{tour ? 'Cancel the tour' : hotel ? 'Cancel the hotel booking' : 'Cancel with the airline'}</legend>
                     {!cancelQuote ? <Act label="Get cancellation quote" busy={a.busy} onClick={() => act('cancel-quote', {}, (r) => setCancelQuote(r.result))} /> : (
                       <>
                         <p>The supplier refunds <strong>{money(cancelQuote.refund_minor, cancelQuote.currency || b.supplier_currency)}</strong> to <strong>{REFUND_TO[cancelQuote.refund_to] || cancelQuote.refund_to || '—'}</strong>{cancelQuote.expires_at ? `, quote valid until ${fmtDate(Date.parse(cancelQuote.expires_at))}` : ''}.</p>
-                        <p class="muted small">This cancels the {hotel ? 'room' : 'tickets'}. {cancelQuote.estimated ? 'The refund is an estimate until the cancellation is done. ' : ''}{hosted ? 'LiteAPI refunds the customer.' : 'Refund the customer separately below.'}</p>
-                        <div class="row"><Act label="Confirm cancellation" busy={a.busy} tone="danger" confirmText={`Cancel the ${hotel ? 'hotel' : 'airline'} booking? This cannot be undone.`} onClick={() => act('cancel-confirm', { quote_id: cancelQuote.quote_id }, (r) => { setCancelQuote(null); setMsg(r.result?.pending ? 'Cancellation requested. The airline has not confirmed it yet: use Refresh later.' : 'Booking cancelled with the supplier.'); })} />
+                        <p class="muted small">This cancels the {tour ? 'tour' : hotel ? 'room' : 'tickets'}. {cancelQuote.estimated ? 'The refund is an estimate until the cancellation is done. ' : ''}{hosted ? `${payee} refunds the customer.` : 'Refund the customer separately below.'}</p>
+                        <div class="row"><Act label="Confirm cancellation" busy={a.busy} tone="danger" confirmText={`Cancel the ${tour ? 'tour' : hotel ? 'hotel' : 'airline'} booking? This cannot be undone.`} onClick={() => act('cancel-confirm', { quote_id: cancelQuote.quote_id }, (r) => { setCancelQuote(null); setMsg(r.result?.pending ? 'Cancellation requested. The supplier has not confirmed it yet: use Refresh later.' : 'Booking cancelled with the supplier.'); })} />
                           <button class="b ghost" onClick={() => setCancelQuote(null)}>Keep booking</button></div>
                       </>
                     )}

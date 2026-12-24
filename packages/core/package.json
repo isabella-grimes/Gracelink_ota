@@ -17,7 +17,8 @@
     "./partner-widgets-schema": "./src/partner-widgets-schema.ts",
     "./merge": "./src/merge.ts",
     "./mapping": "./src/mapping.ts",
-    "./booking": "./src/booking/index.ts"
+    "./booking": "./src/booking/index.ts",
+    "./tour": "./src/booking/tour.ts"
   },
   "dependencies": {
     "@xmldom/xmldom": "^0.9.6",

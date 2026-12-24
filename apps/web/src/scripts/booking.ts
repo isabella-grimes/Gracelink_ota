@@ -8,6 +8,8 @@ interface PublicBooking {
   passengers: { name: string; type: string; tickets: string[] }[]; conditions: string[]; test_mode: boolean; created_at: number; invoice: { number: string } | null;
   /** the card payment was taken by the booking partner */
   paid_to_supplier?: boolean;
+  /** tours */
+  voucher?: { url: string; format: string } | { by_email: true }; pickup?: string; reason?: string;
 }
 
 const PENDING = new Set(['awaiting_payment', 'authorized', 'booking']);
@@ -33,10 +35,10 @@ export function initBooking() {
     const tone = b.status === 'confirmed' ? 'ok' : b.status === 'failed' || b.status === 'expired' ? 'err' : 'warn';
     const c = b.category;
     // where the booking partner took the payment, "nothing was charged" would not be right
-    const hosted = b.paid_to_supplier ? '.s' : '';
+    const hosted = b.paid_to_supplier ? '.s' : '', tour = c === 'tours';
     const statusKey = `bk.status.${b.status}${hosted && (b.status === 'failed' || b.status === 'expired') ? hosted : ''}`;
-    const slow = b.status === 'booking' && Date.now() - b.created_at > 10 * 60_000;
-    const explain = b.status === 'confirmed' || b.status === 'failed' || b.status === 'needs_attention' ? (hosted && b.status === 'failed' ? t('bk.explain.failed.s') : tc(c, `bk.explain.${b.status}`)) : slow ? (hosted ? t('bk.explain.waiting.s') : tc(c, 'bk.explain.waiting')) : pending ? t('bk.explain.pending') : '';
+    const slow = b.status === 'booking' && (tour || Date.now() - b.created_at > 10 * 60_000);
+    const explain = tour && ['cancelled', 'failed'].includes(b.status) ? tc(c, `bk.explain.${b.status}`) : b.status === 'confirmed' || b.status === 'failed' || b.status === 'needs_attention' ? (hosted && b.status === 'failed' ? t('bk.explain.failed.s') : tc(c, `bk.explain.${b.status}`)) : slow ? (hosted && !tour ? t('bk.explain.waiting.s') : tc(c, 'bk.explain.waiting')) : pending ? t('bk.explain.pending') : '';
     view.innerHTML = `
       ${b.test_mode ? `<p class="notice warn">${esc(tc(c, 'co.testMode'))}</p>` : ''}
       <div class="bk-head">
@@ -44,10 +46,13 @@ export function initBooking() {
         <span class="bk-status ${tone}" role="status">${pending ? '<span class="spinner" aria-hidden="true"></span>' : ''}${esc(b.status === 'authorized' || b.status === 'booking' ? tc(c, statusKey) : t(statusKey))}</span>
       </div>
       ${explain ? `<p class="bk-explain">${esc(explain)}</p>` : ''}
+      ${tour && b.status === 'failed' && b.reason ? `<p class="notice warn" dir="auto">${esc(b.reason)}</p>` : ''}
+      ${b.voucher ? ('url' in b.voucher ? (/^https:\/\//.test(b.voucher.url) ? `<p><a class="btn btn-gold" href="${esc(b.voucher.url)}" target="_blank" rel="noopener noreferrer">${esc(t('bk.voucher'))}</a></p>` : '') : `<p class="notice">${esc(t('bk.voucherEmail'))}</p>`) : ''}
       ${b.airline_ref ? `<div class="bk-kv"><span>${esc(tc(c, 'bk.airlineRef'))}</span><strong dir="ltr">${esc(b.airline_ref)}</strong></div>` : ''}
       <div class="co-card bk-trip">${tripHtml(b.offer)}</div>
-      ${b.passengers.length ? `<div class="bk-pax"><h2>${esc(tc(c, 'co.passengers'))}</h2><ul>${b.passengers.map((p) => `<li><strong dir="ltr">${esc(p.name)}</strong> <span class="muted">${esc(t(`co.type.${p.type}`))}</span>${p.tickets.length ? `<div class="muted">${esc(t('bk.tickets'))}: <span dir="ltr">${p.tickets.map(esc).join(', ')}</span></div>` : ''}</li>`).join('')}</ul></div>` : ''}
-      <div class="bk-kv"><span>${esc(t('bk.total'))}</span><strong>${esc(moneyExact(b.total.amount_minor, b.total.currency))}</strong></div>
+      ${b.pickup ? `<div class="bk-kv"><span>${esc(t('bk.pickup'))}</span><strong dir="auto">${esc(b.pickup)}</strong></div>` : ''}
+      ${b.passengers.length ? `<div class="bk-pax"><h2>${esc(tc(c, 'co.passengers'))}</h2><ul>${b.passengers.map((p) => `<li><strong dir="ltr">${esc(p.name)}</strong> ${tour ? '' : `<span class="muted">${esc(t(`co.type.${p.type}`))}</span>`}${p.tickets.length ? `<div class="muted">${esc(t('bk.tickets'))}: <span dir="ltr">${p.tickets.map(esc).join(', ')}</span></div>` : ''}</li>`).join('')}</ul></div>` : ''}
+      <div class="bk-kv"><span>${esc(t(pending && tour ? 'co.total' : 'bk.total'))}</span><strong>${esc(moneyExact(b.total.amount_minor, b.total.currency))}</strong></div>
       ${b.conditions.length ? `<details class="bk-cond"><summary>${esc(tc(c, 'co.conditions'))}</summary><ul>${b.conditions.map((c) => `<li dir="auto">${esc(c)}</li>`).join('')}</ul></details>` : ''}
       ${b.invoice ? `<form method="post" action="${api('/booking/invoice')}" target="_blank" class="bk-invoice">
           <input type="hidden" name="ref" value="${esc(b.ref)}">
@@ -59,8 +64,8 @@ export function initBooking() {
     view.hidden = false;
     findForm.hidden = true;
     if (!pending) $('[data-paid]').hidden = true;
-    else if (c === 'hotels') $('[data-paid]').textContent = tc(c, 'bk.thanks');
-    if (pending && polls < 60) timer = window.setTimeout(load, polls++ < 10 ? 3000 : 6000);
+    else if (c === 'hotels' || tour) $('[data-paid]').textContent = tc(c, 'bk.thanks');
+    if (pending && polls < 60) timer = window.setTimeout(load, polls++ < 10 ? 3000 : tour ? 30_000 : 6000);
   };
 
   async function load() {
@@ -72,7 +77,7 @@ export function initBooking() {
       const { booking } = (await r.json()) as { booking: PublicBooking };
       render(booking);
       // back from the card form, but the server has not heard about the payment yet
-      if (paid && booking.paid_to_supplier && creds.token && (booking.status === 'awaiting_payment' || booking.status === 'expired') && told < 3) { told++; completeBooking(creds.ref, creds.token).catch(() => { /* asked again at the next check */ }); }
+      if (paid && booking.paid_to_supplier && booking.category !== 'tours' && creds.token && (booking.status === 'awaiting_payment' || booking.status === 'expired') && told < 3) { told++; completeBooking(creds.ref, creds.token).catch(() => { /* asked again at the next check */ }); }
     } catch {
       if (polls < 60) timer = window.setTimeout(load, 8000);
     }

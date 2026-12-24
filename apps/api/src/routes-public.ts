@@ -341,9 +341,9 @@ publicRoutes.get('/go/:searchId/:offerId', async (c) => {
   if (!/^[a-z0-9]{4,40}$/i.test(searchId) || !/^[a-z0-9]{4,60}$/i.test(offerId)) return fail('unknown', 'Invalid link');
   const stored = await loadStoredOffer(app, searchId, offerId);
   if (!stored) return fail('unknown', 'This price has expired, please search again');
-  // sold by GraceLink itself: go to GraceLink's checkout, not to a partner
+  // sold by GraceLink itself: go to GraceLink's checkout (tours: the tour's own page), not to a partner
   if (stored.offer.direct) {
-    const path = stored.query.locale === 'ar' ? '/ar/checkout/' : '/checkout/';
+    const path = `${stored.query.locale === 'ar' ? '/ar' : ''}/${stored.offer.category === 'tours' ? 'tour' : 'checkout'}/`;
     c.header('cache-control', 'no-store');
     return c.redirect(`${site.replace(/\/$/, '')}${path}?s=${encodeURIComponent(searchId)}&o=${encodeURIComponent(offerId)}`, 302);
   }

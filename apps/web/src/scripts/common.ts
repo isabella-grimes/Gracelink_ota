@@ -50,6 +50,7 @@ export function money(amount: number, currency: string): string {
 export function duration(mins?: number): string {
   if (mins == null || !isFinite(mins)) return '';
   const h = Math.floor(mins / 60), m = mins % 60;
+  if (!h) return locale() === 'ar' ? `${m}د` : `${m}m`;
   return locale() === 'ar' ? `${h}س ${m}د` : `${h}h ${String(m).padStart(2, '0')}m`;
 }
 

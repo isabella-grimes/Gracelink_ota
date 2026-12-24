@@ -1,21 +1,23 @@
 /**
- * In-memory stand-ins for Duffel (flights), LiteAPI (flights and hotels, see mock-liteapi.ts) and
- * Stripe (card payments), for tests and local
+ * In-memory stand-ins for Duffel (flights), LiteAPI (flights and hotels, see mock-liteapi.ts),
+ * Viator (tours, see mock-viator.ts) and Stripe (card payments), for tests and local
  * development only. Response shapes follow the published APIs (Duffel v2, Stripe 2024-06-20)
  * for the fields GraceLink reads. Never used in production: the API only calls these when
- * ENVIRONMENT=development and DEV_DUFFEL_BASE / DEV_LITEAPI_BASE / DEV_STRIPE_BASE point here.
+ * ENVIRONMENT=development and DEV_DUFFEL_BASE / DEV_LITEAPI_BASE / DEV_VIATOR_BASE / DEV_STRIPE_BASE point here.
  *
  *   const mock = createBookingMock({ base: 'http://localhost:8787/__mock' });
  *   mock.handle(request) -> Response | null   (null: not a mock URL)
  */
 
 import { createLiteApiMock } from './mock-liteapi';
+import { createViatorMock } from './mock-viator';
 
 export interface BookingMockOptions {
   /** URL prefix the mock is served under, e.g. https://mock.test or http://localhost:8787/__mock */
   base: string;
   duffelToken?: string;
   liteApiKey?: string;
+  viatorKey?: string;
   stripeKey?: string;
   /** Currency the fake airline prices in */
   currency?: string;
@@ -96,6 +98,7 @@ export function createBookingMock(opts: BookingMockOptions) {
   const stripeKey = opts.stripeKey ?? 'sk_test_mock';
   const currency = opts.currency ?? 'GBP';
   const liteapi = createLiteApiMock(opts.liteApiKey);
+  const viator = createViatorMock(opts.viatorKey);
   const state = {
     offers: new Map<string, MockOffer>(),
     orders: new Map<string, any>(),
@@ -291,12 +294,13 @@ export function createBookingMock(opts: BookingMockOptions) {
     const method = req.method.toUpperCase();
     if (rest.startsWith('/duffel/')) return duffel(method, rest.slice('/duffel'.length), url, req);
     if (rest.startsWith('/liteapi/')) return liteapi.handle(method, rest.slice('/liteapi'.length), url, req);
+    if (rest.startsWith('/viator/partner/')) return viator.handle(req, rest.slice('/viator/partner'.length));
     const pay = rest.match(/^\/stripe\/pay\/(cs_[A-Za-z0-9_]+)$/);
     if (pay) return payPage(pay[1], method);
     if (rest.startsWith('/stripe/')) return stripe(method, rest.slice('/stripe'.length), url, req);
     return null;
   }
 
-  return { handle, state, completeSession, liteapi: liteapi.state, duffelBase: `${base}/duffel`, liteApiBase: `${base}/liteapi/v3.0`, stripeBase: `${base}/stripe` };
+  return { handle, state, completeSession, liteapi: liteapi.state, viator: viator.state, duffelBase: `${base}/duffel`, liteApiBase: `${base}/liteapi/v3.0`, viatorBase: `${base}/viator/partner`, stripeBase: `${base}/stripe` };
 }
 export type BookingMock = ReturnType<typeof createBookingMock>;

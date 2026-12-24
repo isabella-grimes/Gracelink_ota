@@ -2,8 +2,11 @@
 import type { NormalizedOffer } from '@gracelink/core/schema';
 import { esc, t } from './common';
 
-/** Text for a flight, or its hotel wording ("….h"). */
-export const tc = (category: string | undefined, key: string, vars?: Record<string, string | number>) => t(category === 'hotels' ? `${key}.h` : key, vars);
+/** Text for a flight, or its hotel ("….h") or tour ("….t") wording where there is one. */
+export const tc = (category: string | undefined, key: string, vars?: Record<string, string | number>) => {
+  const own = category === 'hotels' ? `${key}.h` : category === 'tours' ? `${key}.t` : key;
+  return t(own in window.GL.dict ? own : key, vars);
+};
 
 /** Taxes and fees the hotel collects itself, e.g. "AED 16.50 (Tourism fee)". */
 export function payAtHotel(o: NormalizedOffer): string {

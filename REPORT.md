@@ -8,7 +8,7 @@
 | Admin panel | **Preact** SPA at `/admin` (same Pages project) | Rich, interactive wizard at about 10 KB of framework; it never touches the public pages' performance. |
 | Backend | **Hono** on a **Cloudflare Worker** | Runs next to Pages on the same network; a service binding exposes it at `/api` on the site's own origin, so admin cookies can be `SameSite=Strict` with no CORS. Parallel `fetch` to partners with per-call timeouts fits the Workers model well. |
 | Database | **Cloudflare D1** (SQLite) | Managed, no servers. It holds connectors and versions, encrypted secrets, clicks, conversions, logs, CMS and settings, and for direct selling: bookings, payments, invoices, the ledger and counters. The schema is plain SQL (`apps/api/migrations`), so it can move to Postgres later if volume demands. |
-| Booking suppliers | **Duffel** (flights) and **LiteAPI** (flights and hotels), built in | Both self-serve, with a test mode from day one, so search → pay → ticket → invoice works end to end before any contract. Amadeus and Sabre plug into the same supplier interface once contracts exist. |
+| Booking suppliers | **Duffel** (flights), **LiteAPI** (flights and hotels) and **Viator** (tours, needs their approval), built in | Both self-serve, with a test mode from day one, so search → pay → ticket → invoice works end to end before any contract. Amadeus and Sabre plug into the same supplier interface once contracts exist. |
 | Payments | **Stripe Checkout** (UK company) | Card details stay on Stripe's page. Cards are authorised first and charged only once the ticket is issued, so a failed booking costs the customer nothing. |
 | Email | **Cloudflare Email Service** | Booking confirmations straight from the Worker through a binding: no extra account or API key. |
 | Cache | Workers **Cache API** | Caches merged searches and per-connector results (keyed by connector version, so edits take effect at once). |
@@ -34,7 +34,7 @@ Every connector, built-in or admin-created, returns offers in this shape (`packa
 
 A search request is normalized too (`SearchQuery`: category, trip type, origin, destination, dates, legs for multi-city, travellers, rooms, cabin, location, currency, locale, country). A response carries the offers, the per-partner status (ok, error, timeout, skipped, rate-limited, cached, with timings) and, for multi-city, offers grouped by leg.
 
-Shared adapter interface (`packages/core/src/adapter.ts`), used by the generic connector, Duffel, LiteAPI and GraceLink's own fares alike: `search(query)`, `normalize(raw)`, `buildDeepLink(offer, click)`, `healthCheck()`, plus `allowedRedirectHosts()`. Booking suppliers add a second interface (`packages/core/src/booking/supplier.ts`): `getOffer`, `createOrder`, `getOrder`, `quoteCancel`, `confirmCancel`.
+Shared adapter interface (`packages/core/src/adapter.ts`), used by the generic connector, Duffel, LiteAPI, Viator and GraceLink's own fares alike: `search(query)`, `normalize(raw)`, `buildDeepLink(offer, click)`, `healthCheck()`, plus `allowedRedirectHosts()`. Booking suppliers add a second interface (`packages/core/src/booking/supplier.ts`): `getOffer`, `createOrder`, `getOrder`, `quoteCancel`, `confirmCancel`.
 
 Booking records (`apps/api/migrations/0005_direct_sell.sql`): bookings (status, prices in pence, encrypted passengers, supplier order), payments (Stripe checkout and payment), invoices and credit notes (gap-free numbers), journal entries and lines (double-entry, one entry per business event), accounts (chart of accounts), booking events (history), and Stripe webhook events (handled once).
 
@@ -45,6 +45,8 @@ Duplicates are merged on airline + flight number + departure minute + route (+ r
 **Built:** GraceLink sells flights and hotels itself. Customers book on gracelinktravel.com, pay by card through Stripe, and GraceLink books through Duffel (flights) or LiteAPI (flights and hotels). Then the invoice is issued, the sale is posted to the books and a confirmation email goes out. The admin panel gained a sales overview, bookings with staff actions (retry, resolve, airline cancellation, refund, resend email, notes), invoices and credit notes, accounting (profit and loss, VAT, trial balance, journal, chart of accounts, CSV exports), selling setup (online booking switch, pricing rules with a live preview, company and VAT details, invoice settings), payments and booking suppliers. The admin also got a new look: grouped menu with icons, and a slide-in menu on phones.
 
 **Tested:** the whole flow, from search to Stripe payment to ticket, invoice and refund with a credit note, runs against fake Duffel, LiteAPI and Stripe services built from their published documentation (`DEV_BOOKING_MOCK`), in automated tests and in the browser. **No real Duffel, LiteAPI or Stripe account was used**, because none was available here. Do this first with a Duffel test token or LiteAPI sandbox key and Stripe test keys.
+
+**Tours (Viator, December 2026):** customers can book tours on GraceLink's own site with Viator's "Full Access + Booking Affiliate". It follows Viator's published API description, payment guide and certification rules. It is ready but switched off until Viator approves the account (README, "Viator as a booking supplier"). **Tested only against a fake Viator and a fake card form**, in automated tests and in the browser in English and Arabic. The first real check is a sandbox booking.
 
 **Assumptions** (questions not answered; each can be changed):
 
@@ -87,6 +89,9 @@ What was tested: a real price-calendar widget in the protected frame looks the s
 | LiteAPI Payment SDK key and commission | Booking suppliers → LiteAPI → "The customer pays LiteAPI" | Optional way to be paid without your own Stripe account. Key from LiteAPI's API keys page; flight commission needs to be switched on by LiteAPI |
 | LiteAPI flight payment mode (`usePaymentSdk`) | Booking suppliers → LiteAPI flights | **To confirm with LiteAPI:** which value a live account paying by its saved card needs. Automatic sends `true` for a saved card on a live key, `false` for a credit line or the sandbox |
 | LiteAPI live flights | LiteAPI account | **To confirm with LiteAPI:** flights must be activated on your account; make one low-cost live booking first |
+| Viator booking access | Viator (affiliateapi@tripadvisor.com) | Needs their approval, certification forms and a yearly PCI SAQ A. Then the sandbox key, later the live key: Admin → Booking suppliers → Viator |
+| Viator card form hosts | `apps/web/public/_headers`, `deploy/server/Caddyfile` | Taken from Viator's payment guide, for the sandbox and live. If the form stays empty, compare them with the browser's error messages |
+| Viator `voucherDisplayedPostPayment` | not sent | Viator's web pages mention it, the API description we were given does not. **To confirm with Viator** during certification |
 | Stripe secret key and webhook secret | Admin → Payments (super admin) | Add the webhook endpoint and its 4 events in Stripe |
 | Company address, company number, VAT number | Admin → Selling & pricing → Company | Printed on invoices; empty until you fill them in |
 | VAT treatment and rate | Admin → Selling & pricing → Company | Confirm with your accountant |
@@ -142,7 +147,8 @@ What was tested: a real price-calendar widget in the protected frame looks the s
   - **Airline cancellation and refunds are separate steps:** cancelling with the airline or hotel shows the supplier's refund quote; refunding the customer is a second step where staff choose the amount, and it issues a credit note.
   - **Currencies:** customers are charged in the fare's own currency, and only currencies with 2 decimals can be charged.
   - **Emails:** sent only on Cloudflare (Email Service). On a self-hosted server the booking history records that the email was not sent.
-  - **Cars and tours:** these are not sold directly yet; they still use partners or WhatsApp requests.
+  - **Tours (Viator):** texts are in English only; pickup places without a name are not offered, so a few tours cannot be booked here; Apple Pay and Google Pay are not built. Viator pays refunds and the commission; the payout is recorded in the books by hand.
+  - **Cars:** not sold directly yet; they still use partners or WhatsApp requests.
 - **Visitor log and CRM:** IP addresses, approximate places and customer records are personal data under UK GDPR. The log is kept 30 days by default, the terms page describes it, and contacts can be erased; the wording and retention need your adviser's approval. Places are approximate.
 - The site's Content Security Policy still allows inline scripts (`'unsafe-inline'`), because the theme script runs before the page is drawn. Every value inserted into pages is escaped; moving to hashed scripts would harden it further.
 
@@ -164,7 +170,7 @@ These are suggestions to evaluate. Access rules, commission rates and API availa
 1. **Hotels** (the biggest gap since Hotellook closed): **LiteAPI** is ready to connect in **Partner APIs** (key and white-label site needed). Also Booking.com Affiliate Partner Programme, Agoda Partners (strong in the Gulf), and the Expedia Group affiliate program (Hotels.com / Expedia).
 2. **More brands inside Travelpayouts**: the same account gives access to other travel programs (car rental, eSIM, tours and activities, transfers, insurance). Add their widgets or banners to the partners section. Check the Travelpayouts program catalogue for current brands and terms.
 3. **More flights**: the Kiwi.com and Skyscanner partner programs, and Wego's affiliate program (MENA-focused). Their APIs usually require approval or minimum traffic.
-4. **Tours and transfers**: **Viator** (key without approval) and **GetYourGuide** are ready to connect in **Partner APIs**; also the Klook affiliate program, and Kiwitaxi or similar airport-transfer partners.
+4. **Tours and transfers**: **Viator** (affiliate links: key without approval; booking on your own site: with their approval) and **GetYourGuide** are ready to connect in **Partner APIs**; also the Klook affiliate program, and Kiwitaxi or similar airport-transfer partners.
 5. **eSIM**: Airalo's affiliate program; it suits the eSIM category already in the schema.
 
 For direct selling, the next suppliers to talk to are an Amadeus Enterprise or Sabre agreement (through a consolidator if GraceLink is not IATA-accredited), and a hotel supplier with a booking API so hotels can be sold directly too.

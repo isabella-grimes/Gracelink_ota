@@ -82,7 +82,7 @@ function sideHtml(o: NormalizedOffer) {
   const wa = (href: string, label: string, cls: string) => `<a class="btn ${cls}" href="${href}" target="_blank" rel="nofollow noopener">${WA_ICON}<span>${esc(label)}</span></a>`;
   // fares GraceLink sells itself: checkout on this site (same tab), card payment, e-ticket
   const book = o.direct
-    ? `<a class="btn btn-gold" href="${bookLink(o)}" rel="nofollow">${esc(t('results.bookNow'))}</a>`
+    ? `<a class="btn btn-gold" href="${bookLink(o)}" rel="nofollow">${esc(t(o.category === 'tours' ? 'results.seeDates' : 'results.bookNow'))}</a>`
     : own && own.kind !== 'rule'
     ? wa(bookLink(o), t('results.bookWhatsapp'), 'btn-wa')
     : `<a class="btn btn-gold" href="${bookLink(o)}" target="_blank" rel="nofollow sponsored noopener">${esc(t('results.book', { partner: o.provider_name }))}</a>`
@@ -154,8 +154,9 @@ function genericCard(o: NormalizedOffer) {
       ${o.image ? `<img src="${esc(o.image)}" alt="" width="160" height="120" loading="lazy" decoding="async">` : '<div></div>'}
       <div>
         <h3 style="margin:0 0 .2rem;font-size:1.1rem">${esc(o.title || o.provider_name)}</h3>
-        <div style="color:var(--muted)">${esc([o.subtitle !== 'cached' ? o.subtitle : '', o.location, o.duration_text || tourTime(o)].filter(Boolean).join(' · '))}</div>
-        ${o.rating != null ? `<span class="badge ok">${o.rating.toFixed(1)}/10</span>` : ''}
+        <div style="color:var(--muted)">${[o.subtitle !== 'cached' ? o.subtitle : '', o.location, o.duration_text || tourTime(o)].filter(Boolean).map((x) => `<bdi>${esc(x!)}</bdi>`).join(' · ')}</div>
+        ${o.rating != null ? `<span class="badge ok">${o.rating.toFixed(1)}/10</span>${o.direct && o.category === 'tours' ? ` <small style="color:var(--muted)">${o.reviews ? `(${o.reviews}) ` : ''}${esc(t('results.reviewsBy'))}</small>` : ''}` : ''}
+        ${o.direct && o.category === 'tours' && o.direct.refundable ? ` <span class="badge ok">${esc(t('results.freeCancelTour'))}</span>` : ''}
       </div>
     </div>
     ${sideHtml(o)}
@@ -209,7 +210,7 @@ function renderList() {
   $('[data-result-count]').textContent = t('results.count', { n: list.length });
   const note = document.querySelector('[data-redirect-note]');
   const allTeam = state.resp!.offers.length > 0 && state.resp!.offers.every((o) => o.own_booking && o.own_booking.kind !== 'rule' && !o.alternatives?.length);
-  if (note) note.textContent = t(allTeam ? 'results.redirectNoteTeam' : state.resp!.offers.some((o) => o.direct || o.alternatives?.some((a) => a.direct)) ? (cat === 'hotels' ? 'results.redirectNoteDirect.h' : 'results.redirectNoteDirect') : state.resp!.offers.some((o) => o.own_booking) ? 'results.redirectNoteOwn' : 'results.redirectNote');
+  if (note) note.textContent = t(allTeam ? 'results.redirectNoteTeam' : state.resp!.offers.some((o) => o.direct || o.alternatives?.some((a) => a.direct)) ? (cat === 'hotels' ? 'results.redirectNoteDirect.h' : cat === 'tours' ? 'results.redirectNoteDirect.t' : 'results.redirectNoteDirect') : state.resp!.offers.some((o) => o.own_booking) ? 'results.redirectNoteOwn' : 'results.redirectNote');
   // "fastest" only means something where offers have a duration
   $('[data-sort-fastest]').hidden = !(cat === 'flights' || cat === 'transfers' || all.some((o) => o.duration));
   // sort button sub-labels: cheapest price / fastest duration for each sort

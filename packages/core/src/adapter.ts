@@ -61,6 +61,8 @@ export interface HealthResult {
 export interface ProviderAdapter {
   readonly id: string;
   readonly name: string;
+  /** what travellers see instead of `name`, for suppliers that do not want to be named; their error texts stay private too */
+  readonly publicName?: string;
   readonly category: Category;
   readonly priority: number;
   readonly timeoutMs: number;

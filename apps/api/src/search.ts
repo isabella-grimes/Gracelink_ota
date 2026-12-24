@@ -101,7 +101,7 @@ interface ProviderRun {
 
 async function runProvider(app: AppContext, row: ConnectorRow, adapter: ProviderAdapter, q: SearchQuery, settings: Settings): Promise<ProviderRun> {
   const started = Date.now();
-  const base = { provider_id: adapter.id, provider_name: adapter.name };
+  const base = { provider_id: adapter.id, provider_name: adapter.publicName ?? adapter.name };
   const pKey = `p:${adapter.id}:v${row.version}:${await sha256Hex(queryKey(q))}`;
   const ttl = Math.min(adapter.cacheSeconds, 86400);
   if (ttl > 0) {
@@ -129,7 +129,7 @@ async function runProvider(app: AppContext, row: ConnectorRow, adapter: Provider
     return { status: { ...base, status: 'ok', ms: Date.now() - started, count: n.offers.length }, offers: n.offers, exchanges: ctx.exchanges };
   } catch (e) {
     const msg = maskText((e as Error).message, ctx?.secrets ?? {});
-    return { status: { ...base, status: /exceeded|Timed out/.test(msg) ? 'timeout' : 'error', ms: Date.now() - started, count: 0, error: msg.slice(0, 300) }, offers: [], exchanges: ctx?.exchanges ?? [] };
+    return { status: { ...base, status: /exceeded|Timed out/.test(msg) ? 'timeout' : 'error', ms: Date.now() - started, count: 0, error: adapter.publicName ? 'Not available right now' : msg.slice(0, 300) }, offers: [], exchanges: ctx?.exchanges ?? [] };
   } finally {
     if (timer) clearTimeout(timer);
   }
@@ -160,7 +160,7 @@ async function searchOnce(app: AppContext, q: SearchQuery, searchId: string, { s
   const providers: ProviderStatus[] = [];
   const runs: Promise<ProviderRun>[] = [];
   for (const { row, adapter } of adapters) {
-    if (!adapter.supports(q)) { providers.push({ provider_id: adapter.id, provider_name: adapter.name, status: 'skipped', ms: 0, count: 0, error: 'Does not serve this search/market' }); continue; }
+    if (!adapter.supports(q)) { providers.push({ provider_id: adapter.id, provider_name: adapter.publicName ?? adapter.name, status: 'skipped', ms: 0, count: 0, error: 'Does not serve this search/market' }); continue; }
     runs.push(runProvider(app, row, adapter, q, settings));
   }
   const ownAdapter = own.cfg.enabled && q.category === 'flights' && own.fares.some((f) => f.active) ? new OwnFaresAdapter(own.fares) : null;

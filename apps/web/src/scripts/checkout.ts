@@ -6,6 +6,7 @@
 import type { NormalizedOffer } from '@gracelink/core/schema';
 import { api, dateLabel, duration, esc, getJson, localeHref, t, timeOf } from './common';
 import { cancelBadge, payAtHotel, tc } from './stay';
+import { bookedTourHtml } from './tour-view';
 
 interface Quote {
   search_id: string; offer_id: string; category: string; offer: NormalizedOffer; sell_minor: number; currency: string; price_changed: boolean;
@@ -30,13 +31,13 @@ function loadStripe(): Promise<any> {
 }
 
 /** Tells the server the supplier has the payment. Harmless to repeat: the supplier checks the payment itself. */
-export function completeBooking(ref: string, token: string): Promise<Response> {
-  return fetch(api('/checkout/complete'), { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ref, token }) });
+export function completeBooking(ref: string, token: string, paymentToken?: string): Promise<Response> {
+  return fetch(api('/checkout/complete'), { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ref, token, ...(paymentToken ? { payment_token: paymentToken } : {}) }) });
 }
 
 const NAME = /^[A-Za-z][A-Za-z' -]{0,48}[A-Za-z]$|^[A-Za-z]$/;
-const PHONE = /^\+[1-9]\d{6,14}$/;
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+export const PHONE = /^\+[1-9]\d{6,14}$/;
+export const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const PASSPORT = /^[A-Z0-9]{5,20}$/;
 // ISO 3166-1 alpha-2 (plus XK, used on Kosovo passports); names come from the browser in the page language
 const COUNTRIES = ('AD AE AF AG AI AL AM AO AR AS AT AU AW AZ BA BB BD BE BF BG BH BI BJ BM BN BO BR BS BT BW BY BZ CA CD CF CG CH CI CK CL CM CN CO CR CU CV CW CY CZ '
@@ -89,6 +90,7 @@ function stayHtml(o: NormalizedOffer) {
 
 export function tripHtml(o: NormalizedOffer) {
   if (o.category === 'hotels') return stayHtml(o);
+  if (o.category === 'tours') return bookedTourHtml(o as Parameters<typeof bookedTourHtml>[0]);
   return `<div class="airline">${o.airline ? `<img src="https://pics.avs.io/56/56/${encodeURIComponent(o.airline)}.png" width="28" height="28" alt="" loading="lazy" onerror="this.remove()">` : ''}<span>${esc(o.airline_name || o.airline || '')}</span>${o.flight_number ? `<span class="muted">${esc(o.flight_number)}</span>` : ''}</div>
     ${legHtml(t('co.outbound'), o.depart_at, o.arrive_at, o.origin, o.destination, o.duration, o.stops)}
     ${legHtml(t('co.return'), o.return_depart_at, o.return_arrive_at, o.destination, o.origin, o.return_duration, o.return_stops)}
@@ -138,7 +140,7 @@ function passengerHtml(i: number, type: string, docsRequired: boolean, countries
   </fieldset>`;
 }
 
-function setErr(id: string, msg: string | null) {
+export function setErr(id: string, msg: string | null) {
   const el = document.getElementById(`${id}-err`);
   const box = document.querySelector(`[data-field="${id}"]`);
   if (!el || !box) return;
@@ -146,6 +148,18 @@ function setErr(id: string, msg: string | null) {
   box.classList.toggle('invalid', !!msg);
   const input = document.getElementById(id);
   if (input) { if (msg) { input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', `${id}-err`); } else input.removeAttribute('aria-invalid'); }
+}
+
+/** Countries as <option>s, named and sorted in the language of the page. */
+export function countryOptions(only?: string[]): string {
+  let dn: Intl.DisplayNames | null = null;
+  try { dn = new Intl.DisplayNames([document.documentElement.lang || 'en'], { type: 'region' }); } catch { /* old browser: codes only */ }
+  return COUNTRIES.filter((c) => !only?.length || only.includes(c)).map((c) => ({ c, n: (dn?.of(c) as string) || c })).sort((a, b) => a.n.localeCompare(b.n)).map((x) => `<option value="${x.c}">${esc(x.n)}</option>`).join('');
+}
+
+/** The terms page set in the admin panel: only a path on this site or an https:// page (the server checks this too). */
+export function termsHref(url: string): string | null {
+  return /^\/(?![\/\\])\S*$/.test(url) ? localeHref(url) : /^https:\/\/[^\s/?#\\]+(?:[/?#]\S*)?$/i.test(url) ? url : null;
 }
 
 export function initCheckout() {
@@ -161,11 +175,6 @@ export function initCheckout() {
   if (!/^[a-z0-9]{4,40}$/i.test(s) || !/^[a-z0-9]{4,60}$/i.test(o)) { show('[data-loading]', false); show('[data-gone]'); return; }
 
   let quote: Quote;
-  const countryNames = ((only?: string[]) => {
-    let dn: Intl.DisplayNames | null = null;
-    try { dn = new Intl.DisplayNames([document.documentElement.lang || 'en'], { type: 'region' }); } catch { /* old browser: codes only */ }
-    return COUNTRIES.filter((c) => !only?.length || only.includes(c)).map((c) => ({ c, n: (dn?.of(c) as string) || c })).sort((a, b) => a.n.localeCompare(b.n)).map((x) => `<option value="${x.c}">${esc(x.n)}</option>`).join('');
-  });
 
   const renderQuote = (q: Quote) => {
     quote = q;
@@ -184,14 +193,12 @@ export function initCheckout() {
     const exp = $('[data-expires]', root)!;
     exp.hidden = !q.expires_at;
     if (q.expires_at) exp.textContent = t('co.expires', { time: new Date(q.expires_at).toLocaleTimeString(document.documentElement.lang === 'ar' ? 'ar-SA-u-nu-latn' : 'en-GB', { hour: '2-digit', minute: '2-digit' }) });
-    const termsLink = $<HTMLAnchorElement>('[data-terms-link]', root)!;
-    // only a path on this site or an https:// page (the server checks this too)
-    if (/^\/(?![\/\\])\S*$/.test(q.terms_url)) termsLink.href = localeHref(q.terms_url);
-    else if (/^https:\/\/[^\s/?#\\]+(?:[/?#]\S*)?$/i.test(q.terms_url)) termsLink.href = q.terms_url;
+    const terms = termsHref(q.terms_url);
+    if (terms) $<HTMLAnchorElement>('[data-terms-link]', root)!.href = terms;
   };
 
   const renderForm = (q: Quote) => {
-    $('[data-pax-list]', root)!.innerHTML = q.passenger_types.map((type, i) => passengerHtml(i, type, q.documents_required, countryNames(), q.nationality_required ? countryNames(q.nationalities) : null)).join('');
+    $('[data-pax-list]', root)!.innerHTML = q.passenger_types.map((type, i) => passengerHtml(i, type, q.documents_required, countryOptions(), q.nationality_required ? countryOptions(q.nationalities) : null)).join('');
     show('[data-form]');
   };
 

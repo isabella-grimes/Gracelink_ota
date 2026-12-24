@@ -1,4 +1,6 @@
 /** UI strings (English + Arabic). Admins can override any key from Admin → Content → Translations. */
+import { tourAr, tourEn } from './tour-i18n';
+
 export type Locale = 'en' | 'ar';
 
 const en = {
@@ -157,6 +159,30 @@ const en = {
   'results.more': 'More partners are still answering…',
   'bk.explain.waiting.h': 'The hotel is still confirming this booking. This can take a few hours. Your card is on hold, not charged, and we will email you.',
   'terms.title': 'Booking terms',
+  // tours booked on this site; keys ending in .t replace the flight wording
+  'results.directNote.t': 'Sold by our tour partner · secure card payment · ticket by email',
+  'results.seeDates': 'See dates and book', 'results.freeCancelTour': 'Free cancellation',
+  'results.reviewsBy': 'collected by Viator and Tripadvisor',
+  'results.redirectNoteDirect.t': 'Tours marked "See dates and book" are booked and paid on this site. Our tour partner sells them, takes the card payment and sends the ticket. Prices can change until you book.',
+  'co.testMode.t': 'Test mode: this is a test booking. No real place is reserved and test cards are not charged.',
+  'co.trip.t': 'Your tour',
+  'co.conditions.t': 'Cancellation',
+  'co.passengers.t': 'Booked by',
+  'co.type.booker': 'Booker',
+  'bk.thanks.t': 'Thank you! We are confirming your tour with the operator.',
+  'bk.airlineRef.t': 'Booking number at the tour partner',
+  'bk.status.authorized.t': 'Card accepted, booking your tour',
+  'bk.status.booking.t': 'Waiting for the tour operator to confirm',
+  'bk.explain.confirmed.t': 'Your tour is booked. Your ticket comes by email from our tour partner.',
+  'bk.explain.failed.t': 'This tour could not be booked. If your bank shows a hold for this payment, it is released automatically within a few days.',
+  'bk.explain.needs_attention.t': 'We are checking this booking with our tour partner. We will contact you shortly; you do not need to book again.',
+  'bk.explain.waiting.t': 'The operator still has to confirm this tour. That usually takes a few hours and can take up to 72 hours. Your card is charged only when it is confirmed. You will get an email.',
+  'bk.explain.cancelled.t': 'This tour is cancelled. Any refund goes back to the card you used, from our tour partner.',
+  'bk.voucher': 'Open your ticket',
+  'bk.voucherEmail': 'Your ticket is sent only to the email address you booked with.',
+  'bk.pickup': 'Pickup',
+  'bk.meet': 'Meeting point',
+  ...tourEn,
 };
 
 export type Key = keyof typeof en;
@@ -260,7 +286,7 @@ const ar: Record<Key, string> = {
   'co.terms': 'أوافق على شروط الحجز وشروط سعر شركة الطيران، وأؤكد أن بيانات المسافرين مطابقة لجوازات السفر.', 'co.termsLink': 'شروط الحجز',
   'co.pay': 'المتابعة إلى الدفع الآمن', 'co.paying': 'جارٍ فتح صفحة الدفع…', 'co.payNote': 'تدفع عبر صفحة Stripe الآمنة. لا يُخصم المبلغ من بطاقتك إلا بعد إصدار شركة الطيران للتذكرة، وإذا تعذّر الحجز يُلغى الحجز المؤقت على البطاقة.',
   'co.charged': 'سيتم الخصم بعملة {currency}.', 'co.fix': 'يرجى مراجعة الحقول المحددة.', 'co.error': 'حدث خطأ ما. يرجى المحاولة مرة أخرى.', 'co.expires': 'هذا السعر محجوز حتى {time}.',
-  'co.err.name': 'استخدم الأحرف الإنجليزية كما في الجواز', 'co.err.required': 'مطلوب', 'co.err.email': 'أدخل بريداً إلكترونياً صحيحاً', 'co.err.phone': 'استخدم الصيغة الدولية، مثل +966536652276', 'co.err.passport': 'من 5 إلى 20 حرفاً أو رقماً',
+  'co.err.name': 'استخدم الأحرف الإنجليزية كما في الجواز', 'co.err.required': 'مطلوب', 'co.err.email': 'أدخل بريداً إلكترونياً صحيحاً', 'co.err.phone': 'استخدم الصيغة الدولية، مثل ‎+966536652276', 'co.err.passport': 'من 5 إلى 20 حرفاً أو رقماً',
   'bk.title': 'حجزك', 'bk.find': 'ابحث عن حجزك', 'bk.ref': 'رقم الحجز', 'bk.email': 'البريد الإلكتروني المستخدم في الحجز', 'bk.lookup': 'عرض الحجز', 'bk.notFound': 'لم نجد حجزاً بهذه البيانات.',
   'bk.thanks': 'شكراً لك! نؤكد حجزك الآن مع شركة الطيران.', 'bk.airlineRef': 'مرجع شركة الطيران', 'bk.tickets': 'التذكرة الإلكترونية', 'bk.total': 'المبلغ المدفوع', 'bk.invoice': 'الفاتورة {number}', 'bk.downloadInvoice': 'عرض الفاتورة أو طباعتها',
   'bk.status.awaiting_payment': 'بانتظار الدفع', 'bk.status.authorized': 'تم استلام الدفع، جارٍ إصدار التذكرة', 'bk.status.booking': 'جارٍ إصدار التذكرة', 'bk.status.confirmed': 'مؤكد',
@@ -311,6 +337,29 @@ const ar: Record<Key, string> = {
   'results.more': 'ما زال بعض الشركاء يرسلون نتائجهم…',
   'bk.explain.waiting.h': 'ما زال الفندق يؤكد هذا الحجز، وقد يستغرق ذلك بضع ساعات. المبلغ محجوز على بطاقتك ولم يُخصم، وسنراسلك بالبريد الإلكتروني.',
   'terms.title': 'شروط الحجز',
+  'results.directNote.t': 'يبيعها شريك الجولات لدينا · دفع آمن بالبطاقة · التذكرة بالبريد',
+  'results.seeDates': 'عرض المواعيد والحجز', 'results.freeCancelTour': 'إلغاء مجاني',
+  'results.reviewsBy': 'جمعتها Viator وTripadvisor',
+  'results.redirectNoteDirect.t': 'الجولات التي عليها «عرض المواعيد والحجز» تُحجز وتُدفع في هذا الموقع. يبيعها شريك الجولات لدينا ويستلم الدفع بالبطاقة ويرسل التذكرة. قد تتغير الأسعار حتى لحظة الحجز.',
+  'co.testMode.t': 'وضع تجريبي: هذا حجز تجريبي، لا تُحجز أماكن حقيقية ولا تُخصم بطاقات الاختبار.',
+  'co.trip.t': 'جولتك',
+  'co.conditions.t': 'الإلغاء',
+  'co.passengers.t': 'صاحب الحجز',
+  'co.type.booker': 'صاحب الحجز',
+  'bk.thanks.t': 'شكراً لك! نؤكد جولتك الآن مع المنظّم.',
+  'bk.airlineRef.t': 'رقم الحجز لدى شريك الجولات',
+  'bk.status.authorized.t': 'قُبلت البطاقة، جارٍ حجز جولتك',
+  'bk.status.booking.t': 'بانتظار تأكيد منظّم الجولة',
+  'bk.explain.confirmed.t': 'تم حجز جولتك، وتصلك التذكرة بالبريد الإلكتروني من شريك الجولات لدينا.',
+  'bk.explain.failed.t': 'تعذّر حجز هذه الجولة. إذا ظهر مبلغ محجوز لدى البنك لهذه العملية فسيُلغى تلقائياً خلال بضعة أيام.',
+  'bk.explain.needs_attention.t': 'نراجع هذا الحجز مع شريك الجولات وسنتواصل معك قريباً، ولا داعي للحجز مرة أخرى.',
+  'bk.explain.waiting.t': 'ما زال على المنظّم تأكيد هذه الجولة. يستغرق ذلك عادةً بضع ساعات وقد يصل إلى 72 ساعة. لا يُخصم المبلغ من بطاقتك إلا بعد التأكيد، وسنراسلك بالبريد الإلكتروني.',
+  'bk.explain.cancelled.t': 'أُلغيت هذه الجولة. يُعاد أي مبلغ مستحق إلى البطاقة التي استخدمتها من شريك الجولات لدينا.',
+  'bk.voucher': 'فتح التذكرة',
+  'bk.voucherEmail': 'تُرسل تذكرتك إلى البريد الإلكتروني المستخدم في الحجز فقط.',
+  'bk.pickup': 'مكان الاصطحاب',
+  'bk.meet': 'نقطة اللقاء',
+  ...tourAr,
 };
 
 export const DICTS: Record<Locale, Record<Key, string>> = { en, ar };

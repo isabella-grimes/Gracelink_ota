@@ -111,7 +111,7 @@ const cur = (s: unknown) => { const c = String(s ?? '').toUpperCase(); return /^
 const list = (v: unknown): any[] => (Array.isArray(v) ? v : []);
 
 /** Amounts arrive as JSON numbers (or numeric strings); null when missing or not a plain price. */
-function minorOf(amount: unknown, currency: string): number | null {
+export function minorOf(amount: unknown, currency: string): number | null {
   if (amount == null || amount === '' || !currency) return null;
   const n = Number(amount);
   if (!Number.isFinite(n) || n < 0) return null;

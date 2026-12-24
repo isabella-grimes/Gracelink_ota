@@ -1,11 +1,12 @@
 /**
- * Booking suppliers: providers GraceLink books through and sells itself (Duffel and LiteAPI today;
+ * Booking suppliers: providers GraceLink books through and sells itself (Duffel, LiteAPI and Viator today;
  * Amadeus, Sabre and others plug in here once their contracts are signed). A booking supplier is also a
  * normal ProviderAdapter for search, so search, normalise and health check work the same as for
  * every other connector; these extra methods cover re-pricing, ordering and cancelling.
  */
 import type { AdapterContext, ProviderAdapter } from '../adapter';
 import type { NormalizedOffer } from '../schema';
+import type { TourAnswer, TourDetails, TourLanguage, TourPax, TourSlot } from './tour';
 import type { ContactInput, GuestInput, PassengerInput } from './types';
 
 /** A card payment the supplier takes itself, ready for the customer to pay in the browser. */
@@ -68,9 +69,14 @@ export interface SupplierOrderInput {
   contact: ContactInput;
   /** GraceLink booking reference, stored with the supplier order */
   reference: string;
-  /** the customer already paid the supplier with this prepared payment */
-  paid?: { prebook_id: string; transaction_id: string };
+  /** the customer already paid the supplier with this prepared payment; `token`: their card, as the supplier's own form handed it over */
+  paid?: { prebook_id: string; transaction_id: string; token?: string };
+  /** tours: who books, and what the operator asked */
+  tour?: { booker: { given_name: string; family_name: string }; answers: TourAnswer[]; language?: TourLanguage };
 }
+
+/** Where the customer's ticket is. `restricted`: it may only be sent to their email address, never shown on a page. */
+export interface SupplierVoucher { url: string; format: 'HTML' | 'PDF'; restricted: boolean }
 
 export interface SupplierOrder {
   order_id: string;
@@ -86,6 +92,13 @@ export interface SupplierOrder {
   refund_minor?: number;
   refund_currency?: string;
   test_mode: boolean;
+  voucher?: SupplierVoucher;
+  /** pending: do not ask the supplier again before then (ms) */
+  next_check_at?: number;
+  /** pending: the supplier has no booking with this id (yet); it may never have been made */
+  missing?: boolean;
+  /** what the supplier says GraceLink earns, when it repeats it with the order */
+  commission_minor?: number;
 }
 
 export interface CancelQuote {
@@ -115,6 +128,8 @@ export interface BookingSupplier {
   readonly supplier: string;
   /** time allowed for re-pricing and booking calls, when longer than for a search */
   readonly bookingTimeoutMs?: number;
+  /** the supplier wants at least this long between two questions about the same booking */
+  readonly statusGapMs?: number;
   /** `collect`: also prepare the customer's payment to the supplier, when that is possible at this point */
   getOffer(supplierOfferId: string, ctx: AdapterContext, opts?: { collect?: boolean }): Promise<SupplierOffer>;
   /** Suppliers that take the card themselves but need the travellers first (flights). */
@@ -128,7 +143,34 @@ export interface BookingSupplier {
   confirmCancel(quoteId: string, orderId: string, ctx: AdapterContext): Promise<CancelQuote>;
 }
 
+/** A tour held for one customer, with the payment ready for the supplier's card form. */
+export interface TourHold {
+  cart_ref: string;
+  booking_ref: string;
+  /** opens the supplier's card form for this one payment: only for the paying customer's browser; never stored or logged */
+  session_token: string;
+  amount_minor: number;
+  currency: string;
+  commission_minor: number | null;
+  /** the price is fixed until then (ms); after that the tour has to be held again */
+  valid_until: number;
+}
+
+export interface TourHoldInput { code: string; option: string; start_time?: string; date: string; pax: TourPax[]; currency: string; reference: string; /** scheme and host of the page with the card form */ origin: string }
+
+/** Suppliers of tours: the date and the travellers are chosen after the search, on the tour's own page. */
+export interface TourSupplier {
+  getTour(code: string, ctx: AdapterContext): Promise<TourDetails>;
+  /** Live places and prices. Only for a date and travellers a customer picked. */
+  checkTour(input: { code: string; date: string; pax: TourPax[]; currency: string }, ctx: AdapterContext): Promise<TourSlot[]>;
+  /** Only when the customer is about to pay. */
+  holdTour(input: TourHoldInput, ctx: AdapterContext): Promise<TourHold>;
+}
+
 export type BookableAdapter = ProviderAdapter & BookingSupplier;
+export type TourAdapter = BookableAdapter & TourSupplier;
+
+export const isTourSupplier = (a: ProviderAdapter): a is TourAdapter => isBookingSupplier(a) && typeof (a as Partial<TourSupplier>).holdTour === 'function';
 
 export function isBookingSupplier(a: ProviderAdapter): a is BookableAdapter {
   return typeof (a as Partial<BookingSupplier>).createOrder === 'function' && typeof (a as Partial<BookingSupplier>).getOffer === 'function';

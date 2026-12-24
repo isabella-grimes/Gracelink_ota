@@ -66,7 +66,7 @@ export const PARTNERS: Partner[] = [
     key: 'viator', name: 'Viator', categories: ['tours'], status: 'ready', file: viator, host: 'api.viator.com',
     about: 'Tours, activities and attraction tickets (a Tripadvisor company). Travellers book on viator.com.',
     access: 'Basic Access comes with a normal affiliate account, without approval: Tools → Affiliate API, then confirm your email.',
-    notes: ['Viator only pays for its links left unchanged, so bookings show in your Viator account (campaign "gracelink"), not matched to single clicks here.', 'Affiliate accounts get no Arabic texts: titles are in English.'],
+    notes: ['Viator only pays for its links left unchanged, so bookings show in your Viator account (campaign "gracelink"), not matched to single clicks here.', 'Affiliate accounts get no Arabic texts: titles are in English.', 'With Viator\'s "Full Access + Booking Affiliate", customers can book on your own site instead: set that up under Booking suppliers → Viator.'],
     fields: [{ key: 'api_key', label: 'API key', hint: 'Viator partner account → Tools → Affiliate API.', kind: 'secret' }, environment],
     apply: setEnvironment, current: readEnvironment,
     links: [['Get an account', 'https://partnerresources.viator.com/travel-commerce/affiliate/'], ['Documentation', 'https://docs.viator.com/partner-api/technical/']],

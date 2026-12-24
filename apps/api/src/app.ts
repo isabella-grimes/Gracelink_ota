@@ -10,7 +10,7 @@ import { bookingHousekeeping } from './booking';
 import { syncCrm } from './crm';
 import { pruneVisits } from './visitor';
 import { VisaSetupSchema } from '@gracelink/core';
-import { BuiltinDuffelSchema, BuiltinLiteApiFlightsSchema, BuiltinLiteApiHotelsSchema, createConnector, getContent, getSettings, listConnectors, now } from './repo';
+import { BuiltinDuffelSchema, BuiltinLiteApiFlightsSchema, BuiltinLiteApiHotelsSchema, BuiltinViatorSchema, createConnector, getContent, getSettings, listConnectors, now } from './repo';
 
 type HEnv = { Variables: { app: AppContext } };
 
@@ -23,8 +23,8 @@ export async function ensureSeed(app: AppContext) {
   if (!rows.some((r) => r.kind === 'builtin' && r.builtin === 'duffel')) {
     await createConnector(app.db, { id: 'duffel_main', kind: 'builtin', builtin: 'duffel', definition: BuiltinDuffelSchema.parse({}), enabled: false, note: 'seeded built-in adapter' });
   }
-  // LiteAPI (direct booking, flights and hotels): the same, until an API key is saved
-  for (const [builtin, id, schema] of [['liteapi_flights', 'liteapi_flights_main', BuiltinLiteApiFlightsSchema], ['liteapi_hotels', 'liteapi_hotels_main', BuiltinLiteApiHotelsSchema]] as const) {
+  // LiteAPI (direct booking, flights and hotels) and Viator (tours): the same, until an API key is saved
+  for (const [builtin, id, schema] of [['liteapi_flights', 'liteapi_flights_main', BuiltinLiteApiFlightsSchema], ['liteapi_hotels', 'liteapi_hotels_main', BuiltinLiteApiHotelsSchema], ['viator', 'viator_main', BuiltinViatorSchema]] as const) {
     if (!rows.some((r) => r.kind === 'builtin' && r.builtin === builtin)) {
       await createConnector(app.db, { id, kind: 'builtin', builtin, definition: schema.parse({}), enabled: false, note: 'seeded built-in adapter' });
     }
