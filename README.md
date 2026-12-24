@@ -524,9 +524,8 @@ What to know:
 
 | Partner | For | You need | Good to know |
 | --- | --- | --- | --- |
-| Travelpayouts | Flights (Aviasales) | Partner ID (marker) and API token from a free account | Prices other Aviasales users found recently, so many exact dates have none. Every flight search therefore also gets a **See prices on Aviasales** button that opens the live results with your Partner ID. Live prices inside this site need their approval (at least 50,000 monthly users) |
 | LiteAPI | Hotels | API key and your LiteAPI white-label domain | See [LiteAPI hotels](#liteapi-hotels) |
-| Viator | Tours | API key: partner account → Tools → Affiliate API (Basic Access, no approval) | English titles only. Prices in 35 currencies, not SAR: those visitors see converted GBP prices |
+| Viator | Tours | API key: partner account → Tools → Affiliate API (Basic Access, no approval) | Prices are Viator's lowest ones for one person, shown as "from … per person". English titles only. Prices in 35 currencies, not SAR: those visitors see converted GBP prices |
 | GetYourGuide | Tours | API access token from GetYourGuide | English and Arabic. No photos until they confirm the picture format |
 
 **Links that must not be changed:** Viator pays commission only on its links left exactly as given, so GraceLink adds no sub-ID to them. Clicks are still logged here, but bookings appear only in your Viator account (campaign `gracelink`). GetYourGuide is set the same way until it confirms that a sub-ID may be added. For another partner with this rule, turn on **This partner's links must not be changed** in the connector's **Deep link** step.

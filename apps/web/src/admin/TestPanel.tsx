@@ -48,7 +48,7 @@ const COLS: Record<string, string[]> = {
 
 export function OffersTable({ offers, category }: { offers: any[]; category: string }) {
   if (!offers.length) return <p class="muted">No offers mapped. An item needs a numeric price to count.</p>;
-  let cols = COLS[category] || ['price', 'currency', 'title', 'subtitle', 'location', 'duration_text', 'rating', 'deeplink'];
+  let cols = COLS[category] || ['price', 'currency', 'price_basis', 'title', 'subtitle', 'location', 'duration_text', 'rating', 'deeplink'];
   const present = new Set(offers.flatMap((o) => Object.keys(o).filter((k) => o[k] !== undefined && o[k] !== null && o[k] !== '')));
   cols = cols.filter((c) => present.has(c) || c === 'price');
   return (

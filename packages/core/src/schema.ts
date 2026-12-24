@@ -113,8 +113,12 @@ export interface NormalizedOffer {
   pay_at_hotel?: { description: string; amount: number; currency: string }[];
 
   // other categories
+  /** what `price` means: "from" (a starting price) or "from_person" (a starting price for one person); empty: the total */
+  price_basis?: string;
   location?: string;
   duration_text?: string;
+  /** minutes: the longest it can take, when `duration` is only the shortest */
+  duration_max?: number;
 }
 
 /** Field metadata used by the admin visual mapper and validation. */
@@ -162,6 +166,8 @@ export const NORMALIZED_FIELDS: FieldMeta[] = [
   { key: 'price_per_night', type: 'number', label: 'Price per night', categories: ['hotels'] },
   { key: 'location', type: 'string', label: 'Location', categories: ['cars', 'tours', 'insurance', 'esim', 'transfers', 'other'] },
   { key: 'duration_text', type: 'string', label: 'Duration / validity text', categories: ['tours', 'insurance', 'esim', 'other'] },
+  { key: 'duration_max', type: 'integer', label: 'Longest duration (minutes)', categories: ['tours'] },
+  { key: 'price_basis', type: 'string', label: 'Price is: from / from_person (empty = total)', categories: ['cars', 'tours', 'insurance', 'esim', 'transfers', 'other'] },
 ];
 
 export const MAPPABLE_FIELD_KEYS = NORMALIZED_FIELDS.map((f) => f.key as string);

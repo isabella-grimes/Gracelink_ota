@@ -172,7 +172,7 @@ button, input, select { font: inherit; color: inherit; }
 .field .val { text-align: start; cursor: pointer; }
 .od { display: grid; grid-template-columns: 1fr; gap: .5rem; position: relative; }
 .swap { position: absolute; inset-inline-end: 12px; top: 50%; transform: translateY(-50%); width: 32px; height: 32px; border-radius: 50%; cursor: pointer; z-index: 7; display: grid; place-items: center; }
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; border: 0; border-radius: 12px; padding: .9rem 1.4rem; font-weight: 700; cursor: pointer; text-decoration: none; }
+.btn { text-align: center; display: inline-flex; align-items: center; justify-content: center; gap: .5rem; border: 0; border-radius: 12px; padding: .9rem 1.4rem; font-weight: 700; cursor: pointer; text-decoration: none; }
 .btn-gold { background: linear-gradient(180deg, var(--gold), var(--gold-strong)); color: var(--night); box-shadow: 0 8px 20px -10px rgba(200,150,63,.9); }
 .btn-gold:hover { filter: brightness(1.05); }
 .btn-navy { background: var(--btn-navy); color: #fff; }

@@ -30,7 +30,7 @@ Every connector, built-in or admin-created, returns offers in this shape (`packa
 | Hotels | `hotel_name`, `stars` (0–5), `address`, `city`, `lat`, `lng`, `check_in`, `check_out`, `price_per_night` |
 | Own bookings | `own_booking` (`own_fare` for fares the GraceLink team enters, `rule` for partner flights the team can also ticket, plus an optional note), `baggage` |
 | Direct selling | `direct` (what the customer sees for a fare GraceLink sells itself: selling price, fare conditions, baggage, whether passports are needed). The supplier's own price and offer ID are kept server-side only and are never sent to the browser. |
-| Cars, tours, insurance, eSIM, transfers, other | `location`, `duration_text`, plus `address`/`city`/`lat`/`lng`/`duration` where relevant |
+| Cars, tours, insurance, eSIM, transfers, other | `location`, `duration_text`, `duration_max`, `price_basis` (`from` or `from_person` when the partner only gives a starting price), plus `address`/`city`/`lat`/`lng`/`duration` where relevant |
 
 A search request is normalized too (`SearchQuery`: category, trip type, origin, destination, dates, legs for multi-city, travellers, rooms, cabin, location, currency, locale, country). A response carries the offers, the per-partner status (ok, error, timeout, skipped, rate-limited, cached, with timings) and, for multi-city, offers grouped by leg.
 

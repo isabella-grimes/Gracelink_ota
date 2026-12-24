@@ -44,6 +44,8 @@ describe('Viator', () => {
     { productCode: '5010SYD', title: 'Desert Safari', images: [{ variants: [{ height: 50, width: 75, url: 'https://media.example/s.jpg' }, { height: 267, width: 400, url: 'https://media.example/m.jpg' }, { height: 480, width: 720, url: 'https://media.example/l.jpg' }] }],
       reviews: { totalReviews: 120, combinedAverageRating: 4.5 }, duration: { fixedDurationInMinutes: 360 }, pricing: { summary: { fromPrice: 57.8 }, currency: 'GBP' }, productUrl: link },
     { productCode: 'NOPRICE', title: 'No price', pricing: {}, productUrl: link },
+    { productCode: 'VARIES', title: 'City walk', duration: { variableDurationFromMinutes: 120, variableDurationToMinutes: 240 }, pricing: { summary: { fromPrice: 20 }, currency: 'GBP' }, productUrl: link },
+    { productCode: 'TEXT', title: 'Boat trip', duration: { unstructuredDuration: 'Half a day' }, pricing: { summary: { fromPrice: 30 }, currency: 'GBP' }, productUrl: link },
   ] } };
 
   it('searches by place and dates, and maps price, rating and photo', async () => {
@@ -53,7 +55,13 @@ describe('Viator', () => {
     expect(r.url.searchParams.get('campaign-value')).toBe('gracelink');
     expect(r.headers).toMatchObject({ 'exp-api-key': 'vk', accept: 'application/json;version=2.0', 'accept-language': 'en-US' });
     expect(r.body).toEqual({ searchTerm: 'Dubai', currency: 'GBP', productFiltering: { dateRange: { from: '2027-03-10', to: '2027-03-14' } }, searchTypes: [{ searchType: 'PRODUCTS', pagination: { start: 1, count: 50 } }] });
-    expect(r.offers).toHaveLength(1);
+    expect(r.offers).toHaveLength(3);
+    // Viator's price is the lowest one for one person, whatever the number of travellers searched
+    expect(r.offers.every((o) => o.price_basis === 'from_person')).toBe(true);
+    expect(r.offers[0].duration_max).toBeUndefined();
+    expect(r.offers[1]).toMatchObject({ provider_offer_id: 'VARIES', duration: 120, duration_max: 240 });
+    expect(r.offers[2]).toMatchObject({ provider_offer_id: 'TEXT', duration_text: 'Half a day' });
+    expect(r.offers[2].duration).toBeUndefined();
     expect(r.offers[0]).toMatchObject({ title: 'Desert Safari', price: 57.8, currency: 'GBP', rating: 9, reviews: 120, duration: 360, image: 'https://media.example/m.jpg' });
   });
 
@@ -68,8 +76,11 @@ describe('GetYourGuide', () => {
   const link = 'https://www.getyourguide.com/dubai-l173/tour-t1234/?partner_id=ABC123';
   it('searches in the language of the visitor and maps the tours', async () => {
     const r = await run('getyourguide-tours.json', { access_token: 'gt' }, { data: { tours: [
-      { tour_id: 1234, title: 'رحلة سفاري', price: { values: { amount: 41.5 } }, overall_rating: 4.6, number_of_ratings: 88, coordinates: { lat: 25.2, long: 55.3 }, url: link },
+      { tour_id: 1234, title: 'رحلة سفاري', price: { values: { amount: 41.5 }, description: 'individual' }, overall_rating: 4.6, number_of_ratings: 88, coordinates: { lat: 25.2, long: 55.3 }, url: link },
+      { tour_id: 5, title: 'Private boat', price: { values: { amount: 300 }, description: 'per group' }, url: link },
+      { tour_id: 6, title: 'Museum', price: { values: { amount: 9 } }, url: link },
     ] } });
+    expect(r.offers.map((o) => o.price_basis)).toEqual(['from_person', 'per group', 'from']);
     expect(r.url.origin + r.url.pathname).toBe('https://api.getyourguide.com/1/tours');
     expect(Object.fromEntries(r.url.searchParams)).toEqual({ q: 'Dubai', cnt_language: 'ar', currency: 'GBP', 'date[]': '2027-03-10T00:00:00', limit: '50' });
     expect(r.headers['x-access-token']).toBe('gt');

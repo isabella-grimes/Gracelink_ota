@@ -88,7 +88,7 @@ function sideHtml(o: NormalizedOffer) {
     : `<a class="btn btn-gold" href="${bookLink(o)}" target="_blank" rel="nofollow sponsored noopener">${esc(t('results.book', { partner: o.provider_name }))}</a>`
       + (own?.kind === 'rule' ? wa(`${bookLink(o)}?via=whatsapp`, t('results.orWhatsapp'), 'btn-wa-ghost') : '');
   return `<div class="side">
-    <div class="amount">${esc(money(price, cur))}${nightly ? ` <small>${esc(t('results.total'))}</small>` : ''}</div>
+    <div class="amount">${o.price_basis ? `<small>${esc(t('results.from'))}</small> ` : ''}${esc(money(price, cur))}${o.price_basis === 'from_person' ? ` <small>${esc(t('results.perPerson'))}</small>` : ''}${nightly ? ` <small>${esc(t('results.total'))}</small>` : ''}</div>
     ${nightly ? `<div class="partner">${esc(money(price / nightly, cur))} ${esc(t('results.perNight'))}</div>` : ''}
     ${book}
     ${o.direct ? `<div class="partner">${esc(tc(o.category, 'results.directNote'))}${o.direct.test_mode ? ` <span class="badge warn">${esc(t('results.testFare'))}</span>` : ''}</div>` : ''}
@@ -142,13 +142,19 @@ function hotelCard(o: NormalizedOffer) {
   </article>`;
 }
 
+/** "3h 30m", "2h 00m – 4h 00m" or, for whole days, "4 days" */
+function tourTime(o: NormalizedOffer) {
+  const one = (m: number) => (m >= 1440 && m % 1440 === 0 ? new Intl.NumberFormat(locale(), { style: 'unit', unit: 'day', unitDisplay: 'long' }).format(m / 1440) : duration(m));
+  return !o.duration ? '' : o.duration_max && o.duration_max > o.duration ? `${one(o.duration)} – ${one(o.duration_max)}` : one(o.duration);
+}
+
 function genericCard(o: NormalizedOffer) {
   return `<article class="offer">
     <div class="hotel">
       ${o.image ? `<img src="${esc(o.image)}" alt="" width="160" height="120" loading="lazy" decoding="async">` : '<div></div>'}
       <div>
         <h3 style="margin:0 0 .2rem;font-size:1.1rem">${esc(o.title || o.provider_name)}</h3>
-        <div style="color:var(--muted)">${esc([o.subtitle !== 'cached' ? o.subtitle : '', o.location, o.duration_text || duration(o.duration)].filter(Boolean).join(' · '))}</div>
+        <div style="color:var(--muted)">${esc([o.subtitle !== 'cached' ? o.subtitle : '', o.location, o.duration_text || tourTime(o)].filter(Boolean).join(' · '))}</div>
         ${o.rating != null ? `<span class="badge ok">${o.rating.toFixed(1)}/10</span>` : ''}
       </div>
     </div>
