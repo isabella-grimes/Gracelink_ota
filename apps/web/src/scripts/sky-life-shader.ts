@@ -179,19 +179,19 @@ void main() {
   outColor = shown(mix(c, around(-v), 1.0 - exp(vPos.z / 420.0)));
 }`;
 
-/** Puts the small picture into the scene; far things pass behind the clouds (uBehind), which are kept in uPuffs. */
+/** Puts the small picture into the scene; far things pass behind the clouds (uBehind), whose cover is the kept sky's opacity. */
 export const LAYER_VERTEX = /* glsl */ `#version 300 es
 void main() { gl_Position = vec4(vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)) * 2.0 - 1.0, 0.0, 1.0); }`;
 export const LAYER_FRAGMENT = /* glsl */ `#version 300 es
 precision highp float;
-uniform sampler2D uLayer, uPuffs;
+uniform sampler2D uLayer;
+uniform highp sampler2D uSky;
 uniform vec4 uPart;                     // corner of the box on the screen (pixels); picture coordinates per pixel
-uniform vec2 uRes;
 uniform float uAlpha, uBehind;
 out vec4 outColor;
 void main() {
   vec4 c = texture(uLayer, (gl_FragCoord.xy - uPart.xy) * uPart.zw);
-  float hidden = uBehind * smoothstep(0.05, 0.75, texture(uPuffs, gl_FragCoord.xy / uRes).a);
+  float hidden = uBehind * smoothstep(0.05, 0.75, texelFetch(uSky, ivec2(gl_FragCoord.xy), 0).a);
   outColor = c * uAlpha * (1.0 - hidden);
 }`;
 
@@ -212,8 +212,8 @@ void main() {
 export const TRAIL_FRAGMENT = /* glsl */ `#version 300 es
 precision highp float;
 in vec2 vAt;
-uniform sampler2D uGrain, uPuffs;
-uniform vec2 uRes;
+uniform sampler2D uGrain;
+uniform highp sampler2D uSky;
 uniform vec3 uColor;
 uniform float uAlpha, uMoved;           // metres flown, so that the vapour stays where it was made
 out vec4 outColor;
@@ -227,7 +227,7 @@ void main() {
   float grain = puff(vec2(place * 0.06, y * 0.12 + 20.0)) * 0.6 + puff(vec2(place * 0.19, y * 0.3 + 40.0)) * 0.4;
   a = min(a, 1.0) * mix(1.0, smoothstep(0.12, 0.75, grain), 0.35 + 0.6 * old);
   a *= smoothstep(24.0, 75.0, s) * exp(-s / 1100.0) * 0.8;
-  a *= 1.0 - smoothstep(0.03, 0.6, texture(uPuffs, gl_FragCoord.xy / uRes).a);
+  a *= 1.0 - smoothstep(0.03, 0.6, texelFetch(uSky, ivec2(gl_FragCoord.xy), 0).a);
   outColor = vec4(uColor, 1.0) * a * uAlpha;
 }`;
 

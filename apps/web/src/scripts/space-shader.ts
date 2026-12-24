@@ -8,6 +8,9 @@
  * computed in linear light, then tone-mapped and encoded for the screen.
  */
 
+/** The pictures of the clouds reach this much past the screen's edges, so that there is something to blow in from there. */
+export const PUFF_ROOM = '1.06';
+
 export const VERTEX = /* glsl */ `#version 300 es
 void main() {
   // one triangle that covers the screen
@@ -45,7 +48,11 @@ uniform float uMeteorGlow; // its brightness, 0 when there is none
 uniform sampler2D uDay;    // sRGB colour
 uniform sampler2D uNight;  // city lights, red channel
 uniform sampler2D uClouds; // cloud cover, red channel
-uniform sampler2D uPuffs;  // the clouds from below (PUFFS)
+// the clouds from below (PUFFS): two pictures of them, one a moment older, that turn into one another
+uniform sampler2D uPuffs, uPuffsNext;
+uniform float uPuffMix;    // 0: only the first, 1: only the second
+uniform vec4 uPuffDrift;   // how far the wind has carried the clouds since each was drawn (cloud heights)
+uniform float uPuffBase;   // height of their undersides above the camera
 
 out vec4 outColor;
 
@@ -74,6 +81,24 @@ float fbm(vec2 x) {
   float s = 0.0, a = 0.5;
   for (int i = 0; i < 5; i++) { s += a * vnoise(x); x = x * 2.03 + vec2(17.1, 3.7); a *= 0.5; }
   return s;
+}
+
+// one picture of the clouds, moved on to where the wind has carried them by now: how far away each bit of cloud is
+// (kept as haze) tells how far it has moved on the screen. The pictures reach a little past the screen's edges.
+vec4 puffs(sampler2D s, vec2 drift, vec3 rd, vec3 up) {
+  float rise = dot(rd, up) + 0.012;
+  if (rise < 0.002) return vec4(0.0);
+  vec3 right = normalize(vec3(1.0, 0.0, 0.0) - up * up.x), move = right * drift.x + cross(up, right) * drift.y;
+  vec2 size = uHalfMin / uRes / ${PUFF_ROOM}, at = rd.xy / -rd.z * uF * size + 0.5;
+  float t = (uPuffBase + 0.3) / max(rise, 0.02);
+  for (int i = 0; i < 2; i++) {
+    vec3 v = rd * t + move;
+    at = v.xy / -v.z * uF * size + 0.5;
+    if (i == 0) { vec4 k = texture(s, at); if (k.a > 0.03) t = -log(max(1.0 - k.b / k.a, 0.01)) / 0.055; }
+  }
+  // four look-ups around the spot even out the grain of the ray's strides
+  vec2 tx = 0.8 / vec2(textureSize(s, 0));
+  return 0.25 * (texture(s, at + tx * vec2(1.0, 0.33)) + texture(s, at + tx * vec2(-0.33, 1.0)) + texture(s, at - tx * vec2(1.0, 0.33)) + texture(s, at - tx * vec2(-0.33, 1.0)));
 }
 
 // nearest hit distance of a ray with a sphere, or -1
@@ -271,6 +296,7 @@ void main() {
   float moonAway = length(moonAt);
 
   vec3 col = vec3(0.0);
+  float cover = 0.0;
 
   if (tE > 0.0) {
     vec3 n = nE;
@@ -329,13 +355,13 @@ void main() {
   // low down: a layer of small clouds, too fine for the cloud map. From above it is a bright deck;
   // from below, a cloudy sky; passing through it, everything turns white (dark grey at night).
   if (alt < CLOUD_ALT) {
-    // four look-ups half a texel apart smooth out the grain of the ray steps
-    vec2 at = gl_FragCoord.xy / uRes, tx = 0.75 / vec2(textureSize(uPuffs, 0));
-    vec4 k = 0.25 * (texture(uPuffs, at + tx * vec2(1.0, 0.33)) + texture(uPuffs, at + tx * vec2(-0.33, 1.0)) + texture(uPuffs, at - tx * vec2(1.0, 0.33)) + texture(uPuffs, at - tx * vec2(-0.33, 1.0)));
+    vec4 k = uPuffMix < 1.0 ? puffs(uPuffs, uPuffDrift.xy, rd, up) : vec4(0.0);
+    if (uPuffMix > 0.0) k = mix(k, puffs(uPuffsNext, uPuffDrift.zw, rd, up), uPuffMix);
+    cover = k.a;
     if (k.a > 0.004) {
       vec3 part = k.rgb / k.a;
-      float direct = part.r / 0.66, sunUp = dot(up, uSun), dusk = lowSun(sunUp) * (1.0 - gloom());
-      vec3 day = SUN_COLOR * vec3(1.0, 0.99, 0.98) * direct * 1.9 * smoothstep(-0.05, 0.3, sunUp) + vec3(0.36, 0.42, 0.53) * part.g;
+      float direct = part.r / 0.55, sunUp = dot(up, uSun), dusk = lowSun(sunUp) * (1.0 - gloom());
+      vec3 day = SUN_COLOR * vec3(1.0, 0.99, 0.98) * direct * 2.3 * smoothstep(-0.05, 0.3, sunUp) + vec3(0.33, 0.41, 0.55) * part.g;
       // at sunrise and sunset the light is orange, the shaded sides mauve
       day = mix(day, vec3(2.9, 1.15, 0.5) * direct + vec3(0.27, 0.17, 0.24) * part.g, dusk * 0.9);
       // a closed layer is grey all over, with heavier and lighter patches, darker when it rains
@@ -347,9 +373,10 @@ void main() {
         patches = mix(1.0, 1.62 - 1.3 * n, 0.85 * (1.0 - clamp(part.b, 0.0, 1.0)));
       }
       day = mix(day, vec3(0.42, 0.46, 0.53) * (0.35 + 0.85 * part.g + 0.35 * direct) * patches * (1.0 - 0.45 * max(uAir.y, uAir.z * 0.3)), gloom());
-      vec3 dark = mix(CITY_GLOW * 0.6 + vec3(0.03, 0.04, 0.08), vec3(0.02, 0.026, 0.055), part.g) * (1.0 - 0.3 * gloom());
+      vec3 dark = mix(CITY_GLOW * 0.35 + vec3(0.02, 0.028, 0.06), vec3(0.02, 0.028, 0.058), part.g) * (1.0 - 0.3 * gloom());
       vec3 cloudCol = mix(dark, day, daylight(up));
-      cloudCol += vec3(0.5, 0.58, 0.8) * exp(-moonAway * 0.42) * (0.35 + direct) * 0.16 * uMoon.w * moonUp;  // moonlight through thin cloud
+      // moonlight: silver edges, brightest around the Moon (at night the clouds are drawn lit from there)
+      cloudCol += vec3(0.5, 0.6, 0.86) * (direct * (0.17 + 0.55 * exp(-moonAway * 0.3)) + 0.012 * part.g + 0.05 * exp(-moonAway * 0.42)) * uMoon.w * moonUp;
       cloudCol += vec3(0.55, 0.62, 0.8) * uFlash * (0.4 + 0.6 * part.g);
       cloudCol = mix(cloudCol, skyFrom(rd, up, alt), clamp(part.b, 0.0, 1.0) * 0.8);
       col = mix(col, cloudCol, k.a * inside);
@@ -434,12 +461,20 @@ void main() {
   col = aces(col * uExposure);
   col = pow(col, vec3(1.0 / 2.2));
   col += (hash12(gl_FragCoord.xy) - 0.5) / 255.0; // dither: no banding in the dark gradients
-  outColor = vec4(col, 1.0);
+  outColor = vec4(col, cover);                       // the clouds' cover, for what flies behind them (sky-life.ts)
 }`;
+
+/** The kept sky (space-scene.ts) onto the screen, pixel by pixel. */
+export const COPY = /* glsl */ `#version 300 es
+precision highp float;
+uniform highp sampler2D uSky;
+out vec4 outColor;
+void main() { outColor = vec4(texelFetch(uSky, ivec2(gl_FragCoord.xy), 0).rgb, 1.0); }`;
 
 /**
  * The clouds seen from below, as real volumes: a ray through each pixel collects cloud and the light that gets
- * through to it. Drawn on its own at a smaller size (clouds are soft) and coloured in the picture above.
+ * through to it. Long strides through clear air, short ones in and around cloud, so the detail is where it can be
+ * seen. Drawn into pictures of their own, a strip per frame (space-scene.ts), and coloured in the picture above.
  * Out: direct light, light from the sky, haze in front (all times cover), cover. Lengths: 1 is the height of
  * the clouds' flat undersides.
  */
@@ -447,7 +482,7 @@ export const PUFFS = /* glsl */ `#version 300 es
 precision highp float;
 uniform sampler2D uGrain;  // 256 px of random values; green is red moved by (37, 239), so one look-up spans two layers
 uniform vec2 uRes;
-uniform float uHalfMin, uF, uBase, uCover, uChurn;
+uniform float uHalfMin, uF, uBase, uCover, uChurn, uGrit; // uGrit: another grain for every picture
 uniform vec3 uUp, uLight;
 uniform vec2 uWind;
 out vec4 outColor;
@@ -458,19 +493,41 @@ float noise(vec3 x) {
   vec2 rg = textureLod(uGrain, (i.xy + vec2(37.0, 239.0) * i.z + f.xy + 0.5) / 256.0, 0.0).yx;
   return mix(rg.x, rg.y, f.z);
 }
+// rounded heaps with sharp creases between them, like a cauliflower
+float heaps(vec3 x) { return abs(2.0 * noise(x) - 1.0); }
 const float THICK = 0.95;
-float density(vec3 p, float height, bool fine) {
-  // flat underneath, heaped on top
-  float shape = smoothstep(0.0, 0.07, height) * (1.0 - smoothstep(0.55, 1.0, height));
-  if (shape <= 0.0) return 0.0;
-  float need = mix(0.74, 0.2, uCover) + 0.3 * height * (1.0 - 0.6 * smoothstep(0.7, 1.0, uCover));
-  float n = 0.36 * noise(vec3(p.x, p.y * 0.4, p.z) * 0.42 + 9.0) + 0.36 * noise(p * 1.25);
-  if (n + 0.28 < need) return 0.0;
+const mat3 TURN = mat3(0.0, 0.8, 0.6, -0.8, 0.36, -0.48, -0.6, -0.48, 0.64); // so that the grids of the noises do not line up
+float profile(float height) { return smoothstep(0.0, 0.05, height) * (1.0 - smoothstep(0.5, 1.0, height)); } // flat underneath, heaped on top
+// how much cloud there could be at most: the big shapes only
+float mass(vec3 p, float height) {
+  float need = mix(0.74, 0.2, uCover) + 0.32 * height * (1.0 - 0.6 * smoothstep(0.7, 1.0, uCover));
+  return 0.36 * noise(vec3(p.x, p.y * 0.4, p.z) * 0.42 + 9.0) + 0.36 * noise(TURN * p * 1.25) - need;
+}
+// Detail finer than the ray's strides would turn into noise. Nobody walks round these clouds, so the fine detail is drawn
+// out along every line of sight: as sharp as ever on the screen, and slow enough for the strides to follow.
+vec3 along(vec3 p) {
+  vec3 at = vec3(uWind.x, -uBase, uWind.y), v = p - at;
+  return v * pow(3.0 / max(length(v), 0.05), 0.55) + at;
+}
+// the heaps and wisps are cut out of the big shapes, more at the edges than inside; below 0 outside the cloud
+float density(vec3 p, float height, float m, float fine) {
   vec3 q = p + vec3(0.0, -uChurn, 0.0);
-  n += 0.15 * noise(q * 3.1);
-  if (fine) n += 0.09 * noise(q * 6.9) + 0.055 * noise(q * 15.7 + 3.0) + 0.03 * noise(q * 36.0) - 0.0225;
-  else n += 0.065;
-  return clamp((n - need) * 9.0, 0.0, 1.0) * shape;
+  q = TURN * q;
+  float n = m + 0.17 * heaps(q * 2.6) + 0.02;
+  if (fine > 0.0) {
+    q = along(p) - vec3(0.0, uChurn, 0.0);
+    q = TURN * q + 0.03 * (noise(q * 5.0 + 3.0) - 0.5);
+    n += 0.1 * heaps(q * 5.7 + 4.0);
+    if (n + 0.1 < 0.0) return n * 11.0;
+    n += 0.075 * heaps(q * 12.9 + 7.0) + fine * (0.05 * heaps(q * 28.0) + 0.03 * noise(q * 61.0)) - 0.035;
+  } else n += 0.075;
+  return n * 11.0;
+}
+float shade(vec3 p, float height, vec3 sun, float d, float fine) {
+  vec3 q = p + sun * d;
+  float h = height + sun.y * d / THICK;
+  if (h > 1.0) return 0.0;
+  return clamp(density(q, h, mass(q, h), fine), 0.0, 1.0) * profile(h);
 }
 void main() {
   vec2 s = (gl_FragCoord.xy - 0.5 * uRes) / uHalfMin;
@@ -485,30 +542,52 @@ void main() {
   if (rise <= 0.004) return;
   float t = uBase / rise, end = min((uBase + THICK) / rise, 34.0);
   if (t >= end) return;
-  const int STEPS = 40;
-  float dt = (end - t) / float(STEPS);
-  t += dt * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  float jitter = fract(uGrit + 52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  t += (0.09 + 0.045 * t) * jitter;
   float clear = 1.0, direct = 0.0, sky = 0.0, haze = 0.0;
   float mu = dot(rd, sun);
   // cloud throws light mostly onwards, some back
-  float phase = 0.62 + 0.9 * pow(max(mu, 0.0), 5.0) + 0.22 * max(-mu, 0.0);
-  for (int i = 0; i < STEPS; i++) {
-    float height = (t * rise - uBase) / THICK;
+  float phase = 0.6 + 1.5 * pow(max(mu, 0.0), 9.0) + 0.35 * pow(max(mu, 0.0), 3.0) + 0.2 * max(-mu, 0.0);
+  bool close = false;                              // at or in a cloud: short strides
+  int missed = 0;
+  float before = -1.0;                             // what the last short stride found
+  for (int i = 0; i < 110; i++) {
+    if (t >= end) break;
+    float height = (t * rise - uBase) / THICK, stride = 0.09 + 0.045 * t;
     vec3 p = vec3(rd.x * t + uWind.x, height * THICK, rd.z * t + uWind.y);
-    float d = density(p, height, true);
-    if (d > 0.01) {
-      float inside = density(p + sun * 0.09, height + sun.y * 0.09 / THICK, false) * 0.12 + density(p + sun * 0.28, height + sun.y * 0.28 / THICK, false) * 0.3;
-      float through = exp(-inside * 9.0) * 0.8 + exp(-inside * 2.0) * 0.2;
-      float powder = 1.0 - 0.55 * exp(-d * 5.0);
-      float kept = exp(-d * dt * 11.0), here = clear * (1.0 - kept);
+    float m = mass(p, height);
+    if (m + 0.32 < 0.0) {
+      if (close && ++missed > 2) close = false;
+      before = -1.0;
+      t += close ? stride * 0.2 : stride;
+      continue;
+    }
+    if (!close) { close = true; t -= stride * 0.8; continue; } // it may have begun within the last long stride
+    missed = 0;
+    float fine = 1.0 - smoothstep(6.0, 16.0, t), dt = stride * 0.2;
+    float found = density(p, height, m, fine), p0 = profile(height);
+    // the cloud within this stride: where its edge lies between the two ends is worked out, or the edges would be ragged
+    float d = 0.0;
+    if (found > 0.0) d = before > 0.0 ? 0.5 * (min(found, 1.0) + min(before, 1.0)) : 0.5 * min(found, 1.0) * found / (found - before);
+    else if (before > 0.0) d = 0.5 * min(before, 1.0) * before / (before - found);
+    d *= p0;
+    before = found;
+    if (d > 0.004) {
+      // how much cloud lies between here and the Sun: lumps close by, then the whole body
+      float near = shade(p, height, sun, 0.035, fine) * 0.05 + shade(p, height, sun, 0.1, fine) * 0.1;
+      float body = shade(p, height, sun, 0.24, 0.0) * 0.2 + shade(p, height, sun, 0.52, 0.0) * 0.34;
+      float tau = near * 20.0 + body * 9.0;
+      float through = 0.72 * exp(-tau) + 0.2 * exp(-tau * 0.32) + 0.08 * exp(-tau * 0.08);
+      float powder = 1.0 - 0.5 * exp(-d * 4.0);
+      float kept = exp(-d * dt * 21.0), here = clear * (1.0 - kept);
       direct += here * through * powder * phase;
-      sky += here * (0.38 + 0.62 * smoothstep(0.0, 0.75, height));
+      sky += here * (0.26 + 0.74 * smoothstep(0.0, 0.8, height)) * (1.0 - 0.45 * near * 6.6);
       haze += here * (1.0 - exp(-t * 0.055));
       clear *= kept;
       if (clear < 0.02) { clear = 0.0; break; }
-    }
+    } else dt *= 1.5;
     t += dt;
   }
   float cover = (1.0 - clear) * smoothstep(0.004, 0.03, rise);
-  outColor = vec4(direct * 0.66, sky, haze, 1.0 - clear) * (cover / max(1.0 - clear, 1e-3));
+  outColor = vec4(direct * 0.55, sky, haze, 1.0 - clear) * (cover / max(1.0 - clear, 1e-3));
 }`;

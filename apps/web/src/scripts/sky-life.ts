@@ -1,12 +1,12 @@
 /**
- * What flies in the home page's sky behind the search box: now and then an airliner with GraceLink's logo close by (white
- * with the blue logo in the light theme, navy with the golden one in the dark theme), a
- * high flight drawing its vapour trail behind the clouds, and a flock of gulls. Each comes at random and takes the light
- * of the sky it flies through: daylight, an orange evening, or at night the Moon, lit cabin windows and flashing lamps.
+ * What flies in the home page's sky behind the search box, one at a time (sky-turns.ts): an airliner with GraceLink's logo
+ * (white with the blue logo in the light theme, navy with the golden one in the dark theme), sometimes a high flight that
+ * draws its vapour trail behind the clouds instead; and in between a flock of gulls. Each takes the light of the sky it flies
+ * through: daylight, an orange evening, or at night the Moon, lit cabin windows and softly blinking lamps.
  *
  * Loaded by space-scene.ts after everything else. The shapes and the paint are worked out here (sky-life-models.ts); the
- * only pictures are those of the logo, which the page's header and footer use too. Each group is drawn, with smooth edges, into a small picture just big enough for it, and laid
- * over the sky.
+ * only pictures are those of the logo, which the page's header and footer use too. Each group is drawn, finer than the
+ * screen and with smooth edges, into a small picture just big enough for it, and laid over the sky.
  *
  * World axes are right, up, back (towards the viewer), in metres, with the camera at 0; "units" are half the shorter side of the screen.
  */
@@ -15,6 +15,7 @@ import {
   BIRD_FRAGMENT, BIRD_VERTEX, LAMP_FRAGMENT, LAMP_VERTEX, LAYER_FRAGMENT, LAYER_VERTEX, PLANE_FRAGMENT, PLANE_VERTEX, SHADOW_FRAGMENT, SHADOW_VERTEX, TRAIL_FRAGMENT, TRAIL_VERTEX,
 } from './sky-life-shader';
 import type { Air } from './sky';
+import { takeTurns } from './sky-turns';
 import { add, blend, cross, dot, norm, scale, smooth, type V3 } from './vec';
 
 /** The picture they fly through. Directions are in view space (x right, y up, looking along -z). */
@@ -25,8 +26,8 @@ export interface LifeFrame {
   /** 0: the Sun 38° up, 0.44: on the horizon, 1: deep night (sunBlend in space-scene.ts) */
   night: number;
   air: Air;
-  /** how far the picture has slid up, and where the search box begins, as shares of the screen's height */
-  slide: number; boxTop: number;
+  /** the part of the picture's height that can be seen above the search box now, as shares from its top; and pixels drawn per CSS pixel */
+  view: { top: number; bottom: number }; dot: number;
   /** 0..1 as the camera arrives below the clouds */
   amount: number;
   /** still on the way there: nothing new sets off */
@@ -42,10 +43,10 @@ export interface SkyLife {
 
 const rand = (a: number, b: number) => a + (b - a) * Math.random();
 const TAU = Math.PI * 2, DEG = Math.PI / 180;
-/** Seconds without any. */
-const PAUSE = { plane: [12, 30], birds: [10, 25] } as const;
-/** For testing: ?fly=plane:0.5,high:0.6,birds:0.4 holds each that far along its way. */
-const HOLD = new Map((/[?&]fly=([a-z0-9.:,]+)/.exec(location.search)?.[1] ?? '').split(',').filter(Boolean).map((x) => { const [k, v] = x.split(':'); return [k, Number(v)] as const; }));
+/** Seconds of empty sky after each airliner or flock, from and to. */
+const PAUSE = [7, 16] as const;
+/** For testing: ?fly=plane:0.5 (or high, or birds) holds it that far along its way; ?fly=plane:0.5,go lets it fly on from there. */
+const HOLD = /[?&]fly=(plane|high|birds):(0?\.\d+)(,go)?/.exec(location.search);
 
 /** A straight way across the picture, level with the ground or climbing. */
 interface Way { from: V3; go: V3; length: number; speed: number; left: boolean }
@@ -60,8 +61,8 @@ function wayAcross(f: LifeFrame, y: number, far: number, turn: number, climb: nu
   return { from: add(mid, scale(go, a)), go, length: b - a, speed, left };
 }
 const worldOf = (f: LifeFrame) => { const up = f.up, right = norm(add([1, 0, 0], scale(up, -up[0]))); return { up, right, back: cross(right, up) }; };
-/** A share of the screen's height as units, in the picture that has slid up. */
-const unitsDown = (f: LifeFrame, share: number) => (1 - 2 * (share + f.slide)) * Math.max(1, f.h / f.w);
+/** A share of the picture's height, from its top, as units. */
+const unitsDown = (f: LifeFrame, share: number) => (1 - 2 * share) * Math.max(1, f.h / f.w);
 
 interface Flight { high: boolean; way: Way; s: number; pitch: number; bank: number; after: number; seed: number }
 interface Bird { behind: number; side: number; above: number; size: number; seed: number; rate: number }
@@ -143,7 +144,7 @@ export async function createSkyLife(gl: WebGL2RenderingContext): Promise<SkyLife
     } finally { painted = dark; painting = false; }
   };
   await repaint();
-  const SHADOW = 1024, LAYER = touch ? [768, 512] : [1280, 640];
+  const SHADOW = 1024, LAYER = touch ? [1024, 640] : [1920, 1024], FINER = touch ? 1.5 : 2; // drawn this much finer than the screen, where it fits
   gl.activeTexture(gl.TEXTURE8);
   const shadowTex = gl.createTexture(), shadowFbo = gl.createFramebuffer();
   gl.bindTexture(gl.TEXTURE_2D, shadowTex);
@@ -178,11 +179,11 @@ export async function createSkyLife(gl: WebGL2RenderingContext): Promise<SkyLife
     const gloom = smooth(0.65, 1, f.air.clouds), back = worldOf(f).back;
     // the Sun stands ahead, out of the picture, and would only light the far side: it is moved a little towards the viewer
     const sun = norm(add(scale(f.sun, 0.55), scale(back, 0.55), scale(f.up, 0.2 * day))), moon = norm(add(scale(f.moon, 0.7), scale(back, 0.45), scale(f.up, 0.35)));
-    const color = add(scale([1, 0.95, 0.88], 2.3 * day), scale([2.7, 1.15, 0.48], low), scale([0.5, 0.62, 1], 0.05 * (0.3 + 0.7 * f.moonLit) * night));
+    const color = add(scale([1, 0.95, 0.88], 2.3 * day), scale([2.7, 1.15, 0.48], low), scale([0.55, 0.66, 1], 0.17 * (0.25 + 0.75 * f.moonLit) * night));
     const by = (d: V3, e: V3, n: V3, g: V3): V3 => blend(add(scale(blend(d, e, low), 1 - night), scale(n, night)), scale(g, Math.max(0.05, 1 - night)), gloom * 0.85);
     return {
       from: norm(blend(sun, moon, smooth(0.75, 1, night))), color: scale(color, 1 - 0.88 * gloom), dark: 1 - smooth(-0.12, 0.1, up),
-      top: by([0.16, 0.3, 0.72], [0.3, 0.26, 0.42], [0.008, 0.013, 0.035], [0.34, 0.38, 0.44]), low: by([0.55, 0.74, 1], [1, 0.5, 0.25], [0.03, 0.04, 0.08], [0.42, 0.46, 0.53]),
+      top: by([0.16, 0.3, 0.72], [0.3, 0.26, 0.42], [0.02, 0.028, 0.065], [0.34, 0.38, 0.44]), low: by([0.55, 0.74, 1], [1, 0.5, 0.25], [0.06, 0.07, 0.13], [0.42, 0.46, 0.53]),
       ground: by([0.12, 0.18, 0.22], [0.2, 0.12, 0.12], [0.02, 0.014, 0.01], [0.13, 0.15, 0.17]),
     };
   };
@@ -199,7 +200,8 @@ export async function createSkyLife(gl: WebGL2RenderingContext): Promise<SkyLife
     const x0 = Math.floor(px(box[0], f.w) - 2), y0 = Math.floor(px(box[1], f.h) - 2), x1 = Math.ceil(px(box[2], f.w) + 2), y1 = Math.ceil(px(box[3], f.h) + 2);
     const bw = x1 - x0, bh = y1 - y0;
     if (bw < 6 || bh < 6) return;
-    const k = Math.min(1, LAYER[0] / bw, LAYER[1] / bh), w = Math.max(1, Math.floor(bw * k)), h = Math.max(1, Math.floor(bh * k));
+    // (in steps, so that it does not change with every frame as the group grows)
+    const room = Math.min(FINER, LAYER[0] / bw, LAYER[1] / bh), k = room > 0.5 ? Math.floor(room * 4) / 4 : room, w = Math.max(1, Math.floor(bw * k)), h = Math.max(1, Math.floor(bh * k));
     gl.bindFramebuffer(gl.FRAMEBUFFER, fineFbo);
     gl.viewport(0, 0, w, h);
     gl.enable(gl.SCISSOR_TEST); gl.scissor(0, 0, w, h);
@@ -214,16 +216,15 @@ export async function createSkyLife(gl: WebGL2RenderingContext): Promise<SkyLife
     gl.disable(gl.DEPTH_TEST);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, layerFbo);
     gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
-    gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT]);
+    // (no invalidateFramebuffer here: some graphics drivers then lose the picture just copied, which flickers)
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, f.w, f.h);
     gl.scissor(x0, y0, bw, bh);
     const { p, u } = progs.layer;
     gl.useProgram(p);
     gl.bindVertexArray(empty);
-    gl.uniform1i(u.uLayer, 7); gl.uniform1i(u.uPuffs, 4);
+    gl.uniform1i(u.uLayer, 7); gl.uniform1i(u.uSky, 9);
     gl.uniform4f(u.uPart, x0, y0, w / bw / LAYER[0], h / bh / LAYER[1]);
-    gl.uniform2f(u.uRes, f.w, f.h);
     gl.uniform1f(u.uAlpha, alpha); gl.uniform1f(u.uBehind, behind);
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -258,8 +259,8 @@ export async function createSkyLife(gl: WebGL2RenderingContext): Promise<SkyLife
       gl.bindVertexArray(empty);
       gl.uniform3fv(u.uHead, at); gl.uniform3fv(u.uBack, scale(t.way.go, -1));
       gl.uniform1f(u.uLong, long); gl.uniform1f(u.uF, f.f); gl.uniform1f(u.uMoved, t.s);
-      gl.uniform2f(u.uHalf, Math.max(1, f.w / f.h), Math.max(1, f.h / f.w)); gl.uniform2f(u.uRes, f.w, f.h);
-      gl.uniform1i(u.uGrain, 3); gl.uniform1i(u.uPuffs, 4);
+      gl.uniform2f(u.uHalf, Math.max(1, f.w / f.h), Math.max(1, f.h / f.w));
+      gl.uniform1i(u.uGrain, 3); gl.uniform1i(u.uSky, 9);
       const lit = add(scale(l.color, 0.42), scale(l.low, 0.4), scale(l.top, 0.25));
       gl.uniform3fv(u.uColor, lit.map((x) => Math.min(1, x / (x + 0.35) * 1.3) ** (1 / 2.2)));
       gl.uniform1f(u.uAlpha, alpha * (1 - smooth(0, 12, t.after)) * (0.12 + 0.88 * (1 - l.dark)));
@@ -299,15 +300,16 @@ export async function createSkyLife(gl: WebGL2RenderingContext): Promise<SkyLife
     // lamps: which ones can be seen depends on where the viewer is
     const you = norm(scale(at, -1)), seen: V3 = [dot(ahead, you), dot(up, you), dot(right, you)], time = t.s / t.way.speed + t.seed;
     const halfW = Math.max(1, f.w / f.h), halfH = Math.max(1, f.h / f.w), size = (t.high ? 0.022 : 0.05) * (0.6 + 0.4 * l.dark);
-    const flash = (every: number, long: number, shift = 0) => { const q = (((time + shift) % every) + every) % every; return smooth(0, 0.02, q) * (1 - smooth(long * 0.4, long, q)); };
+    // they swell and fade rather than flash: on a screen a real strobe light looks like a fault
+    const blink = (every: number, long: number, shift = 0) => { const q = (((time + shift) % every) + every) % every; return smooth(0, long * 0.35, q) * (1 - smooth(long * 0.35, long, q)); };
     const lamps: number[] = [], colors: number[] = [];
     for (const lamp of LIGHTS) {
       const v = place(lamp.at), w = -v[2], edge = lamp.at[2];
-      let glow = lamp.kind === 1 ? Math.max(flash(1.15, 0.09), flash(1.15, 0.09, -0.17)) * (Math.abs(seen[2]) < 0.2 || seen[2] * edge > 0 ? 1 : 0.75)
-        : lamp.kind === 2 ? flash(1.3, 0.22, 0.5) * (lamp.at[1] > 0 ? smooth(-0.05, 0.15, seen[1]) : smooth(0.15, -0.05, seen[1]))
+      let glow = lamp.kind === 1 ? 0.55 * blink(2.2, 0.7) * (Math.abs(seen[2]) < 0.2 || seen[2] * edge > 0 ? 1 : 0.75)
+        : lamp.kind === 2 ? 0.8 * blink(2.2, 0.8, 1.1) * (lamp.at[1] > 0 ? smooth(-0.05, 0.15, seen[1]) : smooth(0.15, -0.05, seen[1]))
         : lamp.kind === 3 ? smooth(0.05, 1, seen[0]) ** 1.5 + 0.03 * smooth(-0.1, 0.3, seen[0])
         : edge ? smooth(-0.05, 0.1, seen[2] * Math.sign(edge)) * smooth(-0.35, -0.1, seen[0]) : smooth(-0.1, 0.25, -seen[0]);
-      glow *= alpha * (0.16 + 0.84 * l.dark);
+      glow *= alpha * (0.06 + 0.94 * l.dark);
       const r = size * lamp.size;
       lamps.push((v[0] * f.f) / w / halfW, (v[1] * f.f) / w / halfH, r / halfW, r / halfH);
       colors.push(...lamp.color.map((x) => x * glow));
@@ -359,12 +361,18 @@ export async function createSkyLife(gl: WebGL2RenderingContext): Promise<SkyLife
   };
 
   // ---------- setting off ----------
-  /** A height between the header and the search box, as units: 0 near the header, 1 near the box. */
-  const height = (f: LifeFrame, share: number) => { const top = Math.min(0.14, 90 / (f.h / Math.min(devicePixelRatio || 1, 2))); return unitsDown(f, top + (Math.max(top + 0.12, f.boxTop) - top) * share); };
+  /** A height, in units, for something `tall` units high in the sky that can be seen: 0 just below the header, 1 just above the
+   *  search box; and how much room there is. Where that is too little (at the end of the page), right in the middle of it. */
+  const place = (f: LifeFrame, tall: number, share: number) => {
+    const top = unitsDown(f, f.view.top), bottom = unitsDown(f, f.view.bottom), header = (56 * f.dot) / (Math.min(f.w, f.h) / 2), room = top - bottom;
+    return { y: room > header + tall ? top - header - tall / 2 - (room - header - tall) * share : (top + bottom) / 2, room };
+  };
   const newFlight = (f: LifeFrame, high: boolean): Flight => {
-    if (high) { const far = 40 * f.f / rand(0.075, 0.1); return { high, way: wayAcross(f, height(f, rand(0.1, 0.45)), far, rand(-0.12, 0.12), 0, (0.085 * far) / f.f, 0.12), s: 0, pitch: 0.03, bank: 0, after: 0, seed: rand(0, 9) }; }
+    if (high) { const far = 40 * f.f / rand(0.075, 0.1); return { high, way: wayAcross(f, place(f, 0.05, rand(0, 0.5)).y, far, rand(-0.12, 0.12), 0, (0.085 * far) / f.f, 0.12), s: 0, pitch: 0.03, bank: 0, after: 0, seed: rand(0, 9) }; }
     const far = 40 * f.f / rand(0.64, 0.78), away = Math.random() < 0.5; // climbing away, or coming in to land
-    return { high, way: wayAcross(f, height(f, rand(0.38, 0.62)), far, away ? rand(4, 15) * DEG : -rand(4, 15) * DEG, (away ? rand(3, 7) : -3) * DEG, (0.36 * far) / f.f, 0.62), s: 0, pitch: (away ? 3 : 5) * DEG, bank: rand(-2, 2) * DEG, after: 0, seed: rand(0, 9) };
+    const { y, room } = place(f, 0.26, rand(0.2, 0.8)), steep = Math.min(1, room / 0.8); // flatter where there is little sky
+    // unhurried, as a big airliner looks: about 20 seconds from side to side
+    return { high, way: wayAcross(f, y, far, away ? rand(4, 15) * DEG : -rand(4, 15) * DEG, (away ? rand(3, 7) : -3) * steep * DEG, (0.23 * far) / f.f, 0.62), s: 0, pitch: (away ? 3 : 5) * DEG, bank: rand(-2, 2) * DEG, after: 0, seed: rand(0, 9) };
   };
   const newFlock = (f: LifeFrame): Flock => {
     const n = Math.round(f.night > 0.56 ? rand(5, 8) : rand(7, touch ? 14 : 18)), far = rand(34, 66), birds: Bird[] = [];
@@ -373,36 +381,41 @@ export async function createSkyLife(gl: WebGL2RenderingContext): Promise<SkyLife
       const b: Bird = { behind: rand(0, 2 * long), side: rand(-deep, deep), above: rand(-tall, tall), size: rand(0.92, 1.1), seed: Math.random(), rate: rand(2.1, 2.7) };
       if (birds.every((o) => Math.hypot(o.behind - b.behind, (o.above - b.above) * 1.3) > 0.95)) birds.push(b);
     }
-    const way = wayAcross(f, height(f, rand(0.3, 0.6)), far, (Math.random() < 0.5 ? -1 : 1) * rand(22, 50) * DEG, // aslant, so that both wings can be seen
-      rand(-0.04, 0.05), (rand(0.5, 0.62) * far) / f.f, 0.3);
+    const way = wayAcross(f, place(f, 0.3, rand(0.25, 0.75)).y, far, (Math.random() < 0.5 ? -1 : 1) * rand(22, 50) * DEG, // aslant, so that both wings can be seen
+      rand(-0.04, 0.05), (rand(0.4, 0.5) * far) / f.f, 0.3);
     return { way, t: 0, lasts: way.length / way.speed + (2 * long) / way.speed, birds, wave: rand(0.6, 1.3), seed: rand(0, 9) };
   };
 
-  let flights: Flight[] = [], flock: Flock | null = null;
-  let nextPlane = rand(1.5, 3), nextBirds = rand(4, 8);
-  if (HOLD.size) nextPlane = nextBirds = 1e9;
+  // never more than one of them
+  let flight: Flight | null = null, flock: Flock | null = null, begun = false;
+  const turn = takeTurns(rand(1.5, 3), PAUSE);
 
   return {
-    get flying() { return flights.length > 0 || !!flock; },
-    get fast() { return !!flock || flights.some((t) => !t.high); },
+    get flying() { return !!flight || !!flock; },
+    get fast() { return !!flock || (!!flight && !flight.high); },
     step(dt, f) {
-      if (HOLD.size && !flights.length && !flock) {
-        for (const kind of ['high', 'plane'] as const) if (HOLD.has(kind)) { const t = newFlight(f, kind === 'high'); t.s = t.way.length * HOLD.get(kind)!; flights.push(t); }
-        if (HOLD.has('birds')) { flock = newFlock(f); flock.t = flock.lasts * HOLD.get('birds')!; }
+      if (HOLD && !begun) {
+        begun = true;
+        const at = Number(HOLD[2]);
+        if (HOLD[1] === 'birds') { flock = newFlock(f); flock.t = flock.lasts * at; } else { flight = newFlight(f, HOLD[1] === 'high'); flight.s = flight.way.length * at; }
       }
-      if (HOLD.size) return;
-      const rough = Math.max(f.air.rain, f.air.snow, f.air.storm), blind = f.air.fog > 0.5;
-      for (const t of flights) { t.s += t.way.speed * dt; if (t.s > t.way.length) t.after += dt; }
-      flights = flights.filter((t) => t.after < (t.high ? 12 : 0.01));
-      if (flock && (flock.t += dt) > flock.lasts) { flock = null; nextBirds = rand(...PAUSE.birds); }
-      if (!flights.length && !painting && wanted() !== painted) repaint().catch((e) => console.warn('space scene:', e)); // the theme has turned: a new livery, before the next one comes
-      if (f.hold || blind || painting) return;
-      if (!flights.length && (nextPlane -= dt) <= 0) { flights.push(newFlight(f, f.air.clouds < 0.7 && Math.random() < 0.35)); nextPlane = rand(...PAUSE.plane); }
-      if (!flock && rough < 0.6 && (nextBirds -= dt) <= 0) flock = newFlock(f);
+      if (HOLD && !HOLD[3]) return;
+      if (flight) {
+        flight.s += flight.way.speed * dt;
+        if (flight.s > flight.way.length) flight.after += dt;
+        if (flight.after >= (flight.high ? 12 : 0.01)) flight = null; // a vapour trail stays for a while
+      }
+      if (flock && (flock.t += dt) > flock.lasts) flock = null;
+      const there = !!flight || !!flock;
+      if (!there && !painting && wanted() !== painted) repaint().catch((e) => console.warn('space scene:', e)); // the theme has turned: a new livery, before the next one comes
+      if (!there && (f.hold || painting)) return;
+      const seen = f.air.fog <= 0.5, who = turn(dt, there, { plane: seen, birds: seen && Math.max(f.air.rain, f.air.snow, f.air.storm) < 0.6 });
+      if (who === 'plane') flight = newFlight(f, f.air.clouds < 0.7 && Math.random() < 0.3);
+      if (who === 'birds') flock = newFlock(f);
     },
     draw(f) {
       const l = lightOf(f);
-      for (const t of flights) drawFlight(f, l, t);
+      if (flight) drawFlight(f, l, flight);
       if (flock) drawFlock(f, l, flock);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, f.w, f.h);

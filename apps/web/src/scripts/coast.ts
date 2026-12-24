@@ -10,19 +10,20 @@
  * picture; without WebGL2 the plain colours in global.css stay.
  */
 import { VERTEX, NOISE, RIPPLES, SEA, WAVES } from './coast-shader';
+import { beat, clockChip, middle, pace } from './pace';
 import { airOf, currentSky, type Sky } from './sky';
 
-const FRAME = 32;                 // ms
+const FRAME = 33;                 // ms between two pictures (see beat() in pace.ts)
 const START_PIXELS = 2_000_000;   // drawn at first
 const MAX_PIXELS = 8_300_000;     // about a 4K screen
 const MIN_PIXELS = 350_000;
-const FAST = 9, SLOW = 24;        // ms the graphics chip may take before the picture gets sharper, or coarser
+const FAST = 8, SLOW = 15;        // ms the graphics chip may take (with the sky's picture before it) before this one gets sharper, or coarser
 const HAZE = 150;                 // px over which the sky picture turns into haze
 const MIN_SEA = 40, MAX_SEA = 640; // px between the search box and the footer
 const BEACH = 104;                // px of beach between the shoreline and the footer
 const BEHIND = 0.42;              // the horizon lies behind the search box, this share of its height from the top
 const BREAKERS = 0.12;            // breakers coming in per second
-const NOISE_SIZE = 512, RIPPLE_SIZE = 256;
+const NOISE_SIZE = { mouse: 2048, touch: 1024 }, RIPPLE_SIZE = { mouse: 512, touch: 256 }; // px; a finger's screen is a smaller one
 
 type RGB = [number, number, number];
 const hex = (s: string): RGB => [0, 2, 4].map((i) => parseInt(s.slice(i, i + 2), 16) / 255) as RGB;
@@ -110,7 +111,8 @@ export function initCoast(root: HTMLElement): void {
     return gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE ? fbo : null;
   };
   const make = (size: number, unit: number) => (fine && tile(size, unit, true)) || tile(size, unit, false);
-  const noiseFbo = make(NOISE_SIZE, 0), rippleFbo = make(RIPPLE_SIZE, 1);
+  const pointer = matchMedia('(pointer: coarse)').matches ? 'touch' : 'mouse', noiseSize = NOISE_SIZE[pointer], rippleSize = RIPPLE_SIZE[pointer];
+  const noiseFbo = make(noiseSize, 0), rippleFbo = make(rippleSize, 1);
   if (!noiseFbo || !rippleFbo) return;
   const paint = (prog: WebGLProgram, fbo: WebGLFramebuffer, unit: number, size: number) => {
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
@@ -121,7 +123,7 @@ export function initCoast(root: HTMLElement): void {
     gl.generateMipmap(gl.TEXTURE_2D);
   };
   gl.useProgram(bake);
-  paint(bake, noiseFbo, 0, NOISE_SIZE);
+  paint(bake, noiseFbo, 0, noiseSize);
   gl.useProgram(sea);
   gl.uniform1i(U('uNoise'), 0);
   gl.uniform1i(U('uRipples'), 1);
@@ -131,7 +133,7 @@ export function initCoast(root: HTMLElement): void {
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   const journey = document.querySelector<HTMLElement>('.journey');
   let target = lookOf(currentSky()), look = target;
-  let pixels = START_PIXELS, limit = MAX_PIXELS, asleep = false, visible = true, lost = false, raf = 0, last = 0, lastDraw = 0, time = 40;
+  let pixels = START_PIXELS, limit = MAX_PIXELS, asleep = false, visible = true, lost = false, raf = 0, last = 0, time = 40;
   // for testing: ?tide=0..1 starts that far between two breakers
   let tide = 3 + Number(/[?&]tide=(0?\.\d+)/.exec(location.search)?.[1] ?? 0.62);
   let full = false;                // every pixel of the screen is drawn
@@ -162,7 +164,7 @@ export function initCoast(root: HTMLElement): void {
     waves.forEach((w, i) => waveData.set([w.x, w.z, w.steep, (w.phase + w.speed * time) % (2 * Math.PI)], i * 4));
     gl.useProgram(ripples);
     gl.uniform4fv(waveAt, waveData);
-    paint(ripples, rippleFbo, 1, RIPPLE_SIZE);
+    paint(ripples, rippleFbo, 1, rippleSize);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.useProgram(sea);
     gl.viewport(0, 0, canvas.width, canvas.height);
@@ -186,30 +188,17 @@ export function initCoast(root: HTMLElement): void {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   };
 
-  /** Times the graphics chip: how long until it has finished what was just asked of it. */
-  const clockChip = () => {
-    const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-    if (!fence) return;
-    gl.flush();
-    const from = performance.now();
-    const look = () => {
-      if (lost) return;
-      const ms = performance.now() - from;
-      if (gl.getSyncParameter(fence, gl.SYNC_STATUS) === gl.SIGNALED || ms > 200) { busy.push(ms); gl.deleteSync(fence); }
-      else setTimeout(look, 2);
-    };
-    setTimeout(look, 2);
-  };
-
   const tick = (now: number) => {
     raf = 0;
     if (!visible || lost || asleep || still.matches) return;
     raf = requestAnimationFrame(tick);
-    if (last && now - lastDraw < FRAME - 4) return;
+    if (!beat(now) && last) return; // in step with the sky
     const gap = last ? now - last : FRAME;
     const dt = Math.min(0.1, gap / 1000);
-    last = lastDraw = now;
+    last = now;
     slow.push(gap);
+    // while something flies past in the sky, how fast this goes says nothing about the sea, and a change would be seen
+    if (pace.flying) slow.length = busy.length = 0;
     if (slow.length >= 20) {
       const late = middle(slow) > 48;
       const chip = busy.length >= 4 ? middle(busy) : NaN;
@@ -228,7 +217,7 @@ export function initCoast(root: HTMLElement): void {
       look = next.every((x, i) => Math.abs(x - target[i]) < 0.002) ? target : next;
     }
     draw();
-    if (slow.length % 3 === 0) clockChip();
+    if (slow.length % 3 === 1) clockChip(gl, (ms) => { if (!pace.flying) busy.push(ms); });
   };
   const kick = () => { last = 0; slow.length = 0; if (!raf && visible && !lost && !asleep && !still.matches) raf = requestAnimationFrame(tick); };
   const refresh = () => { layout(); draw(); };
@@ -249,8 +238,6 @@ export function initCoast(root: HTMLElement): void {
   new IntersectionObserver((e) => { visible = e[e.length - 1].isIntersecting; if (visible) { draw(); kick(); } }).observe(canvas);
   canvas.addEventListener('webglcontextlost', () => { lost = true; document.documentElement.classList.remove('coast-on'); });
 }
-
-const middle = (list: number[]) => [...list].sort((a, b) => a - b)[list.length >> 1];
 
 /** The small waves on the water: mostly towards the shore, long ones steeper, each at its true speed (deep water: √(g·k)). */
 function makeWaves(): Array<{ x: number; z: number; steep: number; phase: number; speed: number }> {

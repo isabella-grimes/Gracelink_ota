@@ -1,7 +1,7 @@
 /**
  * Shaders for the sea on the home page (coast.ts). Three programs, all full-screen triangles:
  *
- * 1. NOISE, once: a 512 px tile of ready-made noise and foam net, so the picture itself only looks things up.
+ * 1. NOISE, once: a big tile (1024 or 2048 px) of ready-made noise and foam net, so the picture itself only looks things up.
  * 2. RIPPLES, every frame: a small tile of the sea's surface, the sum of WAVES sine waves that each travel at
  *    their true speed (coast.ts). Its smaller copies (mipmaps) keep how rough the water is, so the light on
  *    far water is soft instead of flickering.
@@ -35,7 +35,7 @@ float noise(vec2 x, float n) {
 }
 float fbm(vec2 x, float n) {
   float s = 0.0, a = 0.5;
-  for (int i = 0; i < 6; i++) { s += a * noise(x, n); n *= 2.0; a *= 0.52; }
+  for (int i = 0; i < 8; i++) { s += a * noise(x, n); n *= 2.0; a *= 0.52; }
   return s;
 }
 // thin walls between bubbles of all sizes
@@ -55,7 +55,7 @@ void main() {
   vec2 warp = vec2(fbm(x, 5.0), fbm(x + 0.43, 5.0)) * 0.22;
   vec2 fine = vec2(noise(x, 40.0), noise(x + 0.21, 40.0)) * 0.012;
   vec2 y = x + warp + fine;
-  float foam = 0.46 * net(y, 7.0) + 0.32 * net(y + 0.3, 17.0) + 0.22 * net(y + 0.7, 41.0);
+  float foam = 0.42 * net(y, 7.0) + 0.29 * net(y + 0.3, 17.0) + 0.18 * net(y + 0.7, 41.0) + 0.11 * net(y + 0.13, 101.0);
   foam = clamp(foam * 0.85 + 0.55 * (fbm(x + 0.17, 9.0) - 0.42), 0.0, 1.0);
   outColor = vec4(fbm(x, 6.0), foam, noise(x + 0.09, 8.0), fbm(x + 0.61, 48.0));
 }`;
@@ -144,7 +144,7 @@ float swell(vec2 p, out Breaker b) {
   float far = max(0.0, b.near - 1.1) / 2.3;
   float shoal = b.near > 1.1 ? mix(0.035, 0.31, 1.0 / (1.0 + far * far)) : 0.31 * smoothstep(-0.55, 1.1, b.near);
   b.tall = uWave * shoal * (0.42 + 0.66 * hump) * (1.0 - smoothstep(18.0, 30.0, p.y));
-  b.brk = smoothstep(0.34, 0.72, hump * 0.5 + (t.r - 0.45) * 0.5 + 0.8 * (1.0 - smoothstep(0.1, 2.3, b.near)) - 0.14 + (uWave - 1.0) * 0.22);
+  b.brk = smoothstep(0.34, 0.72, hump * 0.5 + (t.r - 0.45) * 0.5 + 0.8 * (1.0 - smoothstep(0.1, 2.3, b.near)) - 0.14 + (uWave - 1.0) * 0.22) * (1.0 - smoothstep(6.0, 11.0, p.y));
   // steep in front, more so near the shore; gentle behind
   float width = b.d < 0.0 ? mix(0.42, 0.15 + 0.1 * b.brk, smoothstep(4.5, 1.2, b.near)) : 0.52;
   float e = b.d / width, h = b.tall * exp(-e * e);
@@ -263,17 +263,25 @@ vec3 water(float u, float v, float px) {
     vec2 at = p * vec2(0.29, 0.36) + slope * 0.012 + vec2(b.id * 0.0, uTime * 0.004);
     vec2 f = foot * vec2(0.29, 0.36);
     float open = lace(at, f, cover);
+    // it floats on the water: lit along one side, with its shadow in the water on the other
+    float beside = lace(at + vec2(0.0024, -0.0034), f, cover);
+    col *= 1.0 - 0.3 * beside * (1.0 - open);
     // thick foam in the breaking part, tumbling down the face
     // (laid out along the face, not from above, or it would look stretched on the steep front)
-    vec2 roll = vec2(p.x * 0.62, b.d * 0.62 + rise * 0.8 + uTime * 0.13 + b.id * 0.37);
-    vec2 rf = vec2(foot.x * 0.62);
-    float lump = textureGrad(uNoise, roll, vec2(rf.x, 0.0), vec2(0.0, rf.y)).r;
-    float lump2 = textureGrad(uNoise, roll + vec2(0.012, -0.02), vec2(rf.x, 0.0), vec2(0.0, rf.y)).r;
-    float thick = smoothstep(0.42, 0.9, crest + (lump - 0.45) * 1.1);
-    float white = max(open * 0.88, thick);
-    float relief = clamp(0.5 + (lump - lump2) * 5.0, 0.0, 1.0);
+    vec2 roll = vec2(p.x * 0.7, b.d * 0.8 + rise * 0.95 + uTime * 0.14 + b.id * 0.37);
+    vec2 rf = vec2(foot.x * 0.75);
+    // heaps, and smaller heaps on them, each a bit slower or faster than the other
+    vec2 roll2 = roll * 3.3 + vec2(0.37, uTime * 0.09);
+    vec4 at0 = textureGrad(uNoise, roll, vec2(rf.x, 0.0), vec2(0.0, rf.y)), at1 = textureGrad(uNoise, roll2, vec2(rf.x * 3.3, 0.0), vec2(0.0, rf.y * 3.3));
+    float lump = at0.r, knob = at1.r, cells = at0.g * 0.55 + at1.g * 0.45; // threads of bubbles, big and small
+    float lump2 = textureGrad(uNoise, roll + vec2(0.010, -0.017), vec2(rf.x, 0.0), vec2(0.0, rf.y)).r;
+    float knob2 = textureGrad(uNoise, roll2 + vec2(0.012, -0.02), vec2(rf.x * 3.3, 0.0), vec2(0.0, rf.y * 3.3)).r;
+    float thick = smoothstep(0.44, 0.78, crest * 1.12 + (lump - 0.45) * 0.8 + (cells - 0.4) * 0.75) * smoothstep(0.02, 0.22, crest);
+    float white = max(open * 0.9, thick);
+    float relief = clamp(0.58 + (lump - lump2) * 3.6 + (knob - knob2) * 1.5, 0.0, 1.0);
     float bubbles = textureGrad(uNoise, p * 1.9, vec2(foot.x * 1.9, 0.0), vec2(0.0, foot.y * 1.9)).a;
-    vec3 lit = lin(uFoam) * mix(0.74, mix(0.5, 1.08, relief), thick) * (0.8 + 0.42 * bubbles) * (0.86 + 0.14 * clamp(up, 0.0, 1.0));
+    float shine = mix(0.74 + 0.5 * clamp(open - beside, -0.4, 0.6), mix(0.56, 1.08, relief) * (0.74 + 0.3 * smoothstep(0.12, 0.62, cells)), thick);
+    vec3 lit = lin(uFoam) * shine * (0.78 + 0.46 * bubbles) * (0.86 + 0.14 * clamp(up, 0.0, 1.0));
     // foam in the shade of the crest takes the water's colour
     lit = mix(lit, lin(uFace) * 0.9 + lit * 0.35, 0.3 * (1.0 - thick));
     col = mix(col, lit, white);
@@ -312,8 +320,8 @@ void main() {
       vec3 dry = lin(uSand) * (1.0 + ((broad - 0.46) * 0.55 + (small - lower) * 1.9 + (grain - 0.46) * 0.5) * (1.0 - 0.45 * smoothstep(uFoot - 40.0, uFoot + 20.0, y)));
       // wet sand is darker, and a mirror where water has just run off
       float film = 1.0 - smoothstep(shore, shore + 0.1, v);
-      vec3 damp = lin(uSand) * vec3(0.40, 0.385, 0.37) * (0.85 + (broad - 0.46) * 0.6 + (grain - 0.46) * 0.25);
-      damp = mix(damp, mix(lin(uHaze), lin(uSky), 0.5), 0.10 + 0.34 * film);
+      vec3 damp = lin(uSand) * vec3(0.44, 0.40, 0.36) * (0.85 + (broad - 0.46) * 0.6 + (grain - 0.46) * 0.25);
+      damp = mix(damp, mix(lin(uHaze), lin(uSky), 0.5), 0.08 + 0.26 * film);
       sand = mix(dry, damp, wet);
       // a line of dried foam left by an earlier wave
       float old = abs(v - wetEdge - 0.016 - 0.03 * soft(vec2(u * 4.0, 2.0)));
@@ -336,13 +344,22 @@ void main() {
       float sheet = smoothstep(0.86, 1.02, v);
       if (sheet > 0.0) {
         vec2 g = vec2(u * 0.75, v * 1.9 - run * 0.24);
-        vec3 thin = mix(sand, mix(lin(uHaze), lin(uSky), 0.45), 0.3);
-        thin = mix(thin, lin(uFoam) * (0.75 + 0.3 * texture(uNoise, g * 3.0).a), lace(g, vec2(px, px * 2.0), 0.4 + 0.18 * soft(vec2(u * 2.0, 0.7))) * 0.9);
+        // it carries small ripples: they bend the light into bright threads on the sand, and mirror the sky
+        vec2 flow = vec2(u, v * 1.9 - run * 0.5);
+        vec2 tilt = texture(uRipples, flow * 1.3 + vec2(uTime * 0.02, -uTime * 0.05)).xy + texture(uRipples, flow * vec2(2.9, 3.4) - uTime * 0.03).xy - 1.0;
+        float threads = texture(uNoise, flow * vec2(0.9, 1.2) + tilt * 0.022 + uTime * 0.006).g;
+        vec3 thin = lin(uSand) * vec3(0.5, 0.52, 0.48) * (0.92 + 0.75 * smoothstep(0.34, 0.8, threads) * (1.0 - smoothstep(1.0, 1.12, v)));
+        thin = mix(thin, skyAt(normalize(vec3(tilt.x * 0.5, 0.42 + tilt.y * 0.5, 1.0))), clamp(0.16 + 0.42 * tilt.y, 0.03, 0.55));
+        float cover = 0.4 + 0.18 * soft(vec2(u * 2.0, 0.7)), open = lace(g, vec2(px, px * 2.0), cover), beside = lace(g + vec2(0.004, -0.007), vec2(px, px * 2.0), cover);
+        thin *= 1.0 - 0.28 * beside * (1.0 - open);
+        thin = mix(thin, lin(uFoam) * (0.72 + 0.34 * texture(uNoise, g * 3.0).a + 0.35 * clamp(open - beside, -0.3, 0.5)), open * 0.92);
         col = mix(col, thin, sheet);
       }
       // the edge: a rim of foam, thick here and thread-thin there
       float rim = (shore - v) / (0.012 + 0.03 * soft(vec2(u * 3.0, 0.5 + run * 2.0)));
-      col = mix(col, lin(uFoam) * (0.8 + 0.3 * texture(uNoise, vec2(u, v) * 4.0).a), (1.0 - smoothstep(0.3, 1.0, rim + (texture(uNoise, vec2(u * 2.2, v * 3.0)).r - 0.46) * 1.6)) * 0.95);
+      vec4 froth = texture(uNoise, vec2(u * 2.2, v * 3.0 - run * 0.4)), crumbs = texture(uNoise, vec2(u * 5.3, v * 7.0 - run * 0.9) + 0.2);
+      float open = (1.0 - smoothstep(0.35, 0.95, rim + (froth.r - 0.46) * 1.4 + (0.5 - crumbs.g) * 0.9));
+      col = mix(col, lin(uFoam) * (0.62 + 0.26 * crumbs.g + 0.3 * froth.a) * mix(0.86, 1.06, smoothstep(0.0, 0.5, rim)), open * 0.96);
       col = mix(beach, col, inWater);
     } else {
       col = beach;

@@ -58,6 +58,13 @@ export function initJourney(root: HTMLElement): void {
   /** how far the picture slides up, as a share of its height */
   const slideShare = () => (parseFloat(root.dataset.slide || '0') || 0) / Math.max(1, pin.offsetHeight);
 
+  /** The part of the picture that shows above the search box now, as shares of its height: where planes and birds can be seen. */
+  const viewNow = (): [top: number, bottom: number] => {
+    const s = stage.getBoundingClientRect(), below = box ? box.getBoundingClientRect().top + 10 : innerHeight * 0.5;
+    const top = (8 - s.top) / Math.max(1, s.height);
+    return [Math.max(0, top), Math.min(1, Math.max(top + 0.05, (below - s.top) / Math.max(1, s.height)))];
+  };
+
   const update = () => {
     pending = false;
     const p = progress();
@@ -73,18 +80,18 @@ export function initJourney(root: HTMLElement): void {
       el.classList.toggle('on', land === 0 && local > (c === 0 ? 0.12 : 0.06) && local < (c === caps.length - 1 ? 0.85 : 0.88));
     });
     root.classList.toggle('landed', land > 0);
-    let slide = SLIDE * pin.offsetHeight, boxTop = 0.5;
+    let slide = SLIDE * pin.offsetHeight;
     if (box) {
       // where the box's foot will be once the landing is over (the pin is then at the top of the screen)
       const r = root.getBoundingClientRect();
       const b = box.getBoundingClientRect(), screenTop = r.top + (r.height - pin.offsetHeight), footAtEnd = b.bottom - screenTop;
-      boxTop = Math.min(0.9, Math.max(0.15, (b.top - screenTop) / pin.offsetHeight));
       slide = Math.min(slide, Math.max(0, pin.offsetHeight - footAtEnd - BELOW_BOX));
     }
     // the sea below (scripts/coast.ts) starts where the picture ends once it has slid up
-    if (root.dataset.slide !== slide.toFixed(0)) { root.dataset.slide = slide.toFixed(0); root.dataset.boxTop = boxTop.toFixed(3); scene?.setSlide(slideShare(), boxTop); root.dispatchEvent(new Event('journey-slide')); }
+    if (root.dataset.slide !== slide.toFixed(0)) { root.dataset.slide = slide.toFixed(0); scene?.setSlide(slideShare()); root.dispatchEvent(new Event('journey-slide')); }
     stage.style.transform = land > 0 ? `translate3d(0, ${(-slide * land).toFixed(1)}px, 0)` : '';
     if (bar) bar.style.transform = `scaleX(${story})`;
+    scene?.setView(...viewNow());
     // the picture shows through behind the glass search box, down to where the slid-up picture ends
     if (landing) landing.style.setProperty('--reveal', `${Math.max(0, stage.getBoundingClientRect().bottom - landing.getBoundingClientRect().top).toFixed(0)}px`);
     // the dark veil that keeps the text readable over space lifts as the camera comes down into the sky
@@ -98,12 +105,12 @@ export function initJourney(root: HTMLElement): void {
       best: new URLSearchParams(location.search).has('space-stills'),
       sky: currentSky(),
       slide: slideShare(),
-      boxTop: Number(root.dataset.boxTop) || undefined,
       onReady: () => root.classList.add('ready'),
     });
     if (!scene) return;
     scene.setProgress(Math.min(1, progress() / storyShare), true);
     scene.setVisible(visible);
+    scene.setView(...viewNow());
     canvas.addEventListener('space-lost', () => root.classList.remove('ready'));
     // checked every minute, and when the location or the weather becomes known
     addEventListener('gl:sky', () => scene?.setSky(currentSky()));
