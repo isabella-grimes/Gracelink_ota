@@ -7,7 +7,6 @@
  */
 
 import * as jp from './jsonpath';
-import { parseXml, xmlToJson, xpathNodes, xpathValue } from './xml';
 import { NORMALIZED_FIELDS, type Category, type NormalizedOffer } from './schema';
 
 export interface FieldMap {
@@ -128,20 +127,11 @@ export interface ParsedResponse {
   format: 'json' | 'xml';
   root: unknown; // JSON value or XML Document
   preview: unknown; // JSON (xml converted) for admin display
-}
-
-export function parseResponse(text: string, format: 'json' | 'xml' | 'auto', contentType = ''): ParsedResponse {
-  let f = format;
-  if (f === 'auto') {
-    const t = text.trimStart();
-    f = contentType.includes('xml') || t.startsWith('<') ? 'xml' : 'json';
-  }
-  if (f === 'xml') {
-    const doc = parseXml(text);
-    return { format: 'xml', root: doc, preview: xmlToJson(doc) };
-  }
-  const json = JSON.parse(text);
-  return { format: 'json', root: json, preview: json };
+  /** XML only: finds the nodes, or the value, of an XPath */
+  xml?: {
+    nodes: (node: Node, path: string, namespaces?: Record<string, string>) => Node[];
+    value: (node: Node, path: string, namespaces?: Record<string, string>) => unknown;
+  };
 }
 
 export interface MapResult {
@@ -156,16 +146,16 @@ const INTEGER_FIELDS = new Set(NORMALIZED_FIELDS.filter((f) => f.type === 'integ
 
 export function mapResponse(parsed: ParsedResponse, mapping: ResponseMapping, maxItems = 500): MapResult {
   const warnings: string[] = [];
-  const isXml = parsed.format === 'xml';
+  const xml = parsed.xml;
   const root = parsed.root;
   let providerError: string | undefined;
   if (mapping.errorPath) {
-    const e = isXml ? xpathValue(root as Node, mapping.errorPath, mapping.namespaces) : jp.first(root, mapping.errorPath);
+    const e = xml ? xml.value(root as Node, mapping.errorPath, mapping.namespaces) : jp.first(root, mapping.errorPath);
     if (e !== undefined && e !== null && e !== '' && e !== false) providerError = typeof e === 'string' ? e : JSON.stringify(e).slice(0, 300);
   }
   let rawItems: unknown[];
   try {
-    rawItems = isXml ? xpathNodes(root as Node, mapping.itemsPath, mapping.namespaces) : jp.items(root, mapping.itemsPath);
+    rawItems = xml ? xml.nodes(root as Node, mapping.itemsPath, mapping.namespaces) : jp.items(root, mapping.itemsPath);
   } catch (e) {
     return { offers: [], warnings: [`itemsPath error: ${(e as Error).message}`], providerError };
   }
@@ -173,10 +163,7 @@ export function mapResponse(parsed: ParsedResponse, mapping: ResponseMapping, ma
   if (rawItems.length > maxItems) { warnings.push(`Truncated ${rawItems.length} items to ${maxItems}`); rawItems = rawItems.slice(0, maxItems); }
 
   const get = (item: unknown, path: string): unknown => {
-    if (isXml) {
-      if (path.startsWith('/')) return xpathValue(root as Node, path, mapping.namespaces);
-      return xpathValue(item as Node, path, mapping.namespaces);
-    }
+    if (xml) return xml.value((path.startsWith('/') ? root : item) as Node, path, mapping.namespaces);
     if (path.startsWith('$$')) {
       // {{relative.path}} inside an absolute path is replaced by that item's value, to look up a
       // related object by ID, e.g. $$.hotels[?(@.id == {{hotelId}})].name

@@ -12,7 +12,7 @@ import {
   type AnswerProblem, type Asked, type GivenAnswer, type GivenAnswers, type PaxProblem, type TourDetails, type TourLanguage, type TourPax, type TourSlot,
 } from '@gracelink/core/tour';
 import { completeBooking, countryOptions, EMAIL, moneyExact, PHONE, rememberBooking, setErr, termsHref } from './checkout';
-import { api, esc, getJson, localeHref, money, t } from './common';
+import { esc, getJson, localeHref, money, t } from './common';
 import { choiceHtml, durationText, en, extrasText, languageName, pointsHtml } from './tour-view';
 
 interface Page { tour: TourDetails; currency: string; from: number; date?: string; adults: number; test_mode: boolean; terms_url: string }

@@ -107,12 +107,15 @@ Build-time variables (Cloudflare Pages → Settings → Variables, or your shell
 | `PUBLIC_API_BASE` | *(empty)* | Only if the browser must call the API on another origin. Leave empty to use the same-origin `/api` proxy. |
 | `API_DEV_URL` | `http://localhost:8787` | Local dev proxy target |
 
-**Logo.** The GraceLink Travel & Tourism logo (English only, without the Arabic line) lives in `apps/web/public/brand/`. The globe and plane are animated: the earth turns slowly and the plane flies round it with its gold trail streaming out behind it, passing behind the globe and back in front. This is plain SVG and CSS (`apps/web/src/lib/logo-mark.ts`, `src/styles/logo-mark.css`), with no JavaScript loop. For visitors whose device asks for reduced motion, the logo stands still. Speeds: the globe turns once in 60 s (`.glm-spin` in the CSS) and the plane and its trail circle once in 16 s (`DUR` in `logo-mark.ts`, where `TRAIL_LEN` and `TRAIL_WIDTH` set the trail's length and thickness).
+**Logo.** The GraceLink Travel & Tourism logo (English only, without the Arabic line) lives in `apps/web/public/brand/`. The globe and plane are animated: the earth turns slowly and the plane flies round it with its gold trail streaming out behind it, passing behind the globe and back in front. The page first shows a still picture (`mark-gold.webp` or `mark-blue.webp`), then a small canvas draws the moving one over it (`apps/web/src/lib/logo-mark.ts`, `src/styles/logo-mark.css`). It draws about 30 pictures a second and only while the logo is on screen, which costs a phone far less work than an animated SVG. For visitors whose device asks for reduced motion, the still picture stays. Speeds: the globe turns once in 60 s (`SPIN` in `logo-mark.ts`) and the plane and its trail circle once in 16 s (`ROUND`; `TRAIL_LEN` and `TRAIL_WIDTH` set the trail's length and thickness).
+
+**Texts on the page.** All texts are in `apps/web/src/lib/i18n.ts` and `tour-i18n.ts`. Each page carries only the texts its own scripts use: `src/lib/page-texts.ts` finds them when the site is built, by reading which keys the page's scripts name. So write keys in full in a script (`t('results.sort')`), or at least their beginning (`t('va.e.' + code)`).
 
 | File | Used for |
 |---|---|
 | `earth-gold.webp`, `earth-white.webp` | The turning world map inside the globe (gold for dark backgrounds, white for the blue version). Natural Earth map data, public domain. |
 | `plane-gold.webp`, `plane-blue.webp` | The orbiting plane, pointing right |
+| `mark-gold.webp`, `mark-blue.webp` | The still globe, plane and trail, shown until the moving one starts |
 | `wordmark-gold.webp` | "TRAVEL & TOURISM / GRACELINK" next to the globe: site header and admin sidebar |
 | `wordmark-gold-tag.webp` | The same with "THE NAME YOU CAN TRUST": site footer |
 | `wordmark-blue-tag.webp` | Blue and gold text: admin sign-in, with the blue globe |
@@ -240,7 +243,7 @@ Open `https://gracelinktravel.com/admin/`, enter `SETUP_TOKEN` and create the su
 
 1. **Partner APIs**: connect the referral partners you have a key for. See [Partner APIs](#partner-apis). Travelpayouts widgets go in **Content → Official partners** instead: see [Our official partners](#our-official-partners).
 2. **Settings**: check currencies and replace the placeholder exchange rates (only SAR/USD is a real peg).
-3. **Content**: review contacts, popular routes (shown as related routes on route pages) and destinations (their own pages), add your partner widgets under **Official partners**, then **Rebuild site**. The home page no longer lists deals, popular routes or destinations; deals saved in the admin are kept but not shown.
+3. **Content**: review contacts, popular routes (shown as related routes on route pages) and destinations (their own pages), add your partner widgets under **Official partners**, then **Rebuild site**. The home page does not list popular routes or destinations.
 4. **My account** (bottom of the menu): set up your authenticator app. Then **Users & audit**: add managers (manage connectors, content, settings, bookings) and viewers (read-only), and switch on **Everyone must use an authenticator app**. See [Two-step login](#two-step-login-authenticator-app).
 5. **Direct selling** (to sell tickets and rooms yourself): Duffel and/or LiteAPI, Stripe, company and VAT details, pricing, then switch on online booking. See [Direct selling](#direct-selling-own-ota).
 6. **GraceLink fares** (optional): flights your own team issues, booked over WhatsApp. See [GraceLink fares](#gracelink-fares-flights-issued-by-your-team-booked-over-whatsapp).

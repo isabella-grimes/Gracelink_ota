@@ -1,7 +1,7 @@
 /** Results page: run the search, then sort / filter / render client-side. */
 import { sortOffers, type SortKey } from '@gracelink/core/merge';
 import type { NormalizedOffer, SearchResponse } from '@gracelink/core/schema';
-import { addDays, api, dateLabel, duration, esc, getCurrency, getJson, locale, localeHref, money, searchStream, t, timeOf } from './common';
+import { api, dateLabel, duration, esc, getCurrency, locale, money, searchStream, t, timeOf } from './common';
 import { cancelBadge, payAtHotel, tc } from './stay';
 
 const AIRLINE_LOGO = (code: string) => `https://pics.avs.io/56/56/${encodeURIComponent(code)}.png`;

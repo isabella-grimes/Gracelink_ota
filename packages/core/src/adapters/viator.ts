@@ -35,7 +35,6 @@ import { minorOf, plainText } from './liteapi';
 
 export const VIATOR_LIVE = 'https://api.viator.com/partner';
 export const VIATOR_SANDBOX = 'https://api.sandbox.viator.com/partner';
-export const VIATOR_SECRETS = ['api_key'] as const;
 
 export interface ViatorConfig {
   name: string;

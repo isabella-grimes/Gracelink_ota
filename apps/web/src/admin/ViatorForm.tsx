@@ -17,7 +17,7 @@ export default function ViatorForm({ conn, user, onSaved }: { conn: any; user: U
   const [key, setKey] = useState('');
   const [selling, setSelling] = useState<any>(null);
   const [affiliate, setAffiliate] = useState<any>(null);
-  const [sample, setSample] = useState({ ...defaultSample('tours'), location: 'London' });
+  const [sample, setSample] = useState({ ...defaultSample(), location: 'London' });
   const [result, setResult] = useState<any>(null);
   const [secrets, setSecrets] = useState<any[]>(conn.secrets || []);
   const save = useAsync<void>();

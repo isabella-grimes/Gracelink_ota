@@ -9,7 +9,7 @@ export default function DuffelForm({ conn, user, onSaved }: { conn: any; meta: a
   const [cfg, setCfg] = useState<any>(JSON.parse(JSON.stringify(conn.definition)));
   const [dirty, setDirty] = useState(false);
   const [token, setToken] = useState('');
-  const [sample, setSample] = useState(defaultSample('flights'));
+  const [sample, setSample] = useState(defaultSample());
   const [result, setResult] = useState<any>(null);
   const [secrets, setSecrets] = useState<any[]>(conn.secrets || []);
   const [selling, setSelling] = useState<any>(null);

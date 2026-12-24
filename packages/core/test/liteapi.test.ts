@@ -63,7 +63,6 @@ describe('LiteAPI helpers', () => {
 });
 
 const seg = (o: object) => ({ stopCount: 0, originCode: 'LHR', destinationCode: 'IST', departureTime: '2027-03-01T08:00:00', arrivalTime: '2027-03-01T14:00:00', direction: 'OUTBOUND', duration: { minutes: 235 }, flight: { marketingNumber: '1980' }, carrier: { marketingCode: 'TK', marketingName: 'Turkish Airlines' }, ...o });
-const verified = (o: object = {}) => ({ data: [{ journey: { expiration: soon(0.01), pricing: { display: { total: 420.5, currency: 'GBP' } }, passengers: { adults: 1, children: 0, infants: 0 }, segments: [seg({})], bookingRequirements: { document: 'optional' }, terms: { refundable: false, changeable: true }, ...o } }] });
 
 describe('LiteAPI flights', () => {
   it('asks for net prices and reads connections, technical stops and total times', async () => {

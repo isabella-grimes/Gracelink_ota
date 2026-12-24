@@ -110,7 +110,7 @@ describe('SSRF protection', () => {
     await expect(assertSafeDestination('https://ok.example.org', { resolver: async () => ['93.184.216.34'] })).resolves.toBeTruthy();
   });
   it('re-validates redirects', async () => {
-    const fetchImpl = (async (url: string) => new Response(null, { status: 302, headers: { location: 'https://169.254.169.254/meta' } })) as unknown as typeof fetch;
+    const fetchImpl = (async () => new Response(null, { status: 302, headers: { location: 'https://169.254.169.254/meta' } })) as unknown as typeof fetch;
     await expect(safeFetch({ url: 'https://redir.example.net', method: 'GET', headers: {} }, { fetchImpl, resolver: async () => ['93.184.216.34'] })).rejects.toThrow(/private|reserved|Raw IP/);
   });
   it('does not forward credentials to another origin on redirect', async () => {

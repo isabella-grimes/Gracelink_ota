@@ -2,7 +2,8 @@
 import '../styles/global.css';
 import { makeT, DICTS, localePath, type Locale } from '../lib/i18n';
 import { getContent, SITE, NOINDEX_SITE } from '../lib/build-data';
-import { logoMarkSvg } from '../lib/logo-mark';
+import { textsFor } from '../lib/page-texts';
+import { logoMark } from '../lib/logo-mark';
 
 interface Props {
   locale: Locale;
@@ -12,13 +13,11 @@ interface Props {
   path: string;
   solidHeader?: boolean;
   noindex?: boolean;
-  /** pages that show a tour (its own page, the booking page): the `tp.` texts go to the browser as well */
-  tour?: boolean;
   /** the footer is the shore of the sea above it (home page, components/Coast.astro) */
   shore?: boolean;
   jsonLd?: Record<string, unknown> | Record<string, unknown>[];
 }
-const { locale, title, description, path, solidHeader = false, noindex = false, shore = false, tour = false, jsonLd } = Astro.props;
+const { locale, title, description, path, solidHeader = false, noindex = false, shore = false, jsonLd } = Astro.props;
 const content = await getContent();
 const overrides = content.translations?.[locale] || {};
 const t = makeT(locale, overrides);
@@ -29,7 +28,7 @@ const canonical = SITE + localePath(locale, path);
 const contacts = content.contacts;
 const dir = locale === 'ar' ? 'rtl' : 'ltr';
 const other: Locale = locale === 'ar' ? 'en' : 'ar';
-const clientDict = Object.fromEntries(Object.entries({ ...DICTS[locale], ...overrides }).filter(([k]) => tour || !k.startsWith('tp.')));
+const clientDict = textsFor(Astro.routePattern, { ...DICTS[locale], ...overrides });
 const apiBase = import.meta.env.PUBLIC_API_BASE || '/api';
 const org = {
   '@context': 'https://schema.org', '@type': 'TravelAgency', name: contacts.brand, url: SITE,
@@ -155,7 +154,7 @@ const org = {
   <header class:list={['site-header', { solid: solidHeader }]}>
     <div class="container bar">
       <a class="brand" href={localePath(locale, '/')} aria-label={contacts.brand}>
-        <Fragment set:html={logoMarkSvg('gold', 'glm-head')} />
+        <Fragment set:html={logoMark('gold')} />
         <img class="brand-word" src="/brand/wordmark-gold.webp" width="480" height="90" alt="" decoding="async" />
       </a>
       <nav class="nav" aria-label="Main">
@@ -176,8 +175,8 @@ const org = {
     <div class="container">
       <div class="cols">
         <div class="foot-brand">
-          <p class="footer-logo on-dark"><Fragment set:html={logoMarkSvg('gold', 'glm-foot')} /><img src="/brand/wordmark-gold-tag.webp" width="480" height="124" alt={contacts.brand} loading="lazy" decoding="async" /></p>
-          {shore && <p class="footer-logo on-light"><Fragment set:html={logoMarkSvg('blue', 'glm-shore')} /><img src="/brand/wordmark-blue-tag.webp" width="480" height="123" alt={contacts.brand} loading="lazy" decoding="async" /></p>}
+          <p class="footer-logo on-dark"><Fragment set:html={logoMark('gold')} /><img src="/brand/wordmark-gold-tag.webp" width="480" height="124" alt={contacts.brand} loading="lazy" decoding="async" /></p>
+          {shore && <p class="footer-logo on-light"><Fragment set:html={logoMark('blue')} /><img src="/brand/wordmark-blue-tag.webp" width="480" height="123" alt={contacts.brand} loading="lazy" decoding="async" /></p>}
           <a href={localePath(locale, '/visa/')}>{t('nav.visa')} →</a>
         </div>
         {contacts.offices.map((o: any) => (
@@ -203,9 +202,9 @@ const org = {
   <script>
     import { initCurrencySelect } from '../scripts/common';
     import { showPayLogos } from '../scripts/pay-logos';
-    import { pauseLogoMarks } from '../lib/logo-mark';
+    import { animateLogoMarks } from '../lib/logo-mark';
     initCurrencySelect();
-    pauseLogoMarks();
+    animateLogoMarks();
     showPayLogos();
   </script>
   <!-- One line in the visitor log (Admin → Logs → Visitors): the page and the site the visitor came from, never the query string. -->

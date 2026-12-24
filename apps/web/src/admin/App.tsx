@@ -2,23 +2,33 @@
 import { useEffect, useState } from 'preact/hooks';
 import { ApiError, can, get, post, setCsrf, type TwoStep, type User } from './api';
 import { ErrorBox, Field, Text, useAsync } from './ui';
-import Dashboard from './Dashboard';
-import Connectors from './Connectors';
-import HotelApis from './HotelApis';
-import Partners from './Partners';
-import ConnectorEditor from './ConnectorEditor';
-import Content from './Content';
-import OwnBooking from './OwnBooking';
-import VisaServices from './VisaServices';
-import Settings from './Settings';
-import { logoMarkSvg, pauseLogoMarks } from '../lib/logo-mark';
-import Logs from './Logs';
-import Crm from './Crm';
-import Users from './Users';
-import Account, { CodeField, TwoStepSetup } from './TwoStep';
-import { Accounting, BookingDetail, Bookings, Invoices, SalesOverview } from './Sales';
-import { Payments, Selling, Suppliers } from './Selling';
+import { page } from './page';
+import { animateLogoMarks, logoMark } from '../lib/logo-mark';
 import { Icon } from './icons';
+import { CodeField } from './CodeField';
+
+const Dashboard = page(() => import('./Dashboard').then((m) => m.default));
+const Connectors = page(() => import('./Connectors').then((m) => m.default));
+const HotelApis = page(() => import('./HotelApis').then((m) => m.default));
+const Partners = page(() => import('./Partners').then((m) => m.default));
+const ConnectorEditor = page(() => import('./ConnectorEditor').then((m) => m.default));
+const Content = page(() => import('./Content').then((m) => m.default));
+const OwnBooking = page(() => import('./OwnBooking').then((m) => m.default));
+const VisaServices = page(() => import('./VisaServices').then((m) => m.default));
+const Settings = page(() => import('./Settings').then((m) => m.default));
+const Logs = page(() => import('./Logs').then((m) => m.default));
+const Crm = page(() => import('./Crm').then((m) => m.default));
+const Users = page(() => import('./Users').then((m) => m.default));
+const Account = page(() => import('./TwoStep').then((m) => m.default));
+const TwoStepSetup = page(() => import('./TwoStep').then((m) => m.TwoStepSetup));
+const SalesOverview = page(() => import('./Sales').then((m) => m.SalesOverview));
+const Bookings = page(() => import('./Sales').then((m) => m.Bookings));
+const BookingDetail = page(() => import('./Sales').then((m) => m.BookingDetail));
+const Invoices = page(() => import('./Sales').then((m) => m.Invoices));
+const Accounting = page(() => import('./Sales').then((m) => m.Accounting));
+const Selling = page(() => import('./Selling').then((m) => m.Selling));
+const Payments = page(() => import('./Selling').then((m) => m.Payments));
+const Suppliers = page(() => import('./Selling').then((m) => m.Suppliers));
 
 function useHash() {
   const [hash, setHash] = useState(location.hash.slice(1) || '/dashboard');
@@ -40,7 +50,7 @@ function Login({ onLogin }: { onLogin: (u: User, t: TwoStep) => void }) {
   const [code, setCode] = useState('');
   const a = useAsync<void>();
   useEffect(() => { get('/setup').then((r) => setNeedsSetup(r.needsSetup)).catch(() => setNeedsSetup(false)); }, []);
-  useEffect(() => pauseLogoMarks(), []);
+  useEffect(() => animateLogoMarks(), []);
   const submit = (e: Event) => {
     e.preventDefault();
     a.run(async () => {
@@ -61,7 +71,7 @@ function Login({ onLogin }: { onLogin: (u: User, t: TwoStep) => void }) {
     <div class="login">
       <form class="card" onSubmit={submit}>
         <div class="login-logo">
-          <span dangerouslySetInnerHTML={{ __html: logoMarkSvg('blue', 'glm-login') }} />
+          <span dangerouslySetInnerHTML={{ __html: logoMark('blue') }} />
           <img src="/brand/wordmark-blue-tag.webp" width="480" height="123" alt="GraceLink Travel & Tourism" />
         </div>
         <div class="brand-a">Admin</div>
@@ -140,7 +150,7 @@ export default function App() {
     window.addEventListener('gl:two-step', must);
     return () => { window.removeEventListener('gl:logout', out); window.removeEventListener('gl:two-step', must); };
   }, []);
-  useEffect(() => { if (user) pauseLogoMarks(); }, [user]);
+  useEffect(() => { if (user) animateLogoMarks(); }, [user]);
   if (!checked) return <div class="login"><p class="muted">Loading…</p></div>;
   if (!user) return <Login onLogin={(u, t) => { setTwoStep(t); setUser(u); }} />;
   const signOut = async () => { await post('/logout').catch(() => {}); setUser(null); };
@@ -160,27 +170,27 @@ export default function App() {
   const [path, qs = ''] = hash.split('?');
   const query = new URLSearchParams(qs);
   const [, section, id, sub] = path.split('/');
-  let page;
+  let shown;
   switch (section) {
-    case 'sales': page = <SalesOverview />; break;
-    case 'bookings': page = id ? <BookingDetail key={id} id={id} user={user} /> : <Bookings key={qs} query={query} />; break;
-    case 'invoices': page = <Invoices />; break;
-    case 'accounting': page = <Accounting key={(id || '') + qs} tab={id} user={user} query={query} />; break;
-    case 'selling': page = <Selling tab={id} user={user} />; break;
-    case 'payments': page = <Payments user={user} />; break;
-    case 'suppliers': page = <Suppliers />; break;
-    case 'connectors': page = id ? <ConnectorEditor key={id} id={id} user={user} tab={sub} /> : <Connectors user={user} />; break;
-    case 'partners': page = <Partners key={id || ''} user={user} open={id} />; break;
-    case 'hotels': page = <HotelApis user={user} />; break;
-    case 'visa': page = <VisaServices user={user} tab={id} />; break;
-    case 'own': page = <OwnBooking user={user} tab={id} />; break;
-    case 'content': page = <Content user={user} tab={id} />; break;
-    case 'settings': page = <Settings user={user} />; break;
-    case 'logs': page = <Logs key={id || ''} tab={id} />; break;
-    case 'crm': page = <Crm id={id} user={user} />; break;
-    case 'users': page = <Users user={user} />; break;
-    case 'account': page = <Account user={user} state={twoStep} onState={setTwoStep} />; break;
-    default: page = <Dashboard />;
+    case 'sales': shown = <SalesOverview />; break;
+    case 'bookings': shown = id ? <BookingDetail key={id} id={id} user={user} /> : <Bookings key={qs} query={query} />; break;
+    case 'invoices': shown = <Invoices />; break;
+    case 'accounting': shown = <Accounting key={(id || '') + qs} tab={id} user={user} query={query} />; break;
+    case 'selling': shown = <Selling tab={id} user={user} />; break;
+    case 'payments': shown = <Payments user={user} />; break;
+    case 'suppliers': shown = <Suppliers />; break;
+    case 'connectors': shown = id ? <ConnectorEditor key={id} id={id} user={user} tab={sub} /> : <Connectors user={user} />; break;
+    case 'partners': shown = <Partners key={id || ''} user={user} open={id} />; break;
+    case 'hotels': shown = <HotelApis user={user} />; break;
+    case 'visa': shown = <VisaServices user={user} tab={id} />; break;
+    case 'own': shown = <OwnBooking user={user} tab={id} />; break;
+    case 'content': shown = <Content user={user} tab={id} />; break;
+    case 'settings': shown = <Settings user={user} />; break;
+    case 'logs': shown = <Logs key={id || ''} tab={id} />; break;
+    case 'crm': shown = <Crm id={id} user={user} />; break;
+    case 'users': shown = <Users user={user} />; break;
+    case 'account': shown = <Account user={user} state={twoStep} onState={setTwoStep} />; break;
+    default: shown = <Dashboard />;
   }
   const current = '/' + (id === 'new-hotels' ? 'hotels' : section || 'dashboard');
   return (
@@ -191,7 +201,7 @@ export default function App() {
       </header>
       <aside class="side" id="admin-nav">
         <div class="brand-a brand-side">
-          <span dangerouslySetInnerHTML={{ __html: logoMarkSvg('gold', 'glm-side') }} />
+          <span dangerouslySetInnerHTML={{ __html: logoMark('gold') }} />
           <img src="/brand/wordmark-gold.webp" width="480" height="90" alt="GraceLink Travel & Tourism" />
         </div>
         <nav aria-label="Admin">
@@ -224,7 +234,7 @@ export default function App() {
             <div class="row"><a class="b primary sm" href="#/account">Set up</a><button class="b ghost sm" onClick={() => { sessionStorage.setItem('gl_2fa_later', '1'); setLater(true); }}>Later</button></div>
           </div>
         )}
-        {page}
+        {shown}
       </main>
     </div>
   );

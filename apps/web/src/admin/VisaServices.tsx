@@ -1,6 +1,6 @@
 /** Visas and general services: global visas, KSA visa services, the General services list, and the requests travellers send. */
 import { countryName } from '@gracelink/core/countries';
-import { PURPOSE_NAMES, VISA_PURPOSES } from '@gracelink/core/global-visa';
+import { PURPOSE_NAMES, VISA_PURPOSES } from '@gracelink/core/visa-purposes';
 import { useEffect, useState } from 'preact/hooks';
 import { can, del, get, put, type User } from './api';
 import { ListEditor, type FDef } from './Content';

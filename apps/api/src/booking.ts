@@ -979,7 +979,7 @@ export async function releaseAuthorization(app: AppContext, b: BookingRow, user:
 
 // ---------------- customer view ----------------
 
-export async function checkAccess(app: AppContext, b: BookingRow, token?: string | null, email?: string | null): Promise<boolean> {
+export async function checkAccess(b: BookingRow, token?: string | null, email?: string | null): Promise<boolean> {
   if (token && timingSafeEqual(await sha256Hex(token), b.access_hash)) return true;
   return !!email && timingSafeEqual(email.trim().toLowerCase(), b.email);
 }

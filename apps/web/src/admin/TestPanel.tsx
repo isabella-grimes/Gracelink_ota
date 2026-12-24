@@ -4,7 +4,7 @@ import { Badge, Field, JsonTree, Num, Select, Text } from './ui';
 
 export interface SampleQuery { origin: string; destination: string; location: string; departDate: string; returnDate: string; adults: number; currency: string; locale: 'en' | 'ar'; tripType: 'oneway' | 'round' }
 
-export function defaultSample(category: string): SampleQuery {
+export function defaultSample(): SampleQuery {
   const iso = (d: number) => new Date(Date.now() + d * 86400000).toISOString().slice(0, 10);
   return { origin: 'LON', destination: 'DXB', location: 'Dubai', departDate: iso(30), returnDate: iso(37), adults: 1, currency: 'GBP', locale: 'en', tripType: 'round' };
 }

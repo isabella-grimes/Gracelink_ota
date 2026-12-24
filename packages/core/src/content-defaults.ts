@@ -1,11 +1,9 @@
 import { DEFAULT_VISA_SERVICES } from './visa';
 /** Default CMS content (used until an admin saves their own, and as the build-time fallback for the site). */
-export const CONTENT_KEYS = ['banners', 'deals', 'popular_routes', 'landing_pages', 'destinations', 'contacts', 'translations', 'widgets', 'seo', 'own_booking', 'own_fares', 'visa_setup'] as const;
+export const CONTENT_KEYS = ['banners', 'popular_routes', 'landing_pages', 'destinations', 'contacts', 'translations', 'widgets', 'seo', 'own_booking', 'own_fares', 'visa_setup'] as const;
 /** admin-only content: never served by the public /api/content endpoint or baked into the site */
 export const PRIVATE_CONTENT_KEYS = ['own_booking', 'own_fares', 'visa_setup'] as const;
 export type ContentKey = (typeof CONTENT_KEYS)[number];
-
-export type Localized = { en: string; ar: string };
 
 export const DEFAULT_CONTENT: Record<ContentKey, any> = {
   contacts: {
@@ -18,11 +16,6 @@ export const DEFAULT_CONTENT: Record<ContentKey, any> = {
   },
   banners: [
     { id: 'hero', title: { en: 'The world, beautifully compared.', ar: 'العالم، بمقارنة أجمل.' }, subtitle: { en: 'Compare flights, hotels and more from trusted travel partners, then book directly with the one you choose.', ar: 'قارن الرحلات والفنادق والمزيد من شركاء سفر موثوقين، ثم احجز مباشرة مع من تختار.' }, image: '', link: '', active: true },
-  ],
-  deals: [
-    { id: 'd1', origin: 'RUH', destination: 'IST', title: { en: 'Istanbul escapes', ar: 'رحلات إلى إسطنبول' }, fromPrice: null, currency: 'SAR', image: '', active: true },
-    { id: 'd2', origin: 'JED', destination: 'CAI', title: { en: 'Cairo long weekend', ar: 'عطلة نهاية أسبوع في القاهرة' }, fromPrice: null, currency: 'SAR', image: '', active: true },
-    { id: 'd3', origin: 'LHR', destination: 'JED', title: { en: 'London to Jeddah for Umrah', ar: 'من لندن إلى جدة للعمرة' }, fromPrice: null, currency: 'GBP', image: '', active: true },
   ],
   popular_routes: [
     { origin: 'RUH', destination: 'LHR' }, { origin: 'JED', destination: 'LHR' }, { origin: 'RUH', destination: 'DXB' },

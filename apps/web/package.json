@@ -11,7 +11,6 @@
     "typecheck": "astro sync && tsc --noEmit -p . && tsc -p functions"
   },
   "dependencies": {
-    "@astrojs/preact": "^6.1.7",
     "@gracelink/core": "*",
     "astro": "^7.5.2",
     "preact": "^11.3.0",

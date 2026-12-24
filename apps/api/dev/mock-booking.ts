@@ -196,7 +196,7 @@ export function createBookingMock(opts: BookingMockOptions) {
     return duffelError(404, 'not_found', `No mock for ${method} ${path}`);
   }
 
-  async function stripe(method: string, path: string, url: URL, req: Request): Promise<Response> {
+  async function stripe(method: string, path: string, req: Request): Promise<Response> {
     if (req.headers.get('authorization') !== `Bearer ${stripeKey}`) return stripeError(401, 'Invalid API Key provided');
     const idem = req.headers.get('idempotency-key');
     const key = idem ? `${method} ${path} ${idem}` : null;
@@ -297,10 +297,9 @@ export function createBookingMock(opts: BookingMockOptions) {
     if (rest.startsWith('/viator/partner/')) return viator.handle(req, rest.slice('/viator/partner'.length));
     const pay = rest.match(/^\/stripe\/pay\/(cs_[A-Za-z0-9_]+)$/);
     if (pay) return payPage(pay[1], method);
-    if (rest.startsWith('/stripe/')) return stripe(method, rest.slice('/stripe'.length), url, req);
+    if (rest.startsWith('/stripe/')) return stripe(method, rest.slice('/stripe'.length), req);
     return null;
   }
 
   return { handle, state, completeSession, liteapi: liteapi.state, viator: viator.state, duffelBase: `${base}/duffel`, liteApiBase: `${base}/liteapi/v3.0`, viatorBase: `${base}/viator/partner`, stripeBase: `${base}/stripe` };
 }
-export type BookingMock = ReturnType<typeof createBookingMock>;

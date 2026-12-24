@@ -1,8 +1,8 @@
-/** CMS: banners, deals, popular routes, SEO landing pages, destinations, contacts, widgets, translations, SEO defaults. */
+/** CMS: banners, popular routes, SEO landing pages, destinations, contacts, widgets, translations, SEO defaults. */
 import { useEffect, useState } from 'preact/hooks';
 import { can, get, post, put, type User } from './api';
 import PartnerWidgets from './PartnerWidgets';
-import { Area, ErrorBox, Field, Num, Select, Text, Toggle, useAsync } from './ui';
+import { Area, ErrorBox, Field, Select, Text, Toggle, useAsync } from './ui';
 
 export type FType = 'text' | 'iata' | 'loc' | 'locarea' | 'num' | 'bool' | 'list' | 'codes' | 'select' | 'url' | 'items' | 'date' | 'time';
 export interface FDef { k: string; label: string; t: FType; options?: (string | [string, string])[]; hint?: string; sub?: FDef[]; blank?: any }
@@ -10,18 +10,15 @@ export interface FDef { k: string; label: string; t: FType; options?: (string | 
 const loc = { en: '', ar: '' };
 const SCHEMAS: Record<string, { title: string; help: string; list: boolean; fields: FDef[]; blank?: () => any }> = {
   banners: { title: 'Homepage banners', help: 'The first active banner sets the hero headline and subtitle (English and Arabic).', list: true,
-    fields: [{ k: 'id', label: 'ID', t: 'text' }, { k: 'title', label: 'Title', t: 'loc' }, { k: 'subtitle', label: 'Subtitle', t: 'locarea' }, { k: 'image', label: 'Image URL (optional)', t: 'url' }, { k: 'link', label: 'Link (optional)', t: 'url' }, { k: 'active', label: 'Active', t: 'bool' }],
-    blank: () => ({ id: 'b' + Date.now().toString(36), title: { ...loc }, subtitle: { ...loc }, image: '', link: '', active: true }) },
-  deals: { title: 'Deals', help: 'Shown on the homepage.', list: true,
-    fields: [{ k: 'id', label: 'ID', t: 'text' }, { k: 'origin', label: 'From (IATA)', t: 'iata' }, { k: 'destination', label: 'To (IATA)', t: 'iata' }, { k: 'title', label: 'Title', t: 'loc' }, { k: 'fromPrice', label: 'From price', t: 'num' }, { k: 'currency', label: 'Currency', t: 'iata' }, { k: 'image', label: 'Image URL', t: 'url' }, { k: 'active', label: 'Active', t: 'bool' }],
-    blank: () => ({ id: 'd' + Date.now().toString(36), origin: 'RUH', destination: 'DXB', title: { ...loc }, fromPrice: null, currency: 'SAR', image: '', active: true }) },
+    fields: [{ k: 'id', label: 'ID', t: 'text' }, { k: 'title', label: 'Title', t: 'loc' }, { k: 'subtitle', label: 'Subtitle', t: 'locarea' }, { k: 'active', label: 'Active', t: 'bool' }],
+    blank: () => ({ id: 'b' + Date.now().toString(36), title: { ...loc }, subtitle: { ...loc }, active: true }) },
   popular_routes: { title: 'Popular routes', help: 'Each route gets a pre-rendered SEO page (/flights/ruh-lhr/) and appears in the sitemap.', list: true,
     fields: [{ k: 'origin', label: 'From (IATA)', t: 'iata' }, { k: 'destination', label: 'To (IATA)', t: 'iata' }], blank: () => ({ origin: 'RUH', destination: '' }) },
   landing_pages: { title: 'SEO landing pages', help: 'Custom title, description and copy for a route page. Routes listed here are pre-rendered even if they are not in Popular routes.', list: true,
     fields: [{ k: 'origin', label: 'From (IATA)', t: 'iata' }, { k: 'destination', label: 'To (IATA)', t: 'iata' }, { k: 'title', label: 'Page title', t: 'loc' }, { k: 'description', label: 'Meta description', t: 'locarea' }, { k: 'body', label: 'Body copy', t: 'locarea' }],
     blank: () => ({ origin: 'RUH', destination: '', title: { ...loc }, description: { ...loc }, body: { ...loc } }) },
   destinations: { title: 'Destination pages', help: 'Each destination gets a pre-rendered page (/destinations/lon/).', list: true,
-    fields: [{ k: 'code', label: 'City code (IATA)', t: 'iata' }, { k: 'name', label: 'Name', t: 'loc' }, { k: 'country', label: 'Country (ISO-2)', t: 'text' }, { k: 'intro', label: 'Intro', t: 'locarea' }, { k: 'image', label: 'Image URL', t: 'url' }],
+    fields: [{ k: 'code', label: 'City code (IATA)', t: 'iata' }, { k: 'name', label: 'Name', t: 'loc' }, { k: 'country', label: 'Country (ISO-2)', t: 'text' }, { k: 'intro', label: 'Intro', t: 'locarea' }],
     blank: () => ({ code: '', name: { ...loc }, country: '', intro: { ...loc } }) },
   contacts: { title: 'Contact details', help: 'Shown in the footer and contact sections of every page.', list: false,
     fields: [{ k: 'brand', label: 'Brand name', t: 'text' }, { k: 'whatsapp', label: 'WhatsApp number', t: 'text' },
@@ -122,7 +119,7 @@ function Translations({ value, onChange }: { value: any; onChange: (v: any) => v
   const remove = (k: string) => { const en = { ...v.en }; const ar = { ...v.ar }; delete en[k]; delete ar[k]; onChange({ en, ar }); };
   return (
     <div class="stack">
-      <p class="muted small">Override any interface text by key (for example <code>search.button</code> or <code>home.deals</code>). Keys are listed in apps/web/src/lib/i18n.ts. Empty values fall back to the built-in text.</p>
+      <p class="muted small">Override any interface text by key (for example <code>search.button</code> or <code>hero.kicker</code>). Keys are listed in apps/web/src/lib/i18n.ts. Empty values fall back to the built-in text.</p>
       <table class="t">
         <thead><tr><th>Key</th><th>English</th><th>العربية</th><th></th></tr></thead>
         <tbody>{keys.map((k) => (
@@ -134,7 +131,7 @@ function Translations({ value, onChange }: { value: any; onChange: (v: any) => v
   );
 }
 
-const KEYS = ['banners', 'widgets', 'deals', 'popular_routes', 'landing_pages', 'destinations', 'contacts', 'translations', 'seo'];
+const KEYS = ['banners', 'widgets', 'popular_routes', 'landing_pages', 'destinations', 'contacts', 'translations', 'seo'];
 const LABELS: Record<string, string> = { translations: 'Translations', ...Object.fromEntries(Object.entries(SCHEMAS).map(([k, s]) => [k, s.title])) };
 
 export default function Content({ user, tab }: { user: User; tab?: string }) {

@@ -12,7 +12,8 @@ COPY --chown=node:node package.json package-lock.json ./
 COPY --chown=node:node apps/api/package.json apps/api/
 COPY --chown=node:node apps/web/package.json apps/web/
 COPY --chown=node:node packages/core/package.json packages/core/
-RUN npm ci --no-audit
+# only what the API and the site build need: no test tools, no Cloudflare tools
+RUN npm ci --no-audit --omit=dev
 
 COPY --chown=node:node . .
 # A first build of the site ships in the image: the server publishes it at once on first start,

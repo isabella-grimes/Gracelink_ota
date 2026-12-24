@@ -20,7 +20,6 @@ export const TAMREER_HOSTS = {
   production: 'https://vv.muqeem.sa/api',
   test: 'https://vv.muqeem.sa/api/test',
 } as const;
-export type TamreerEnvironment = keyof typeof TAMREER_HOSTS;
 
 export const TAMREER_PATHS = {
   authenticate: '/v1/integration/authenticate',
@@ -60,7 +59,6 @@ const BORDER_RE = /^[345]\d{9}$/;
 const PASSPORT_RE = /^[A-Za-z0-9]{5,20}$/;
 
 export const ER_CROSS_CHECK = ['iqamaNumber', 'visaNumber', 'passportNumber', 'birthDate', 'iqamaExpiryDate', 'visaExpiryDate'] as const;
-export type ErCrossCheck = (typeof ER_CROSS_CHECK)[number];
 
 /** Exit/re-entry: one base number (iqama or visa) plus one different field to match against. */
 export const ErCheckSchema = z.object({
@@ -210,4 +208,3 @@ export function publicTamreerResult(r: TamreerResult) {
     remainingDays: r.remainingDays ?? null,
   };
 }
-export type PublicTamreerResult = ReturnType<typeof publicTamreerResult>;

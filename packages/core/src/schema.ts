@@ -9,9 +9,7 @@
 export const CATEGORIES = ['flights', 'hotels', 'cars', 'tours', 'insurance', 'esim', 'transfers', 'other'] as const;
 export type Category = (typeof CATEGORIES)[number];
 
-export const CURRENCIES = ['SAR', 'GBP', 'USD', 'EUR', 'AED'] as const;
-export const LOCALES = ['en', 'ar'] as const;
-export type Locale = (typeof LOCALES)[number];
+export type Locale = 'en' | 'ar';
 
 export type TripType = 'oneway' | 'round' | 'multi';
 export type Cabin = 'economy' | 'premium' | 'business' | 'first';
@@ -169,8 +167,6 @@ export const NORMALIZED_FIELDS: FieldMeta[] = [
   { key: 'duration_max', type: 'integer', label: 'Longest duration (minutes)', categories: ['tours'] },
   { key: 'price_basis', type: 'string', label: 'Price is: from / from_person (empty = total)', categories: ['cars', 'tours', 'insurance', 'esim', 'transfers', 'other'] },
 ];
-
-export const MAPPABLE_FIELD_KEYS = NORMALIZED_FIELDS.map((f) => f.key as string);
 
 export interface ProviderStatus {
   provider_id: string;

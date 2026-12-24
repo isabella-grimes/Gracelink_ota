@@ -1,6 +1,5 @@
-/* Animated GraceLink emblem (src/lib/logo-mark.ts). Shared by the site and the admin panel. */
-.glm { display: block; height: auto; overflow: visible; flex: none; }
-.glm-spin { animation: glm-spin 60s linear infinite; will-change: transform; }
-/* One full turn = one strip width (288 viewBox units). Moving right = west to east. */
-@keyframes glm-spin { from { transform: translateX(0); } to { transform: translateX(288px); } }
-@media (prefers-reduced-motion: reduce) { .glm-spin { animation: none; } }
+/* GraceLink emblem (src/lib/logo-mark.ts): a still picture until the moving one is drawn over it. Shared by the site and the admin panel. */
+.glm { display: block; flex: none; aspect-ratio: 196 / 128; background: url(/brand/mark-gold.webp) center / contain no-repeat; }
+.glm[data-glm='blue'] { background-image: url(/brand/mark-blue.webp); }
+.glm.live { background-image: none; }
+.glm canvas { display: block; width: 100%; height: 100%; }

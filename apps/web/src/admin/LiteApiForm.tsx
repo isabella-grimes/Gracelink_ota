@@ -17,7 +17,7 @@ export default function LiteApiForm({ conn, user, onSaved }: { conn: any; meta: 
   const [both, setBoth] = useState(true);
   const [other, setOther] = useState<any>(null);
   const [selling, setSelling] = useState<any>(null);
-  const [sample, setSample] = useState(defaultSample(category));
+  const [sample, setSample] = useState(defaultSample());
   const [result, setResult] = useState<any>(null);
   const [secrets, setSecrets] = useState<any[]>(conn.secrets || []);
   const save = useAsync<void>();

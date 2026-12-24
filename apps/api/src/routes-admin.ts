@@ -720,9 +720,8 @@ const ContentValidators: Partial<Record<ContentKey, z.ZodTypeAny>> = {
 };
 
 const localized = z.object({ en: z.string().max(2000).default(''), ar: z.string().max(2000).default('') });
-ContentValidators.banners = z.array(z.object({ id: z.string().max(40), title: localized, subtitle: localized, image: z.string().max(500).default(''), link: z.string().max(500).default(''), active: z.boolean().default(true) })).max(20);
-ContentValidators.deals = z.array(z.object({ id: z.string().max(40), origin: z.string().regex(/^[A-Z]{3}$/), destination: z.string().regex(/^[A-Z]{3}$/), title: localized, fromPrice: z.number().nullable().default(null), currency: z.string().regex(/^[A-Z]{3}$/).default('GBP'), image: z.string().max(500).default(''), active: z.boolean().default(true) })).max(40);
-ContentValidators.destinations = z.array(z.object({ code: z.string().regex(/^[A-Z]{3}$/), name: localized, country: z.string().max(2), intro: localized, image: z.string().max(500).optional() })).max(200);
+ContentValidators.banners = z.array(z.object({ id: z.string().max(40), title: localized, subtitle: localized, active: z.boolean().default(true) })).max(20);
+ContentValidators.destinations = z.array(z.object({ code: z.string().regex(/^[A-Z]{3}$/), name: localized, country: z.string().max(2), intro: localized })).max(200);
 ContentValidators.landing_pages = z.array(z.object({ origin: z.string().regex(/^[A-Z]{3}$/), destination: z.string().regex(/^[A-Z]{3}$/), title: localized, description: localized, body: localized.optional() })).max(500);
 ContentValidators.translations = z.object({ en: z.record(z.string().max(100), z.string().max(2000)).default({}), ar: z.record(z.string().max(100), z.string().max(2000)).default({}) });
 ContentValidators.contacts = z.object({ brand: z.string().max(100), whatsapp: z.string().max(30).optional(), offices: z.array(z.object({ id: z.string().max(20), name: localized, company: z.string().max(150), phones: z.array(z.string().regex(/^\+?[0-9 ()-]{6,24}$/)).max(6), email: z.string().max(200).default(''), address: z.string().max(400).default('') })).max(10) });

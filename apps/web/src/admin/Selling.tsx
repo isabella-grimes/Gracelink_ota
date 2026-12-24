@@ -3,7 +3,8 @@
  * card payments (Stripe) and the booking suppliers catalogue.
  */
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { priceOffer, type MarkupRule, type SellSetup } from '@gracelink/core/booking';
+import { priceOffer } from '@gracelink/core/pricing';
+import type { MarkupRule, SellSetup } from '@gracelink/core/booking';
 import { can, del, get, post, put, type User } from './api';
 import { Area, Badge, ErrorBox, Field, HealthBadge, Num, Select, Text, Toggle, useAsync } from './ui';
 import { money } from './Sales';

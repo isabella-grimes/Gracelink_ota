@@ -1,5 +1,4 @@
 import { defineConfig } from 'astro/config';
-import preact from '@astrojs/preact';
 
 // Preview builds: Cloudflare Pages builds of any branch other than the production branch
 // (PRODUCTION_BRANCH, default "main") are kept out of search engines. SITE_NOINDEX=1 forces the
@@ -16,7 +15,6 @@ export default defineConfig({
   output: 'static',
   devToolbar: { enabled: false },
   trailingSlash: 'ignore',
-  integrations: [preact()],
   build: { inlineStylesheets: 'auto' },
   vite: {
     server: {

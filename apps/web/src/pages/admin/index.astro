@@ -1,5 +1,4 @@
 ---
-import App from '../../admin/App';
 import '../../admin/admin.css';
 ---
 <!doctype html>
@@ -12,6 +11,11 @@ import '../../admin/admin.css';
   <link rel="icon" href="/brand/favicon-32.png" type="image/png" sizes="32x32" />
 </head>
 <body>
-  <App client:only="preact" />
+  <div id="admin"></div>
+  <script>
+    import { h, render } from 'preact';
+    import App from '../../admin/App';
+    render(h(App, null), document.getElementById('admin')!);
+  </script>
 </body>
 </html>

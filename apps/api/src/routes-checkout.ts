@@ -109,7 +109,7 @@ checkoutRoutes.post('/checkout/complete', async (c) => {
   const p = z.object({ ref: Lookup.shape.ref, token: z.string().min(10).max(80), payment_token: z.string().regex(VIATOR_PAYMENT_TOKEN).optional() }).safeParse(await c.req.json().catch(() => null));
   const b = p.success ? await getBookingByRef(app, p.data.ref) : null;
   // the token only: knowing the email address is not enough to act on a booking
-  if (!p.success || !b || !(await checkAccess(app, b, p.data.token))) return c.json({ error: 'We could not find a booking with these details.' }, 404);
+  if (!p.success || !b || !(await checkAccess(b, p.data.token))) return c.json({ error: 'We could not find a booking with these details.' }, 404);
   if (b.pay_mode !== 'supplier') return c.json({ error: 'This booking is not paid this way' }, 400);
   if (b.category === 'tours' && b.status === 'awaiting_payment' && !p.data.payment_token) return c.json({ error: 'Please enter your card details again.', code: 'card' }, 400);
   const work = completeHosted(app, b, 'customer', p.data.payment_token);
@@ -131,7 +131,7 @@ checkoutRoutes.post('/booking/lookup', async (c) => {
   const notFound = () => c.json({ error: 'We could not find a booking with these details.' }, 404);
   if (!p.success || (!p.data.token && !p.data.email)) return notFound();
   let b = await getBookingByRef(app, p.data.ref);
-  if (!b || !(await checkAccess(app, b, p.data.token, p.data.email))) return notFound();
+  if (!b || !(await checkAccess(b, p.data.token, p.data.email))) return notFound();
   // the customer is back from paying: move the booking on now rather than waiting for the webhook
   if (((b.status === 'awaiting_payment' || b.status === 'authorized') && now() - b.updated_at > 10_000) || (b.status === 'booking' && b.supplier_order_id && now() - b.updated_at > 20_000 && now() >= (b.next_check_at ?? 0))) {
     try { b = (await advanceBooking(app, b.id, 'customer')) ?? b; } catch (e) { console.error('advance on lookup failed', e); }
@@ -147,7 +147,7 @@ const paperLimit = async (app: AppContext, c: any) => (await limit(app, c, 'look
 async function lookupForDownload(app: AppContext, c: any): Promise<BookingRow | null> {
   const p = await readLookup(c);
   const b = p.success ? await getBookingByRef(app, p.data.ref) : null;
-  return p.success && b && (await checkAccess(app, b, p.data.token, p.data.email)) ? b : null;
+  return p.success && b && (await checkAccess(b, p.data.token, p.data.email)) ? b : null;
 }
 
 /** Booking confirmation as a PDF (form POST, so the access token never sits in a URL). */

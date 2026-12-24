@@ -26,7 +26,6 @@ import {
 
 export const DUFFEL_API = 'https://api.duffel.com';
 export const DUFFEL_VERSION = 'v2';
-export const DUFFEL_SECRETS = ['access_token'] as const;
 
 export interface DuffelConfig {
   /** admin-facing connector name */

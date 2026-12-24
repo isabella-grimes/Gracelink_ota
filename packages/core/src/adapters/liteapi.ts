@@ -34,7 +34,6 @@ import {
 
 export const LITEAPI_API = 'https://api.liteapi.travel/v3.0';
 export const LITEAPI_BOOK = 'https://book.liteapi.travel/v3.0';
-export const LITEAPI_SECRETS = ['api_key'] as const;
 
 /** How LiteAPI is paid: the card saved in the LiteAPI account, a signed credit line, or by the traveller (Payment SDK). */
 export const LITEAPI_PAYMENTS = ['ACC_CREDIT_CARD', 'CREDIT', 'TRANSACTION_ID'] as const;

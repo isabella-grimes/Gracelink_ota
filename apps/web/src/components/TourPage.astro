@@ -13,7 +13,7 @@ const content = await getContent();
 const t = makeT(locale, content.translations?.[locale] || {});
 const home = locale === 'ar' ? '/ar/' : '/';
 ---
-<Base locale={locale} path="/tour/" title={t('tp.title')} noindex solidHeader tour>
+<Base locale={locale} path="/tour/" title={t('tp.title')} noindex solidHeader>
   <section class="block container checkout tour" data-tour>
     <p class="muted" data-loading role="status"><span class="spinner" aria-hidden="true"></span> {t('tp.loading')}</p>
     <div class="notice err" data-gone hidden>

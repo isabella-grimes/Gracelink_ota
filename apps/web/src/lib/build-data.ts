@@ -40,7 +40,6 @@ export async function allRoutes(): Promise<{ origin: string; destination: string
   const c = await getContent();
   const map = new Map<string, any>();
   for (const r of c.popular_routes || []) map.set(`${r.origin}-${r.destination}`, r);
-  for (const d of c.deals || []) if (d.active !== false) map.set(`${d.origin}-${d.destination}`, { origin: d.origin, destination: d.destination, ...(map.get(`${d.origin}-${d.destination}`) || {}) });
   for (const l of c.landing_pages || []) map.set(`${l.origin}-${l.destination}`, l);
   return [...map.values()];
 }

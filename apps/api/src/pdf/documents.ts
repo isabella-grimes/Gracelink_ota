@@ -138,7 +138,7 @@ export async function bookingPdf(b: BookingForPdf, company: Company, lang: PdfLa
   if (kind === 'flights') flight(s, o, w, day, v);
   else {
     s.heading(kind === 'hotels' ? o.hotel_name || b.summary : o.title || b.summary);
-    facts(s, kind === 'hotels' ? hotelFacts(o, w, day, v) : tourFacts(o, b.pickup, w, day, v));
+    facts(s, kind === 'hotels' ? hotelFacts(o, w, day) : tourFacts(o, b.pickup, w, day, v));
   }
 
   if (b.passengers.length) {
@@ -192,7 +192,7 @@ function flight(s: Sheet, o: NormalizedOffer, w: Words, day: (iso?: string) => s
   s.para(w.localTimes, { size: 8.5, color: MUTED });
 }
 
-function hotelFacts(o: NormalizedOffer, w: Words, day: (iso?: string) => string, v: (x: string) => string): [string, string][] {
+function hotelFacts(o: NormalizedOffer, w: Words, day: (iso?: string) => string): [string, string][] {
   const nights = o.check_in && o.check_out ? Math.max(1, Math.round((Date.parse(o.check_out) - Date.parse(o.check_in)) / 86400_000)) : 0;
   return [
     [w.address, [o.address, o.city].filter(Boolean).join(', ')], [w.in, day(o.check_in)], [w.out, day(o.check_out)], [w.nights, nights ? String(nights) : ''],

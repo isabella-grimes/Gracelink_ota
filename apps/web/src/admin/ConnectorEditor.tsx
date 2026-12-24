@@ -269,7 +269,7 @@ export default function ConnectorEditor({ id, user, tab }: { id: string; user: U
   const [note, setNote] = useState('');
   const [secretVals, setSecretVals] = useState<Record<string, string>>({});
   const [newSecret, setNewSecret] = useState('');
-  const [sample, setSample] = useState<SampleQuery>(defaultSample(startCategory));
+  const [sample, setSample] = useState<SampleQuery>(defaultSample());
   const [result, setResult] = useState<any>(null);
   const [activeField, setActiveField] = useState('');
   const load = useAsync<void>();
@@ -285,7 +285,7 @@ export default function ConnectorEditor({ id, user, tab }: { id: string; user: U
     setConn(r.connector);
     setDefState(clone(r.connector.definition));
     setDirty(false);
-    setSample(defaultSample(r.connector.category));
+    setSample(defaultSample());
   });
   useEffect(() => { reload(); }, [id]);
   useEffect(() => {
@@ -380,7 +380,7 @@ export default function ConnectorEditor({ id, user, tab }: { id: string; user: U
           <div class="stack">
             <div class="grid g3">
               <Field label="Name"><Text value={def.name} onInput={(v) => touch((d) => { d.name = v; })} /></Field>
-              <Field label="Category"><Select value={def.category} options={meta.categories} onChange={(v) => { touch((d) => { d.category = v; }); setSample(defaultSample(v)); }} /></Field>
+              <Field label="Category"><Select value={def.category} options={meta.categories} onChange={(v) => { touch((d) => { d.category = v; }); setSample(defaultSample()); }} /></Field>
               <Field label="Protocol"><Select value={def.protocol} options={[['rest', 'REST (JSON or XML)'], ['graphql', 'GraphQL'], ['soap', 'SOAP / XML']]} onChange={(v) => touch((d) => {
                 d.protocol = v;
                 if (v === 'graphql') { d.search.method = 'POST'; d.search.bodyType = 'graphql'; d.mapping.format = 'json'; }

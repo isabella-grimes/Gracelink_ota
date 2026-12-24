@@ -9,7 +9,7 @@ const { locale } = Astro.props;
 const content = await getContent();
 const t = makeT(locale, content.translations?.[locale] || {});
 ---
-<Base locale={locale} path="/booking/" title={t('bk.title')} noindex solidHeader tour>
+<Base locale={locale} path="/booking/" title={t('bk.title')} noindex solidHeader>
   <section class="block container booking" data-booking>
     <h1>{t('bk.title')}</h1>
     <p class="notice ok" data-paid hidden role="status">{t('bk.thanks')}</p>

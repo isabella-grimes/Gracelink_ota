@@ -313,7 +313,7 @@ publicRoutes.get('/places', async (c) => {
   return c.json({ places });
 });
 
-/** Public CMS content (banners, deals, routes, contacts, translations, widgets, seo). */
+/** Public CMS content (banners, routes, contacts, translations, widgets, seo). */
 publicRoutes.get('/content', async (c) => {
   const app = c.get('app');
   const all: Record<string, unknown> = await getAllContent(app.db);
