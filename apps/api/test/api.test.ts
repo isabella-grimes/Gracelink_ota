@@ -256,6 +256,20 @@ describe('stage 2: Travelpayouts end to end', () => {
     expect(a.json.connectors[0]).toMatchObject({ id: 'tp_main', clicks: 1, conversions: 1 });
   });
 
+  it('opens the partner\'s live results for the same search, also from cached results', async () => {
+    const day = future(60), back = future(67), dm = (d: string) => d.slice(8, 10) + d.slice(5, 7);
+    for (let i = 0; i < 2; i++) {
+      const r = await call('POST', '/api/search', { category: 'flights', tripType: 'round', origin: 'RUH', destination: 'LHR', departDate: day, returnDate: back, adults: 2, currency: 'SAR' }, { auth: false });
+      expect(r.json.cached).toBe(i === 1);
+      expect(r.json.offers.map((o: any) => o.price)).toEqual([3960, 4900]); // both travellers
+      expect(r.json.live_links).toMatchObject([{ provider_id: 'tp_main' }]);
+      expect(r.json.offers.some((o: any) => o.id === r.json.live_links[0].offer_id || o.price === 0)).toBe(false);
+      const loc = (await call('GET', `/api/go/${r.json.search_id}/${r.json.live_links[0].offer_id}`, undefined, { auth: false })).headers.get('location')!;
+      expect(loc).toMatch(new RegExp(`^https://www\\.aviasales\\.com/search/RUH${dm(day)}LHR${dm(back)}2\\?marker=123456\\.gl[a-z0-9]+$`));
+      expect(await db.first('SELECT price, status, route FROM clicks WHERE sub_id=?', loc.split('marker=123456.')[1])).toEqual({ price: null, status: 'redirected', route: 'RUH-LHR' });
+    }
+  });
+
   it('logs failed redirects for expired/unknown offers', async () => {
     const r = await call('GET', `/api/go/${searchId}/doesnotexist`, undefined, { auth: false });
     expect(r.status).toBe(302);

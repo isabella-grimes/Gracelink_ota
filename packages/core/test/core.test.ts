@@ -217,9 +217,22 @@ describe('Travelpayouts adapter', () => {
       return { body: { success: true, currency: 'sar', data: [{ origin: 'RUH', destination: 'LON', origin_airport: 'RUH', destination_airport: 'LHR', price: 2450, airline: 'SV', flight_number: 119, departure_at: '2027-01-15T02:10:00+03:00', return_at: '2027-01-22T10:00:00+00:00', transfers: 0, return_transfers: 1, duration: 900, duration_to: 420, duration_back: 480, link: '/search/RUH1501LHR22011?t=SV1' }] } };
     }, { api_token: 'T0KEN' });
     const n = tp.normalize(await tp.search(q, ctx), q);
-    expect(n.offers[0]).toMatchObject({ price: 2450, currency: 'SAR', airline: 'SV', flight_number: 'SV119', duration: 420, stops: 0, return_stops: 1, destination: 'LHR' });
-    const link = await tp.buildDeepLink(n.offers[0], { subId: 'gl_ab12', clickId: 'c', query: q }, ctx);
+    expect(n.offers[0]).toMatchObject({ price: 4900, currency: 'SAR', airline: 'SV', flight_number: 'SV119', duration: 420, stops: 0, return_stops: 1, destination: 'LHR' });
+    // two adults: the price is for both, and the link opens the search for both
+    expect(await tp.buildDeepLink(n.offers[0], { subId: 'gl_ab12', clickId: 'c', query: q }, ctx)).toBe('https://www.aviasales.com/search/RUH1501LHR22012?marker=123456.gl_ab12');
+    const one = { ...q, adults: 1 };
+    const solo = tp.normalize(await tp.search(one, ctx), one).offers[0];
+    expect(solo.price).toBe(2450);
+    expect(tp.normalize(await tp.search(one, ctx), { ...one, children: 1, infants: 1 }).offers[0].price).toBe(4900);
+    const link = await tp.buildDeepLink(solo, { subId: 'gl_ab12', clickId: 'c', query: one }, ctx);
     expect(link).toBe('https://www.aviasales.com/search/RUH1501LHR22011?t=SV1&marker=123456.gl_ab12');
+  });
+  it('links to the live results of a search, only when it can earn commission', async () => {
+    const o = tp.liveLink(q)!;
+    expect(o).toMatchObject({ provider_id: 'tp', price: 0 });
+    expect(await tp.buildDeepLink(o, { subId: 'gl_1', clickId: 'c', query: q }, ctxWith(() => ({ body: {} })))).toBe('https://www.aviasales.com/search/RUH1501LHR22012?marker=123456.gl_1');
+    expect(new TravelpayoutsAdapter('tp', TRAVELPAYOUTS_DEFAULTS).liveLink(q)).toBeNull();
+    expect(tp.liveLink({ ...q, category: 'hotels' })).toBeNull();
   });
   it('builds a fallback search path', () => {
     expect(TravelpayoutsAdapter.searchPath(q)).toBe('/search/RUH1501LHR22012');

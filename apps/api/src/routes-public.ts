@@ -449,7 +449,7 @@ publicRoutes.get('/go/:searchId/:offerId', async (c) => {
   const o = stored.offer;
   const q = stored.query;
   await app.db.run('INSERT INTO clicks(id,sub_id,search_id,connector_id,offer_id,category,route,price,currency,display_price,display_currency,target_host,status,ip_hash,user_agent,country,locale,created_at,ip,region,city) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-    clickId, subId, searchId, row.id, offerId, o.category, q.category === 'flights' ? `${q.origin}-${q.destination}` : (q.destination || q.location || null), o.price, o.currency, o.display_price ?? null, o.display_currency ?? null,
+    clickId, subId, searchId, row.id, offerId, o.category, q.category === 'flights' ? `${q.origin}-${q.destination}` : (q.destination || q.location || null), o.price || null, o.currency, o.display_price ?? null, o.display_currency ?? null,
     new URL(url).hostname, 'redirected', await hashIp(clientIp(c), app.env.IP_HASH_SALT), (c.req.header('user-agent') || '').slice(0, 200), at.country, q.locale, now(), at.ip, at.region, at.city);
   logVisit(app, c, { kind: 'click', path: '/search/', detail: `${row.name}: ${q.category === 'flights' ? `${q.origin}-${q.destination}` : q.location || q.destination || ''}`, locale: q.locale });
   if (ctx.exchanges.length) app.defer(writeProviderLogs(app, searchId, ctx.exchanges.map((x) => ({ ...x, connector_id: row.id }))));

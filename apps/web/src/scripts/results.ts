@@ -218,9 +218,20 @@ function renderList() {
   const noPartner = !state.resp!.providers.length;
   document.querySelector('.results-layout')?.classList.toggle('no-partner', noPartner);
   if (noPartner) { box.innerHTML = askTeam(); return; }
-  if (!all.length) { box.innerHTML = askTeam('results.empty'); return; } // nothing found, so no filter to loosen
-  if (!list.length) { box.innerHTML = `<p class="notice">${esc(t('results.none'))}</p>`; return; }
-  box.innerHTML = list.slice(0, 150).map((o) => (o.category === 'flights' ? flightCard(o) : o.category === 'hotels' ? hotelCard(o) : genericCard(o))).join('');
+  if (!all.length) { box.innerHTML = liveLinks() + askTeam('results.empty'); return; } // nothing found, so no filter to loosen
+  if (!list.length) { box.innerHTML = `${liveLinks()}<p class="notice">${esc(t('results.none'))}</p>`; return; }
+  box.innerHTML = liveLinks() + list.slice(0, 150).map((o) => (o.category === 'flights' ? flightCard(o) : o.category === 'hotels' ? hotelCard(o) : genericCard(o))).join('');
+}
+
+/** Partners whose own live results can be opened for this search (e.g. Aviasales, whose stored prices do not cover every date). */
+function liveLinks(): string {
+  const r = state.resp!;
+  const extra = r.query.children || r.query.infants || (r.query.cabin && r.query.cabin !== 'economy');
+  return (r.live_links ?? []).map((l) => {
+    const partner = l.provider_name.replace(/\s*\(.*\)$/, '');
+    return `<div class="notice live-link"><p><strong>${esc(t('results.liveTitle', { partner }))}</strong> ${esc(t('results.liveText'))}${extra ? ' ' + esc(t('results.liveExtra')) : ''}</p>
+      <a class="btn btn-gold" href="${api(`/go/${encodeURIComponent(r.search_id)}/${encodeURIComponent(l.offer_id)}`)}" target="_blank" rel="nofollow sponsored noopener">${esc(t('results.liveButton', { partner }))}</a></div>`;
+  }).join('');
 }
 
 /**
@@ -243,7 +254,7 @@ function askTeam(text = 'results.noPartner'): string {
 function renderProviders() {
   const r = state.resp!;
   $('[data-providers]').innerHTML = `<strong>${esc(t('results.providers'))}:</strong> ` + r.providers.map((p) =>
-    `<span title="${esc(p.error || '')}">${esc(p.provider_name)} ${p.status === 'ok' || p.status === 'cached' ? '✓ ' + p.count : '—'}</span>`).join('');
+    `<span title="${esc(p.error || '')}">${esc(p.provider_name)} ${p.status !== 'ok' && p.status !== 'cached' ? '—' : p.count || !r.live_links?.some((l) => l.provider_id === p.provider_id) ? '✓ ' + p.count : '✓'}</span>`).join('');
 }
 
 function renderLegTabs() {

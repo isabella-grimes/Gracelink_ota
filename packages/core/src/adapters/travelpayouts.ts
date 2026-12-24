@@ -14,7 +14,9 @@
  *     Implemented per the published "old version" (v1 flight_search + flight_search_results, MD5 signature).
  *     CONFIGURATION POINT: verify endpoint + signature against the docs you receive with access.
  *
- * Cached data is 2-7 days old: results are labelled "recently seen price" in the UI.
+ * Cached data is 2-7 days old: results are labelled "recently seen price" in the UI. Many exact dates have
+ * none, so every search also gets a link to Aviasales' live results for it (liveLink).
+ * Cached prices are for one adult; they are multiplied by the travellers who need a seat.
  */
 import type { AdapterContext, ClickContext, HealthResult, NormalizeResult, ProviderAdapter, RawResult } from '../adapter';
 import { offerId } from '../adapter';
@@ -134,6 +136,11 @@ export class TravelpayoutsAdapter implements ProviderAdapter {
     return q.category === 'flights' && !!iata(q.origin) && !!iata(q.destination) && !!q.departDate;
   }
 
+  liveLink(q: SearchQuery): NormalizedOffer | null {
+    if (this.cfg.liveSearch.enabled || !this.cfg.marker || !this.supports(q)) return null;
+    return { id: offerId(this.id, ['live', TravelpayoutsAdapter.searchPath(q)]), category: 'flights', provider_id: this.id, provider_name: this.name, price: 0, currency: q.currency, origin: q.origin, destination: q.destination };
+  }
+
   private token(ctx: AdapterContext): string {
     const t = ctx.secrets.api_token;
     if (!t) throw new HttpError('Travelpayouts API token is not set (Admin → Connectors → Travelpayouts → Secrets)');
@@ -171,6 +178,7 @@ export class TravelpayoutsAdapter implements ProviderAdapter {
   normalize(raw: RawResult, q: SearchQuery): NormalizeResult {
     const offers: NormalizedOffer[] = [];
     const warnings: string[] = [];
+    const seats = Math.max(1, q.adults + q.children);
     for (const p of raw.payloads as TpPayload[]) {
       if (p.kind === 'live') {
         for (const lp of p.proposals) offers.push({
@@ -193,7 +201,7 @@ export class TravelpayoutsAdapter implements ProviderAdapter {
           category: 'flights',
           provider_id: this.id,
           provider_name: this.name,
-          price,
+          price: Math.round(price * seats * 100) / 100, // a child is counted at the adult price
           currency: p.currency,
           airline: d.airline,
           flight_number: d.flight_number != null ? `${d.airline || ''}${d.flight_number}` : undefined,
@@ -206,7 +214,8 @@ export class TravelpayoutsAdapter implements ProviderAdapter {
           return_depart_at: d.return_at,
           return_duration: d.duration_back,
           return_stops: d.return_transfers,
-          deeplink: d.link,
+          // the cached link is for one adult at that price; for more travellers buildDeepLink opens the search itself
+          deeplink: q.adults > 1 ? undefined : d.link,
           subtitle: 'cached',
         });
       }

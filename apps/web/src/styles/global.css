@@ -545,6 +545,8 @@ section.block { padding-block: clamp(2.5rem, 6vw, 4.5rem); }
 /* no partner for this category yet: hand the request to the team on WhatsApp */
 .ask-team { display: flex; flex-direction: column; align-items: flex-start; gap: .75rem; }
 .ask-team p { margin: 0; }
+.live-link { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem 1rem; }
+.live-link p { margin: 0; flex: 1 1 16rem; }
 @media (min-width: 980px) { .results-layout.no-partner { grid-template-columns: 1fr; } }
 .no-partner .filters, .no-partner .toolbar, .no-partner [data-providers], .no-partner [data-redirect-note] { display: none; }
 

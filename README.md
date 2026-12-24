@@ -520,7 +520,7 @@ What to know:
 
 | Partner | For | You need | Good to know |
 | --- | --- | --- | --- |
-| Travelpayouts | Flights (Aviasales) | Partner ID (marker) and API token from a free account | Recently seen prices. Live flight search needs their approval (at least 50,000 monthly users) |
+| Travelpayouts | Flights (Aviasales) | Partner ID (marker) and API token from a free account | Prices other Aviasales users found recently, so many exact dates have none. Every flight search therefore also gets a **See prices on Aviasales** button that opens the live results with your Partner ID. Live prices inside this site need their approval (at least 50,000 monthly users) |
 | LiteAPI | Hotels | API key and your LiteAPI white-label domain | See [LiteAPI hotels](#liteapi-hotels) |
 | Viator | Tours | API key: partner account → Tools → Affiliate API (Basic Access, no approval) | English titles only. Prices in 35 currencies, not SAR: those visitors see converted GBP prices |
 | GetYourGuide | Tours | API access token from GetYourGuide | English and Arabic. No photos until they confirm the picture format |
