@@ -1,3 +1,4 @@
+import './zod-words';
 export * from './schema';
 export * from './template';
 export * as jsonpath from './jsonpath';

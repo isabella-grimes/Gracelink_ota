@@ -1,6 +1,6 @@
 /** Admin: a person's own authenticator app, and the rule that everyone needs one. Mounted inside adminRoutes (session, CSRF and origin checks already ran). */
 import { Hono, type Context } from 'hono';
-import { z } from 'zod';
+import * as z from 'zod';
 import type { AppContext } from './platform';
 import { audit, setPrivateSetting } from './repo';
 import { rateLimitAllow } from './search';

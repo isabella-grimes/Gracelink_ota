@@ -6,7 +6,7 @@ import {
   ViatorAdapter, VIATOR_DEFAULTS, VIATOR_LIVE, VIATOR_SANDBOX,
   PostbackSchema, DEFAULT_CONTENT, CONTENT_KEYS, type ContentKey, type ConnectorDefinition, type ProviderAdapter,
 } from '@gracelink/core';
-import { z } from 'zod';
+import * as z from 'zod';
 export { CONTENT_KEYS, type ContentKey };
 import type { AppContext, Db, Env } from './platform';
 import { decryptSecret, encryptSecret, randomToken } from './security';
@@ -32,6 +32,8 @@ export const SettingsSchema = z.object({
   defaultOrigin: z.string().regex(/^[A-Z]{3}$/).default('RUH'),
 });
 export type Settings = z.infer<typeof SettingsSchema>;
+/** A change to some settings. It has no defaults: zod fills those in for fields that were not sent, and saving one setting would reset the others. */
+export const SettingsChange = z.object(Object.fromEntries(Object.entries(SettingsSchema.shape).map(([k, s]) => [k, s.unwrap().optional()]))) as unknown as z.ZodType<Partial<Settings>>;
 
 export async function getSettings(db: Db): Promise<Settings> {
   const rows = await db.all<{ key: string; value: string }>('SELECT key, value FROM settings');

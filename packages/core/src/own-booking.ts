@@ -8,7 +8,7 @@
  * In every case the traveller sends their choice to GraceLink's WhatsApp with a reference code;
  * nothing is booked automatically.
  */
-import { z } from 'zod';
+import * as z from 'zod';
 import type { NormalizedOffer, SearchQuery } from './schema';
 import type { AdapterContext, HealthResult, NormalizeResult, ProviderAdapter, RawResult } from './adapter';
 import { offerId } from './adapter';

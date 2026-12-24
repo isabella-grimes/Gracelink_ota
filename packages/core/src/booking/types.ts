@@ -2,7 +2,7 @@
  * Direct selling: what GraceLink sells itself (tickets issued through a booking supplier such as
  * Duffel, paid on gracelinktravel.com), as opposed to affiliate offers that redirect to a partner.
  */
-import { z } from 'zod';
+import * as z from 'zod';
 import { exponent } from './money';
 
 // ---------------- the offer, as the server keeps it ----------------
@@ -155,10 +155,10 @@ export function isSafeLink(u: string): boolean {
 export const SellSetupSchema = z.object({
   /** master switch: show "Book now" on directly bookable offers */
   enabled: z.boolean().default(false),
-  company: CompanySchema.default({}),
+  company: CompanySchema.prefault({}),
   markupRules: z.array(MarkupRuleSchema).max(200).default([]),
   /** used when no rule matches */
-  defaultMarkup: MarkupRuleSchema.omit({ id: true, active: true, label: true, suppliers: true, airlines: true, origins: true, destinations: true, cabins: true }).default({}),
+  defaultMarkup: MarkupRuleSchema.omit({ id: true, active: true, label: true, suppliers: true, airlines: true, origins: true, destinations: true, cabins: true }).prefault({}),
   /** round the selling price up to whole units (e.g. £412.37 → £413) */
   roundUp: z.boolean().default(true),
   vat: z.object({
@@ -177,13 +177,13 @@ export const SellSetupSchema = z.object({
      * where VAT is usually not shown to the customer (ask your accountant).
      */
     showOnInvoice: z.boolean().default(false),
-  }).default({}),
+  }).prefault({}),
   invoices: z.object({
     prefix: z.string().regex(/^[A-Z0-9]{1,8}$/).default('GLT'),
     creditPrefix: z.string().regex(/^[A-Z0-9]{1,8}$/).default('GLTCN'),
     footer: z.string().max(600).default('Thank you for booking with GraceLink Travel.'),
     terms: z.string().max(2000).default(''),
-  }).default({}),
+  }).prefault({}),
   checkout: z.object({
     /** where the "Terms and conditions" checkbox links to */
     termsUrl: z.string().trim().max(300).refine(isSafeLink, 'Use a page on this site (e.g. /terms/) or an https:// link').default('/terms/'),
@@ -191,7 +191,7 @@ export const SellSetupSchema = z.object({
     passportRetentionDays: z.number().int().min(1).max(3650).default(90),
     /** currencies customers may be charged in (the offer's currency must be one of them) */
     chargeCurrencies: z.array(z.string().regex(/^[A-Z]{3}$/).refine((c) => exponent(c) === 2, 'Only currencies with 2 decimals can be charged')).min(1).default(['GBP', 'USD', 'EUR', 'SAR']),
-  }).default({}),
+  }).prefault({}),
   /** base currency of the books (reports are also shown per transaction currency) */
   baseCurrency: z.string().regex(/^[A-Z]{3}$/).default('GBP'),
 });

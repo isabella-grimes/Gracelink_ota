@@ -1,6 +1,6 @@
 /** Admin: CRM (contacts, deals, tasks) and the visitor log. Mounted inside adminRoutes: session, CSRF and origin checks already ran. */
 import { Hono, type Context, type Next } from 'hono';
-import { z } from 'zod';
+import * as z from 'zod';
 import type { AppContext } from './platform';
 import { emailKey, eraseContact, phoneKey, STAGES, syncCrm } from './crm';
 import { audit, now } from './repo';

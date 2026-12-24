@@ -2,7 +2,7 @@
 import { fitPreview } from './preview';
 import { Hono, type Context, type Next } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
-import { z } from 'zod';
+import * as z from 'zod';
 import {
   blankDefinition, isBookingSupplier, maskText, CATEGORIES, NORMALIZED_FIELDS, TRANSFORMS, REQUEST_VARS, GenericConnector, sampleQuery,
   OwnBookingSchema, OwnFaresSchema, PartnerWidgetsSchema, OWN_PROVIDER_ID, OWN_PROVIDER_NAME, VisaSetupSchema, VisaCheckSchema, tamreerUrls,
@@ -12,7 +12,7 @@ import type { AppContext } from './platform';
 import {
   audit, buildAdapter, BuiltinDuffelSchema, builtinCategory, BUILTIN_INFO, BUILTINS, CONTENT_KEYS, createConnector, definitionSecrets, getAllContent, getConnector, getContent,
   getPrivateSetting, getSettings, listConnectors, listSecretHints, loadSecrets, now, saveSettings, setContent, setPrivateSetting,
-  setSecret, SettingsSchema, updateConnectorDefinition, validateConnectorInput, type ConnectorRow, type ContentKey,
+  setSecret, SettingsChange, updateConnectorDefinition, validateConnectorInput, type ConnectorRow, type ContentKey,
 } from './repo';
 import { allowPrivate, makeContext, rateLimitAllow, writeProviderLogs } from './search';
 import { decryptSecret, encryptSecret, hashIp, hashPassword, randomToken, sha256Hex, shortId, timingSafeEqual, verifyPassword, visaTravellersAad } from './security';
@@ -768,7 +768,7 @@ adminRoutes.get('/settings', async (c) => {
 
 adminRoutes.put('/settings', role('manager'), async (c) => {
   const app = c.get('app');
-  const p = SettingsSchema.partial().safeParse(await c.req.json().catch(() => ({})));
+  const p = SettingsChange.safeParse(await c.req.json().catch(() => ({})));
   if (!p.success) return c.json({ error: 'Invalid settings', issues: issues(p.error) }, 400);
   if (p.data.currencies && p.data.rates) for (const cur of p.data.currencies) if (!p.data.rates[cur]) return c.json({ error: `Missing exchange rate for ${cur}` }, 400);
   const s = await saveSettings(app.db, p.data);

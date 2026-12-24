@@ -13,7 +13,7 @@ import {
   checkPax, ContactInputSchema, fromMinor, isTourSupplier, paxTotal, publicOffer, sha256Hex, SupplierRefusedError, tourAnswers, TOUR_BANDS, TOUR_NAME,
   type AdapterContext, type AnswerProblem, type BookedTour, type NormalizedOffer, type SellSetup, type TourAdapter, type TourDetails, type TourHold, type TourLanguage, type TourOption, type TourPax, type TourSlot,
 } from '@gracelink/core';
-import { z } from 'zod';
+import * as z from 'zod';
 import { bookingEvent, CheckoutError, insertBooking, newRef, siteUrl, supplierFor } from './booking';
 import type { AppContext } from './platform';
 import { loadStoredOffer } from './search';

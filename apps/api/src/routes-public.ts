@@ -1,6 +1,6 @@
 /** Public API: search, autocomplete, content, click redirect, postbacks. */
 import { Hono, type Context } from 'hono';
-import { z } from 'zod';
+import * as z from 'zod';
 import { CATEGORIES, GlobalVisaRequestSchema, PRIVATE_CONTENT_KEYS, PURPOSE_NAMES, ServiceRequestSchema, countryName, globalVisaMessage, offeredTo, publicGeneralServices, publicGlobalVisa, serviceMessage, type VisaSetup, leadDetails, leadReference, maskIqama, publicTamreerResult, publicVisaInfo, VisaCheckSchema, VisaRequestSchema, VisaSetupSchema, visaMessage, whatsappMessage, whatsappUrl, type SearchQuery } from '@gracelink/core';
 import type { AppContext } from './platform';
 import { buildAdapter, getAllContent, getContent, getConnector, getSettings, listConnectors, loadSecrets, now, postbackConfig } from './repo';
@@ -159,7 +159,7 @@ publicRoutes.get('/visa', async (c) => {
 
 /** Instant visa check through Tamreer (Muqeem). Each check is billed, so it is tightly limited. */
 const CheckExtras = z.object({
-  consent: z.literal(true, { errorMap: () => ({ message: 'Please confirm you may check this visa' }) }),
+  consent: z.literal(true, 'Please confirm you may check this visa'),
   website: z.string().max(0).optional(),
 });
 

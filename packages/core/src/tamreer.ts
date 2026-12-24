@@ -14,7 +14,7 @@
  * showed only the production one answering as a public sign-in (the test one asked for a token).
  * So by default test checks sign in on the production host; the admin can switch that.
  */
-import { z } from 'zod';
+import * as z from 'zod';
 
 export const TAMREER_HOSTS = {
   production: 'https://vv.muqeem.sa/api',

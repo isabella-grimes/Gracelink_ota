@@ -1,5 +1,5 @@
 /** How the partners section is stored (content key `widgets`). Kept apart from partner-widgets.ts, which also runs in the browser. */
-import { z } from 'zod';
+import * as z from 'zod';
 import { readPartnerCode } from './partner-widgets';
 
 export const PartnerWidgetSchema = z.preprocess(

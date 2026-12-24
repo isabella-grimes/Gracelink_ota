@@ -412,7 +412,11 @@ describe('stage 4: CMS + settings', () => {
   });
   it('updates settings with validation', async () => {
     expect((await call('PUT', '/api/admin/settings', { currencies: ['SAR', 'XYZ'], rates: { SAR: 3.75 } })).status).toBe(400);
+    expect((await call('PUT', '/api/admin/settings', { maxResults: 120, publicSearchPerMinute: 44 })).status).toBe(200);
     const r = await call('PUT', '/api/admin/settings', { defaultCurrency: 'GBP', searchCacheSeconds: 300 });
+    // only what was sent changes: the others keep their value, not the default
+    expect(r.json.settings).toMatchObject({ searchCacheSeconds: 300, maxResults: 120, publicSearchPerMinute: 44 });
+    await call('PUT', '/api/admin/settings', { maxResults: 300, publicSearchPerMinute: 30 });
     expect(r.json.settings).toMatchObject({ defaultCurrency: 'GBP', searchCacheSeconds: 300 });
   });
 });

@@ -26,7 +26,7 @@ import {
   type AdapterContext, type BookableAdapter, type BookingStatus, type CancelQuote, type HostedPayment, type InvoiceDoc, type InvoiceLine, type JournalEntry, type NormalizedOffer,
   type SellSetup, type SupplierOffer, type SupplierOrder, type SupplierVoucher, type TourAnswer, type TourLanguage, type TourPax, type TravellerInput,
 } from '@gracelink/core';
-import { z } from 'zod';
+import * as z from 'zod';
 import type { AppContext } from './platform';
 import { buildAdapter, getConnector, loadSecrets, now } from './repo';
 import { loadStoredOffer, makeContext, writeProviderLogs } from './search';

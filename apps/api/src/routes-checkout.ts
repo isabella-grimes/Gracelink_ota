@@ -1,7 +1,7 @@
 /** Public checkout for directly sold offers, the customer's booking page, and the Stripe webhook. */
 import { Hono } from 'hono';
 import { verifyStripeSignature, VIATOR_PAYMENT_TOKEN } from '@gracelink/core';
-import { z } from 'zod';
+import * as z from 'zod';
 import type { AppContext } from './platform';
 import { getAppSecret } from './app-secrets';
 import {

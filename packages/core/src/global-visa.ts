@@ -10,7 +10,7 @@
  *
  * General services: a list the team keeps; each opens the KSA residents' page, a request form or a link.
  */
-import { z } from 'zod';
+import * as z from 'zod';
 import { countryName, isCountry } from './countries';
 
 const localized = (max = 300) => z.object({ en: z.string().max(max).default(''), ar: z.string().max(max).default('') });
@@ -81,7 +81,7 @@ const Contact = {
   phone: z.string().trim().regex(/^\+?[0-9 ()-]{7,20}$/, 'Enter a phone number'),
   notes: z.string().trim().max(500).default(''),
   locale: z.enum(['en', 'ar']).default('en'),
-  consent: z.literal(true, { errorMap: () => ({ message: 'Please agree so our team can contact you' }) }),
+  consent: z.literal(true, 'Please agree so our team can contact you'),
   /** honeypot: real people leave it empty */
   website: z.string().max(0).optional(),
 };

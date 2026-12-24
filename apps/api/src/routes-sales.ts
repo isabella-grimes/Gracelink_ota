@@ -4,7 +4,7 @@
  * Mounted inside adminRoutes, so the session, CSRF and origin checks already ran.
  */
 import { Hono, type Context, type Next } from 'hono';
-import { z } from 'zod';
+import * as z from 'zod';
 import {
   fromMinor, isPrivateAnswer, journalCsv, profitAndLoss, renderInvoiceHtml, SellSetupSchema, SUPPLIER_CATALOG, toMinor, trialBalance, vatReport,
   type Account, type JournalEntry, type LedgerLine,
