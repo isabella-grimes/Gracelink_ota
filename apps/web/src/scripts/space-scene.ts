@@ -11,6 +11,8 @@
  *   in a background tab;
  * - the drawing size follows the screen (pixel density capped at 2, about 8.3 million pixels at
  *   most) and steps down by itself if a device cannot keep up;
+ * - airliners and birds (sky-life.ts) load last, and pass in front of a kept copy of the sky, so that they can move
+ *   smoothly without the whole sky being drawn again each time;
  * - textures load after the page has finished loading: a light 2K set first (about 0.7 MB), then
  *   sharper maps only if the screen can show the difference and the device has the memory.
  *
@@ -19,8 +21,9 @@
  */
 import { VERTEX, FRAGMENT, PUFFS } from './space-shader';
 import { airOf, type Air, type Sky } from './sky';
+import { add, cross, norm, scale, smooth, type V3 } from './vec';
+import type { LifeFrame, SkyLife } from './sky-life';
 
-type V3 = [number, number, number];
 type V4 = [number, number, number, number];
 type Keys = Array<[t: number, value: number]>;
 
@@ -94,13 +97,6 @@ function track(keys: Keys, t: number): number {
   const s2 = s * s, s3 = s2 * s;
   return (2 * s3 - 3 * s2 + 1) * p0 + (s3 - 2 * s2 + s) * m0 + (-2 * s3 + 3 * s2) * p1 + (s3 - s2) * m1;
 }
-const smooth = (a: number, b: number, x: number) => { const k = Math.min(1, Math.max(0, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
-
-const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const scale = (a: V3, k: number): V3 => [a[0] * k, a[1] * k, a[2] * k];
-const add = (...v: V3[]): V3 => v.reduce((s, x) => [s[0] + x[0], s[1] + x[1], s[2] + x[2]], [0, 0, 0] as V3);
-const norm = (a: V3): V3 => scale(a, 1 / (Math.hypot(a[0], a[1], a[2]) || 1));
 
 /** A body's surface point (longitude/latitude, degrees) in its own frame: y north, x at 0°, 90°E at -z. */
 const surface = (lon: number, lat: number): V3 => [Math.cos(lat * DEG) * Math.cos(lon * DEG), Math.sin(lat * DEG), -Math.cos(lat * DEG) * Math.sin(lon * DEG)];
@@ -228,13 +224,15 @@ export interface SpaceOptions {
   sky?: Sky;
   /** How far the picture slides up at the end, as a share of its height (places the Moon clear of the header). */
   slide?: number;
+  boxTop?: number;
 }
 
 export interface SpaceScene {
   /** Scroll position through the story, 0..1. The picture eases towards it. */
   setProgress(t: number, immediate?: boolean): void;
   setVisible(visible: boolean): void;
-  setSlide(share: number): void;
+  /** `boxTop`: where the search box begins at the end, as a share of the screen's height (planes and birds keep above it). */
+  setSlide(share: number, boxTop?: number): void;
   /** The Sun's height, the Moon and the weather at the end of the dive; changes over a couple of seconds. */
   setSky(sky: Sky): void;
   /** Resolves when the sharpest maps chosen for this screen are in use. */
@@ -310,7 +308,7 @@ export function createSpaceScene(canvas: HTMLCanvasElement, opts: SpaceOptions =
   };
 
   // ---------- drawing ----------
-  let target = 0, shown = 0, visible = true, ready = false, raf = 0, last = 0, lastDraw = 0;
+  let target = 0, shown = 0, visible = true, ready = false, raf = 0, last = 0, lastDraw = 0, lastSky = 0;
   let spin = 0;                          // degrees the Earth has turned since the scene started
   let breeze = 0;                        // how far the low clouds have drifted: seconds, times the wind
   let clock = 0;                         // seconds of rain or snow
@@ -321,8 +319,11 @@ export function createSpaceScene(canvas: HTMLCanvasElement, opts: SpaceOptions =
   let flash = 0, nextFlash = 4;          // lightning: brightness now, seconds to the next
   const spinning = !opts.best;           // the stills show the opening exactly
   let quality = 1;                       // steps down if frames take too long
-  const slow: number[] = [];
-  let aspect = 1, slide = opts.slide ?? 0;
+  const slow: number[] = [], glide: number[] = [];
+  let aspect = 1, slide = opts.slide ?? 0, boxTop = opts.boxTop ?? 0.5;
+  let life: SkyLife | null = null;       // airliners and birds, once loaded
+  let kept = { w: 0, h: 0, fbo: null as WebGLFramebuffer | null, tex: null as WebGLTexture | null, full: false }; // the sky without them
+  let smoothLife = true;                 // off if the device cannot draw them more often than the sky
 
   const size = () => {
     const r = canvas.getBoundingClientRect();
@@ -365,10 +366,40 @@ export function createSpaceScene(canvas: HTMLCanvasElement, opts: SpaceOptions =
     gl.useProgram(prog);
   };
 
+  /** What the planes and birds need to know about the picture they fly through. */
+  const lifeFrame = (): LifeFrame => {
+    const fr = frameAt(1, aspect, 0, night, slide);
+    return { w: canvas.width, h: canvas.height, f: F, up: scale(norm(fr.earth), -1), sun: fr.sun, moon: norm([fr.moonAt[0] / F, fr.moonAt[1] / F, -1]), moonLit: moon.lit, night, air, slide, boxTop, amount: smooth(0.9, 0.97, shown), hold: shown < 1 || shown !== target };
+  };
+  /** A texture as big as the canvas for the sky by itself. */
+  const keepSky = (w: number, h: number) => {
+    if (kept.w === w && kept.h === h) return;
+    kept.fbo ??= gl.createFramebuffer(); kept.tex ??= gl.createTexture();
+    gl.activeTexture(gl.TEXTURE9);
+    gl.bindTexture(gl.TEXTURE_2D, kept.tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, kept.fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, kept.tex, 0);
+    kept = { ...kept, w, h, full: false };
+  };
+  /** The kept sky, and what flies in it, onto the screen. */
+  const showLife = () => {
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, kept.fbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+    gl.blitFramebuffer(0, 0, kept.w, kept.h, 0, 0, kept.w, kept.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    life!.draw(lifeFrame());
+    gl.useProgram(prog);
+    gl.bindVertexArray(vao);
+  };
+
   const draw = () => {
     const w = canvas.width, h = canvas.height;
     const fr = frameAt(shown, aspect, spin, night, slide);
     drawPuffs(fr);
+    const flying = !!life?.flying && shown > 0.9;
+    if (flying) { keepSky(w, h); gl.bindFramebuffer(gl.FRAMEBUFFER, kept.fbo); }
     gl.viewport(0, 0, w, h);
     gl.uniform2f(U.res, w, h);
     gl.uniform1f(U.halfMin, Math.min(w, h) / 2);
@@ -394,6 +425,8 @@ export function createSpaceScene(canvas: HTMLCanvasElement, opts: SpaceOptions =
     gl.uniform1f(U.meteorGlow, m ? m.glow * low * smooth(0.6, 0.95, night) : 0);
     if (m) gl.uniform4fv(U.meteor, m.line);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    kept.full = flying;
+    if (flying) showLife();
   };
 
   const tick = (now: number) => {
@@ -423,6 +456,13 @@ export function createSpaceScene(canvas: HTMLCanvasElement, opts: SpaceOptions =
     // shooting stars: one every 5 to 14 seconds, in the night sky at the end of the dive
     if (meteor && !HOLD_METEOR && (meteor.age += dt) > meteor.lasts) meteor = null;
     if (!meteor && shown > 0.9 && night > 0.8 && air.clouds < 0.85 && (HOLD_METEOR || (nextMeteor -= dt) <= 0)) { meteor = newMeteor(); nextMeteor = 5 + 9 * Math.random(); }
+    if (life && shown > 0.9 && spinning) life.step(dt, lifeFrame());
+    // while something flies past, watch that the device keeps up
+    const gliding = smoothLife && !moving && !!life?.fast && shown > 0.9;
+    if (gliding && now - lastDraw < 100) {
+      glide.push(now - lastDraw);
+      if (glide.length >= 24) { if ([...glide].sort((a, b) => a - b)[12] > 26) smoothLife = false; glide.length = 0; }
+    }
     const idling = rate > 0 || drift > 0;
     // the Sun's height or the weather changing: over a couple of seconds
     const fading = night !== nightTarget || air !== airTarget;
@@ -438,7 +478,9 @@ export function createSpaceScene(canvas: HTMLCanvasElement, opts: SpaceOptions =
       shown = Math.abs(gap) < 1e-4 ? target : shown + gap * (1 - Math.exp(-dt / 0.12));
     }
     // only the slow spin or the clouds move: about 30 frames a second is plenty
-    if (moving || fading || meteor || (idling && now - lastDraw >= IDLE_FRAME)) { draw(); lastDraw = now; }
+    if (moving || fading || meteor || (idling && now - lastSky >= IDLE_FRAME)) { draw(); lastSky = lastDraw = now; }
+    // in between, only what flies past moves, in front of the kept sky
+    else if (gliding && kept.full && now - lastDraw >= 12) { showLife(); lastDraw = now; }
     if (idling || fading || shown !== target) raf = requestAnimationFrame(tick);
     else last = 0;
   };
@@ -485,6 +527,10 @@ export function createSpaceScene(canvas: HTMLCanvasElement, opts: SpaceOptions =
         await new Promise<void>((done) => idle(() => { upload(n, img, k); if (visible) draw(); done(); }));
       } catch { /* keep the lighter map */ }
     }
+    // last of all, what flies in the sky; without it the scene is complete as it is
+    if (spinning) idle(() => {
+      import('./sky-life').then((m) => m.createSkyLife(gl)).then((l) => { life = l; kick(); }, (e) => console.warn('space scene:', e));
+    });
   })();
   sharp.catch(() => { /* no maps: the still image stays */ });
 
@@ -497,7 +543,7 @@ export function createSpaceScene(canvas: HTMLCanvasElement, opts: SpaceOptions =
       kick();
     },
     setVisible(v) { visible = v; last = 0; if (v) { if (ready) draw(); kick(); } },
-    setSlide(share) { if (share !== slide) { slide = share; if (ready && visible) draw(); } },
+    setSlide(share, top) { boxTop = top ?? boxTop; if (share !== slide) { slide = share; if (ready && visible) draw(); } },
     setSky(s) {
       nightTarget = sunBlend(s.height);
       moon = moonOf(s.moon);

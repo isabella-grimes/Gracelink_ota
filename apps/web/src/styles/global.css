@@ -337,11 +337,6 @@ section.block { padding-block: clamp(2.5rem, 6vw, 4.5rem); }
 .stars { color: var(--gold-strong); letter-spacing: .1em; font-size: .9rem; }
 .providers { font-size: .82rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: .75rem; }
 .providers span { background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: .15rem .55rem; }
-.calendar-strip { display: flex; gap: .4rem; overflow-x: auto; padding-bottom: .4rem; margin-bottom: .9rem; scrollbar-width: thin; }
-.calendar-strip a { flex: none; min-width: 84px; text-align: center; text-decoration: none; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: .5rem; font-size: .82rem; }
-.calendar-strip a.cur { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
-.calendar-strip a.low strong { color: var(--ok); }
-.calendar-strip strong { display: block; font-size: .95rem; }
 .skeleton { height: 140px; border-radius: var(--radius); margin-bottom: .75rem; background: linear-gradient(90deg, var(--skel-a) 0%, var(--skel-b) 50%, var(--skel-a) 100%); background-size: 200% 100%; animation: shimmer 1.2s linear infinite; }
 @keyframes shimmer { to { background-position: -200% 0; } }
 @media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
@@ -545,8 +540,6 @@ section.block { padding-block: clamp(2.5rem, 6vw, 4.5rem); }
 /* no partner for this category yet: hand the request to the team on WhatsApp */
 .ask-team { display: flex; flex-direction: column; align-items: flex-start; gap: .75rem; }
 .ask-team p { margin: 0; }
-.live-link { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem 1rem; }
-.live-link p { margin: 0; flex: 1 1 16rem; }
 @media (min-width: 980px) { .results-layout.no-partner { grid-template-columns: 1fr; } }
 .no-partner .filters, .no-partner .toolbar, .no-partner [data-providers], .no-partner [data-redirect-note] { display: none; }
 
@@ -614,3 +607,32 @@ section.block { padding-block: clamp(2.5rem, 6vw, 4.5rem); }
   .co-layout { grid-template-columns: minmax(0, 1fr) 360px; }
   .co-side { order: 0; position: sticky; top: 5.5rem; }
 }
+
+/* ---------- "Our official partners": widgets passing by like a train (components/PartnersTrain.astro) ---------- */
+.partners { overflow: clip; }
+.partners-head { display: flex; align-items: end; justify-content: space-between; gap: 1rem; margin-bottom: .9rem; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.6), 0 0 14px rgba(0,0,0,.45); }
+.partners-head h2 { margin: 0; font-family: var(--font-display); font-weight: 500; font-size: clamp(1.45rem, 3.2vw, 2.1rem); }
+.partners-head p { margin: .15rem 0 0; font-size: .88rem; }
+[data-hint-touch] { display: none; }
+@media (hover: none) { [data-hint-mouse] { display: none; } [data-hint-touch] { display: block; } }
+.train-ctl { display: flex; gap: .4rem; flex: none; }
+.train-ctl button { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; border: 1px solid rgba(255,255,255,.55); background: rgba(8,16,36,.5); color: #fff; cursor: pointer; }
+.train-ctl button:hover { background: rgba(8,16,36,.75); }
+.train-ctl svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.train-ctl .ico-play { display: none; fill: currentColor; }
+.partners.paused .ico-pause { display: none; }
+.partners.paused .ico-play { display: block; }
+.train { --car: 320px; display: flex; align-items: stretch; gap: 16px; overflow-x: auto; padding: 4px 16px 14px; }
+.partners.moving .train { overflow: hidden; touch-action: pan-y; cursor: grab; user-select: none; -webkit-user-select: none; }
+.partners.dragging .train { cursor: grabbing; }
+.car { flex: none; width: min(var(--w), calc(100vw - 48px)); display: flex; flex-direction: column; background: #fff; color: #121a2e; border-radius: 16px; overflow: hidden; border: 1px solid rgba(255,255,255,.7); box-shadow: 0 10px 26px -10px rgba(0,0,0,.65); }
+.partners.moving .car { will-change: transform; }
+.car-name { flex: none; padding: .55rem .9rem; font-size: .95rem; line-height: 1.3; border-bottom: 1px solid #e3e7ef; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.car-body { position: relative; flex: none; height: var(--car); }
+.car-body iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
+/* over a widget while the train is moved: without it the frame would keep every touch and drag to itself */
+.car-cover { position: absolute; inset: 0; z-index: 1; }
+.partners.mouse:not(.dragging) .car-cover, .car.in-use .car-cover { display: none; }
+.car.in-use { outline: 3px solid var(--gold, #d9a441); outline-offset: -1px; }
+.car.banner > a { flex: 1; display: grid; place-items: center; padding: 12px; }
+.car.banner img { display: block; max-width: 100%; max-height: var(--car); height: auto; }

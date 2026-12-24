@@ -1,0 +1,60 @@
+---
+/**
+ * One partner widget, shown in a frame in the home page's partners section (components/PartnersTrain.astro) and in the
+ * admin's preview. The frame is sandboxed, in the iframe tag and again in this path's Content-Security-Policy
+ * (public/_headers and deploy/server/Caddyfile): the partner's script has no access to GraceLink's pages, cookies or
+ * admin session. Only Travelpayouts' own scripts are loaded, whatever the address asks for.
+ *
+ * The script stands in the page itself: a sandboxed page may not load the site's own module files.
+ *
+ * /partner-widget/#https%3A%2F%2Ftpwgt.com%2Fcontent%3F…
+ */
+import { WIDGET_HOST } from '@gracelink/core/partner-widgets';
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex, nofollow">
+    <title>Partner</title>
+    <base target="_blank">
+    <style is:inline>
+      html { color-scheme: light; background: #fff; min-height: 100%; display: grid; grid-template-columns: 100%; align-content: safe center; }
+      body { margin: 0; padding: 8px; min-width: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Arabic", sans-serif; color: #121a2e; }
+    </style>
+  </head>
+  <body>
+    <script is:inline define:vars={{ host: WIDGET_HOST.source }}>
+      const tell = (m) => parent.postMessage({ gl: 'partner', ...m }, '*');
+      let from = null;
+      try { from = new URL(decodeURIComponent(location.hash.slice(1))); } catch { /* not an address */ }
+      if (window === parent) { /* opened by itself: nothing to show */ }
+      else if (!from || from.protocol !== 'https:' || !new RegExp(host).test(from.hostname)) tell({ failed: true });
+      else {
+        // a sandboxed page has no storage or cookies, and many widgets stop without them: give it some that last as long as the page
+        const store = () => {
+          const m = new Map();
+          return { getItem: (k) => m.get(String(k)) ?? null, setItem: (k, v) => { m.set(String(k), String(v)); }, removeItem: (k) => { m.delete(String(k)); }, clear: () => m.clear(), key: (i) => [...m.keys()][i] ?? null, get length() { return m.size; } };
+        };
+        for (const n of ['localStorage', 'sessionStorage']) Object.defineProperty(window, n, { value: store(), configurable: true });
+        const jar = new Map();
+        Object.defineProperty(document, 'cookie', { configurable: true,
+          get: () => [...jar].map((e) => e.join('=')).join('; '),
+          set: (s) => { const kv = String(s).split(';')[0], i = kv.indexOf('='); if (i > 0) jar.set(kv.slice(0, i).trim(), kv.slice(i + 1)); } });
+
+        const s = document.createElement('script');
+        if (from.pathname.startsWith('/wl_web/')) { // a White Label draws into these two places
+          s.type = 'module';
+          for (const id of ['tpwl-search', 'tpwl-tickets']) document.body.append(Object.assign(document.createElement('div'), { id }));
+        } else s.async = true;
+        s.charset = 'utf-8';
+        s.src = from.href;
+        s.onerror = () => tell({ failed: true });
+        document.body.append(s);
+        // the train is as high as its highest widget
+        new ResizeObserver(() => tell({ height: document.body.offsetHeight })).observe(document.body);
+      }
+    </script>
+  </body>
+</html>

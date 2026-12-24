@@ -1,6 +1,7 @@
 /** CMS: banners, deals, popular routes, SEO landing pages, destinations, contacts, widgets, translations, SEO defaults. */
 import { useEffect, useState } from 'preact/hooks';
 import { can, get, post, put, type User } from './api';
+import PartnerWidgets from './PartnerWidgets';
 import { Area, ErrorBox, Field, Num, Select, Text, Toggle, useAsync } from './ui';
 
 export type FType = 'text' | 'iata' | 'loc' | 'locarea' | 'num' | 'bool' | 'list' | 'codes' | 'select' | 'url' | 'items' | 'date' | 'time';
@@ -11,10 +12,10 @@ const SCHEMAS: Record<string, { title: string; help: string; list: boolean; fiel
   banners: { title: 'Homepage banners', help: 'The first active banner sets the hero headline and subtitle (English and Arabic).', list: true,
     fields: [{ k: 'id', label: 'ID', t: 'text' }, { k: 'title', label: 'Title', t: 'loc' }, { k: 'subtitle', label: 'Subtitle', t: 'locarea' }, { k: 'image', label: 'Image URL (optional)', t: 'url' }, { k: 'link', label: 'Link (optional)', t: 'url' }, { k: 'active', label: 'Active', t: 'bool' }],
     blank: () => ({ id: 'b' + Date.now().toString(36), title: { ...loc }, subtitle: { ...loc }, image: '', link: '', active: true }) },
-  deals: { title: 'Deals', help: 'Shown on the homepage. Leave "from price" empty to show the live cached price instead of a fixed one.', list: true,
+  deals: { title: 'Deals', help: 'Shown on the homepage.', list: true,
     fields: [{ k: 'id', label: 'ID', t: 'text' }, { k: 'origin', label: 'From (IATA)', t: 'iata' }, { k: 'destination', label: 'To (IATA)', t: 'iata' }, { k: 'title', label: 'Title', t: 'loc' }, { k: 'fromPrice', label: 'From price', t: 'num' }, { k: 'currency', label: 'Currency', t: 'iata' }, { k: 'image', label: 'Image URL', t: 'url' }, { k: 'active', label: 'Active', t: 'bool' }],
     blank: () => ({ id: 'd' + Date.now().toString(36), origin: 'RUH', destination: 'DXB', title: { ...loc }, fromPrice: null, currency: 'SAR', image: '', active: true }) },
-  popular_routes: { title: 'Popular routes', help: 'Each route gets a pre-rendered SEO page (/flights/ruh-lhr/) with cached prices and appears in the sitemap.', list: true,
+  popular_routes: { title: 'Popular routes', help: 'Each route gets a pre-rendered SEO page (/flights/ruh-lhr/) and appears in the sitemap.', list: true,
     fields: [{ k: 'origin', label: 'From (IATA)', t: 'iata' }, { k: 'destination', label: 'To (IATA)', t: 'iata' }], blank: () => ({ origin: 'RUH', destination: '' }) },
   landing_pages: { title: 'SEO landing pages', help: 'Custom title, description and copy for a route page. Routes listed here are pre-rendered even if they are not in Popular routes.', list: true,
     fields: [{ k: 'origin', label: 'From (IATA)', t: 'iata' }, { k: 'destination', label: 'To (IATA)', t: 'iata' }, { k: 'title', label: 'Page title', t: 'loc' }, { k: 'description', label: 'Meta description', t: 'locarea' }, { k: 'body', label: 'Body copy', t: 'locarea' }],
@@ -26,9 +27,7 @@ const SCHEMAS: Record<string, { title: string; help: string; list: boolean; fiel
     fields: [{ k: 'brand', label: 'Brand name', t: 'text' }, { k: 'whatsapp', label: 'WhatsApp number', t: 'text' },
       { k: 'offices', label: 'Offices', t: 'items', blank: { id: '', name: { ...loc }, company: '', phones: [], email: '', address: '' },
         sub: [{ k: 'id', label: 'ID', t: 'text' }, { k: 'name', label: 'Office name', t: 'loc' }, { k: 'company', label: 'Company', t: 'text' }, { k: 'phones', label: 'Phones (comma-separated)', t: 'list' }, { k: 'email', label: 'Email', t: 'text' }, { k: 'address', label: 'Address', t: 'text' }] }] },
-  widgets: { title: 'Travelpayouts widgets', help: 'Paste the script URL from the Travelpayouts widget builder (it carries your marker). Only Travelpayouts widget hosts are accepted. Widgets load lazily, below the fold.', list: true,
-    fields: [{ k: 'id', label: 'ID', t: 'text' }, { k: 'placement', label: 'Placement', t: 'select', options: ['home', 'results', 'route'] }, { k: 'title', label: 'Heading', t: 'text' }, { k: 'scriptUrl', label: 'Script URL', t: 'url' }, { k: 'active', label: 'Active', t: 'bool' }],
-    blank: () => ({ id: 'w' + Date.now().toString(36), placement: 'home', title: '', scriptUrl: 'https://tp.media/content?...', active: true }) },
+  widgets: { title: 'Official partners', help: 'Partner widgets and banners from Travelpayouts, passing by under the search box on the home page. This is the only place where the site uses Travelpayouts.', list: true, fields: [] },
   seo: { title: 'SEO defaults', help: 'Used where a page has no specific title or description.', list: false,
     fields: [{ k: 'siteName', label: 'Site name', t: 'text' }, { k: 'defaultTitle', label: 'Default title', t: 'loc' }, { k: 'defaultDescription', label: 'Default description', t: 'locarea' }] },
 };
@@ -135,12 +134,12 @@ function Translations({ value, onChange }: { value: any; onChange: (v: any) => v
   );
 }
 
-const KEYS = ['banners', 'deals', 'popular_routes', 'landing_pages', 'destinations', 'contacts', 'widgets', 'translations', 'seo'];
+const KEYS = ['banners', 'widgets', 'deals', 'popular_routes', 'landing_pages', 'destinations', 'contacts', 'translations', 'seo'];
 const LABELS: Record<string, string> = { translations: 'Translations', ...Object.fromEntries(Object.entries(SCHEMAS).map(([k, s]) => [k, s.title])) };
 
-export default function Content({ user }: { user: User }) {
+export default function Content({ user, tab }: { user: User; tab?: string }) {
   const [all, setAll] = useState<any>(null);
-  const [key, setKey] = useState('banners');
+  const [key, setKey] = useState(tab && KEYS.includes(tab) ? tab : 'banners');
   const [draft, setDraft] = useState<any>(null);
   const [dirty, setDirty] = useState(false);
   const [saved, setSaved] = useState('');
@@ -149,6 +148,7 @@ export default function Content({ user }: { user: User }) {
   const manager = can(user, 'manager');
   useEffect(() => { a.run(async () => setAll(await get('/content'))); }, []);
   useEffect(() => { if (all) { setDraft(JSON.parse(JSON.stringify(all[key] ?? (SCHEMAS[key]?.list ? [] : {})))); setDirty(false); setSaved(''); } }, [all, key]);
+  useEffect(() => { if (tab && KEYS.includes(tab)) setKey(tab); }, [tab]);
   const change = (v: any) => { setDraft(v); setDirty(true); setSaved(''); };
   const schema = SCHEMAS[key];
 
@@ -157,7 +157,7 @@ export default function Content({ user }: { user: User }) {
       <header class="ph"><h1>Content</h1>
         {manager && <div class="row"><button class="b ghost" disabled={rebuild.busy} onClick={() => rebuild.run(async () => { const r = await post('/settings/rebuild-site'); setSaved(r.ok ? 'Site rebuild started. Pre-rendered pages update in a few minutes.' : `Deploy hook answered ${r.status}`); })}>Rebuild site</button></div>}
       </header>
-      <p class="muted">The public site is pre-rendered for speed and SEO, so saved content goes live after <strong>Rebuild site</strong> (on Cloudflare this needs a Pages deploy hook, set in Settings; a self-hosted server rebuilds by itself). Prices on deals and route pages refresh in the browser from cached partner data.</p>
+      <p class="muted">The public site is pre-rendered for speed and SEO, so saved content goes live after <strong>Rebuild site</strong> (on Cloudflare this needs a Pages deploy hook, set in Settings; a self-hosted server rebuilds by itself).</p>
       <ErrorBox error={rebuild.error} />
       <div class="tabs-a" role="tablist">
         {KEYS.map((k) => <button role="tab" aria-selected={key === k} class={key === k ? 'on' : ''} onClick={() => { if (!dirty || confirm('Discard unsaved changes?')) setKey(k); }}>{LABELS[k]}</button>)}
@@ -167,6 +167,7 @@ export default function Content({ user }: { user: User }) {
         <div class="card stack">
           {schema && <p class="muted small">{schema.help}</p>}
           {key === 'translations' ? <Translations value={draft} onChange={change} />
+            : key === 'widgets' ? <PartnerWidgets value={draft} onChange={change} />
             : schema.list ? <ListEditor fields={schema.fields} value={draft} onChange={change} blank={schema.blank!} />
             : <ObjEditor fields={schema.fields} value={draft} onChange={change} />}
           {manager && (

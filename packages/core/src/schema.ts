@@ -184,6 +184,4 @@ export interface SearchResponse {
   cached: boolean;
   /** for multi-city: offers grouped by leg index */
   legs?: { leg: Leg; offers: NormalizedOffer[] }[];
-  /** partners whose own live results for this search can be opened (GET /api/go/:search_id/:offer_id) */
-  live_links?: { provider_id: string; provider_name: string; offer_id: string }[];
 }

@@ -8,7 +8,6 @@ import { can, del, get, post, put, type User } from './api';
 import { Area, Badge, ErrorBox, Field, HealthBadge, Num, Select, Text, Toggle, download, fmtDate, useAsync } from './ui';
 import { SampleForm, TestResult, defaultSample, sampleToQuery, type SampleQuery } from './TestPanel';
 import { jsonFieldPath, jsonItemsPath, xmlFieldPath, xmlItemsPath } from './paths';
-import TravelpayoutsForm from './TravelpayoutsForm';
 import DuffelForm from './DuffelForm';
 import LiteApiForm from './LiteApiForm';
 
@@ -313,7 +312,6 @@ export default function ConnectorEditor({ id, user, tab }: { id: string; user: U
   if (!meta || !def || (!isNew && !conn)) return <p class="muted">Loading…</p>;
   if (conn?.kind === 'builtin' && conn.builtin === 'duffel') return <DuffelForm conn={conn} meta={meta} user={user} onSaved={reload} />;
   if (conn?.kind === 'builtin' && (conn.builtin === 'liteapi_flights' || conn.builtin === 'liteapi_hotels')) return <LiteApiForm key={conn.id} conn={conn} meta={meta} user={user} onSaved={reload} />;
-  if (conn?.kind === 'builtin') return <TravelpayoutsForm conn={conn} meta={meta} user={user} onSaved={reload} />;
 
   const vars: string[] = meta.variables;
   const secrets: string[] = def.secrets || [];

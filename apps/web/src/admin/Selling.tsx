@@ -337,7 +337,7 @@ export function Suppliers() {
   useEffect(() => { a.run(async () => setD(await get('/selling'))); }, []);
   return (
     <div>
-      <header class="ph"><div><h1>Booking suppliers</h1><p class="muted">Suppliers GraceLink books flights and hotels through when it sells directly. Affiliate partners (Travelpayouts and others) are under Connectors.</p></div></header>
+      <header class="ph"><div><h1>Booking suppliers</h1><p class="muted">Suppliers GraceLink books flights and hotels through when it sells directly. Referral partners are under Connectors.</p></div></header>
       <ErrorBox error={a.error} />
       {d && !d.setup.enabled && <NotSoldNotice d={d} hosted={d.supplierPay} enabled={d.suppliers.some((s: any) => s.connectors.some((c: any) => c.enabled))} what="your suppliers' flights and hotels" />}
       <div class="supplier-grid">

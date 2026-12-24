@@ -1,9 +1,9 @@
 /** Data access: settings, content, connectors, secrets, audit, logs. */
 import {
-  checkDefinition, ConnectorDefinitionSchema, DEFAULT_RATES, GenericConnector, maskValue, TravelpayoutsAdapter, TRAVELPAYOUTS_DEFAULTS,
+  checkDefinition, ConnectorDefinitionSchema, DEFAULT_RATES, GenericConnector, maskValue,
   DuffelAdapter, DUFFEL_API, DUFFEL_DEFAULTS, isBookingSupplier,
   LiteApiFlightsAdapter, LiteApiHotelsAdapter, LITEAPI_API, LITEAPI_BOOK, LITEAPI_FLIGHTS_DEFAULTS, LITEAPI_HOTELS_DEFAULTS, LITEAPI_PAYMENTS, LITEAPI_PUBLISHABLE_KEY,
-  PostbackSchema, DEFAULT_CONTENT, CONTENT_KEYS, type ContentKey, type ConnectorDefinition, type ProviderAdapter, type TravelpayoutsConfig,
+  PostbackSchema, DEFAULT_CONTENT, CONTENT_KEYS, type ContentKey, type ConnectorDefinition, type ProviderAdapter,
 } from '@gracelink/core';
 import { z } from 'zod';
 export { CONTENT_KEYS, type ContentKey };
@@ -101,29 +101,6 @@ export interface ConnectorRow {
   updated_at: number;
 }
 
-export const BuiltinTravelpayoutsSchema = z.object({
-  name: z.string().min(2).max(80).default('Aviasales (Travelpayouts)'),
-  marker: z.string().regex(/^\d{0,12}$/, 'Partner ID (marker) is numeric').default(''),
-  trs: z.string().regex(/^\d{0,12}$/).default(''),
-  market: z.string().regex(/^[a-z]{0,3}$/).default(''),
-  bookingHost: z.string().url().refine((u) => /^https:\/\/(www\.)?aviasales\.[a-z.]+\/?$/.test(u), 'Must be an aviasales domain').default(TRAVELPAYOUTS_DEFAULTS.bookingHost),
-  deeplinkMode: z.enum(['marker', 'partner_links_api']).default('marker'),
-  limit: z.number().int().min(1).max(100).default(30),
-  liveSearch: z.object({
-    enabled: z.boolean().default(false),
-    host: z.string().max(200).default(''),
-    startUrl: z.string().url().refine((u) => u.startsWith('https://api.travelpayouts.com/'), 'Must be on api.travelpayouts.com').default(TRAVELPAYOUTS_DEFAULTS.liveSearch.startUrl),
-    resultsUrl: z.string().url().refine((u) => u.startsWith('https://api.travelpayouts.com/'), 'Must be on api.travelpayouts.com').default(TRAVELPAYOUTS_DEFAULTS.liveSearch.resultsUrl),
-    maxPolls: z.number().int().min(1).max(12).default(6),
-  }).default({}),
-  timeoutMs: z.number().int().min(1000).max(30000).default(8000),
-  cacheSeconds: z.number().int().min(0).max(86400).default(1800),
-  priority: z.number().int().min(0).max(100).default(60),
-  rateLimit: z.object({ requests: z.number().int().min(1).max(100000), perSeconds: z.number().int().min(1).max(86400) }).default({ requests: 50, perSeconds: 60 }),
-  secrets: z.array(z.string()).default(['api_token']),
-  postback: PostbackSchema.default({ params: { subId: 'sub_id', orderId: 'action_id', amount: 'price', commission: 'profit', currency: 'currency', status: 'state' } }),
-});
-
 /**
  * Duffel (direct booking supplier). The API host is fixed (api.duffel.com) so a stored definition
  * can never send the access token anywhere else.
@@ -178,18 +155,17 @@ export const BuiltinLiteApiHotelsSchema = z.object({
 });
 
 /** Built-in adapters an admin can add. Amadeus and Sabre join this list once their contracts and API access exist. */
-export const BUILTINS = ['travelpayouts', 'duffel', 'liteapi_flights', 'liteapi_hotels'] as const;
+export const BUILTINS = ['duffel', 'liteapi_flights', 'liteapi_hotels'] as const;
 export type BuiltinKind = (typeof BUILTINS)[number];
 /** Category and id prefix of each built-in adapter. */
 export const BUILTIN_INFO: Record<BuiltinKind, { category: 'flights' | 'hotels'; prefix: string }> = {
-  travelpayouts: { category: 'flights', prefix: 'tp' }, duffel: { category: 'flights', prefix: 'df' },
+  duffel: { category: 'flights', prefix: 'df' },
   liteapi_flights: { category: 'flights', prefix: 'laf' }, liteapi_hotels: { category: 'hotels', prefix: 'lah' },
 };
 export const builtinCategory = (builtin: string | null) => BUILTIN_INFO[builtin as BuiltinKind]?.category ?? 'flights';
 
 export function parseConnectorDefinition(row: Pick<ConnectorRow, 'kind' | 'builtin' | 'definition'>): any {
   const raw = JSON.parse(row.definition);
-  if (row.kind === 'builtin' && row.builtin === 'travelpayouts') return BuiltinTravelpayoutsSchema.parse(raw);
   if (row.kind === 'builtin' && row.builtin === 'duffel') return BuiltinDuffelSchema.parse(raw);
   if (row.kind === 'builtin' && row.builtin === 'liteapi_flights') return BuiltinLiteApiFlightsSchema.parse(raw);
   if (row.kind === 'builtin' && row.builtin === 'liteapi_hotels') return BuiltinLiteApiHotelsSchema.parse(raw);
@@ -213,15 +189,7 @@ export function validateConnectorInput(kind: "generic" | "builtin", builtin: str
     if ('supplierTimeoutSec' in r.data && Number(r.data.supplierTimeoutSec) * 1000 >= r.data.timeoutMs) errs.push('supplierTimeoutSec must be lower than timeoutMs, so LiteAPI answers with the hotels it has before GraceLink gives up');
     return { ok: errs.length === 0, errors: errs, definition: r.data };
   }
-  if (kind === 'builtin') {
-    if (builtin !== 'travelpayouts') return { ok: false, errors: ['Unknown built-in adapter'] };
-    const r = BuiltinTravelpayoutsSchema.safeParse(input);
-    if (!r.success) return { ok: false, errors: r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`) };
-    const errs: string[] = [];
-    if (r.data.liveSearch.enabled && !r.data.liveSearch.host) errs.push('liveSearch.host is required when real-time search is enabled');
-    if (r.data.deeplinkMode === 'partner_links_api' && !r.data.trs) errs.push('trs (project ID) is required for the Partner Links API');
-    return { ok: errs.length === 0, errors: errs, definition: r.data };
-  }
+  if (kind === 'builtin') return { ok: false, errors: ['Unknown built-in adapter'] };
   const c = checkDefinition(input, { allowPrivate });
   return { ok: c.ok, errors: c.errors, definition: c.definition };
 }
@@ -230,12 +198,15 @@ export function definitionSecrets(def: any): string[] {
   return Array.isArray(def?.secrets) ? def.secrets : [];
 }
 
+/** Connections of a kind that no longer exists stay in the table for the reports, but nothing else sees them. */
+const CURRENT = `(kind='generic' OR builtin IN (${BUILTINS.map((b) => `'${b}'`).join(',')}))`;
+
 export async function listConnectors(db: Db): Promise<ConnectorRow[]> {
-  return db.all<ConnectorRow>('SELECT * FROM connectors ORDER BY priority DESC, name');
+  return db.all<ConnectorRow>(`SELECT * FROM connectors WHERE ${CURRENT} ORDER BY priority DESC, name`);
 }
 
 export async function getConnector(db: Db, id: string): Promise<ConnectorRow | null> {
-  return db.first<ConnectorRow>('SELECT * FROM connectors WHERE id=?', id);
+  return db.first<ConnectorRow>(`SELECT * FROM connectors WHERE id=? AND ${CURRENT}`, id);
 }
 
 export async function createConnector(db: Db, args: { id: string; kind: 'generic' | 'builtin'; builtin: string | null; definition: any; enabled?: boolean; userId?: string; note?: string }): Promise<ConnectorRow> {
@@ -301,10 +272,6 @@ export function buildAdapter(row: Pick<ConnectorRow, 'id' | 'kind' | 'builtin' |
   if (row.kind === 'builtin' && row.builtin === 'duffel') return new DuffelAdapter(row.id, { ...DUFFEL_DEFAULTS, ...def }, duffelBase(env));
   if (row.kind === 'builtin' && row.builtin === 'liteapi_flights') return new LiteApiFlightsAdapter(row.id, { ...LITEAPI_FLIGHTS_DEFAULTS, ...def }, ...liteApiBases(env));
   if (row.kind === 'builtin' && row.builtin === 'liteapi_hotels') return new LiteApiHotelsAdapter(row.id, { ...LITEAPI_HOTELS_DEFAULTS, ...def }, ...liteApiBases(env));
-  if (row.kind === 'builtin' && row.builtin === 'travelpayouts') {
-    const cfg: TravelpayoutsConfig = { ...TRAVELPAYOUTS_DEFAULTS, ...def, liveSearch: { ...TRAVELPAYOUTS_DEFAULTS.liveSearch, ...def.liveSearch } };
-    return new TravelpayoutsAdapter(row.id, cfg, def.name);
-  }
   return new GenericConnector({ id: row.id, definition: def });
 }
 

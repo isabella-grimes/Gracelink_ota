@@ -1,6 +1,6 @@
 /**
  * End-to-end API test on Node: real Hono app + SQLite, outbound HTTP served by a fake fetch.
- * Covers stage 2 (Travelpayouts search → redirect → postback) and stage 3/4 admin flows.
+ * Covers stage 2 (a flight partner added without code: search → redirect → postback) and stage 3/4 admin flows.
  */
 import { readForecast } from '../src/weather';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
@@ -31,14 +31,13 @@ globalThis.fetch = vi.fn(async (input: any, init: any = {}) => {
   const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } });
   const u = new URL(url);
   if (u.hostname === 'cloudflare-dns.com') return json({ Answer: u.searchParams.get('type') === 'A' ? [{ type: 1, data: '93.184.216.34' }] : [] });
-  if (u.hostname === 'api.travelpayouts.com') {
-    if (headers['x-access-token'] !== 'tp-secret-token') return json({ success: false, error: 'Unauthorized' }, 401);
-    if (u.pathname === '/aviasales/v3/prices_for_dates') return json({ success: true, currency: u.searchParams.get('currency'), data: [
-      { origin: 'RUH', destination: 'LON', origin_airport: 'RUH', destination_airport: 'LHR', price: 2450, airline: 'SV', flight_number: 119, departure_at: '2027-03-10T02:10:00+03:00', return_at: '2027-03-17T10:00:00+00:00', transfers: 0, return_transfers: 0, duration: 900, duration_to: 420, duration_back: 480, link: '/search/RUH1003LHR17031?t=SV1' },
-      { origin: 'RUH', destination: 'LON', origin_airport: 'RUH', destination_airport: 'LGW', price: 1980, airline: 'TK', flight_number: 145, departure_at: '2027-03-10T05:00:00+03:00', return_at: '2027-03-17T12:00:00+00:00', transfers: 1, return_transfers: 1, duration_to: 600, duration_back: 640, link: '/search/RUH1003LGW17031?t=TK1' },
+  if (u.hostname === 'api.example-flights.com') {
+    if (headers['x-access-token'] !== 'fly-secret-token') return json({ error: 'Unauthorized' }, 401);
+    const n = Number(u.searchParams.get('adults') || 1), flight = (o: object) => ({ from: 'RUH', currency: u.searchParams.get('currency'), ...o });
+    return json({ results: [
+      flight({ id: 'f1', to: 'LHR', total: 2450 * n, carrier: 'SV', number: '119', leaves: '2027-03-10T02:10:00+03:00', minutes: 420, stops: 0, back: '2027-03-17T10:00:00+00:00', back_stops: 0 }),
+      flight({ id: 'f2', to: 'LGW', total: 1980 * n, carrier: 'TK', number: '145', leaves: '2027-03-10T05:00:00+03:00', minutes: 600, stops: 1, back: '2027-03-17T12:00:00+00:00', back_stops: 1 }),
     ] });
-    if (u.pathname === '/v1/city-directions') return json({ success: true, data: { IST: { destination: 'IST', price: 900, airline: 'XY', transfers: 0 }, DXB: { destination: 'DXB', price: 400, airline: 'XY', transfers: 0 } } });
-    if (u.pathname === '/aviasales/v3/grouped_prices') return json({ success: true, data: { '2027-03-10': { price: 1980, airline: 'TK', transfers: 1 }, '2027-03-12': { price: 1700, airline: 'XY', transfers: 0 } } });
   }
   if (u.hostname === 'vv.muqeem.sa' && init.method === 'POST') {
     const body = JSON.parse(String(init.body || '{}'));
@@ -182,28 +181,62 @@ describe('admin security', () => {
   });
 });
 
-describe('stage 2: Travelpayouts end to end', () => {
+/** A flight partner as an admin would add it: the universal connector, no code. */
+const FLIGHT_PARTNER = {
+  name: 'Example Flights', category: 'flights', protocol: 'rest', environment: 'live', baseUrls: { live: 'https://api.example-flights.com' },
+  secrets: ['api_token'], auth: [{ type: 'api_key', in: 'header', name: 'X-Access-Token', secret: 'api_token' }],
+  search: { method: 'GET', path: '/v1/search', query: { from: '{origin}', to: '{destination}', out: '{depart_date}', back: '{return_date}', adults: '{adults}', currency: '{currency}' } },
+  mapping: { format: 'json', itemsPath: '$.results', errorPath: '$.error', fields: {
+    provider_offer_id: { path: 'id' }, price: { path: 'total' }, currency: { path: 'currency' }, airline: { path: 'carrier' }, flight_number: { template: '{carrier}{number}' }, origin: { path: 'from' }, destination: { path: 'to' },
+    depart_at: { path: 'leaves' }, duration: { path: 'minutes' }, stops: { path: 'stops' }, return_depart_at: { path: 'back' }, return_stops: { path: 'back_stops' }, deeplink: { path: 'id' },
+  } },
+  deeplink: { template: 'https://www.example-flights.com/book/{deeplink}?marker={affiliate_id}.{sub_id}', affiliateId: '123456', allowedHosts: ['example-flights.com'] },
+  postback: { enabled: true, params: { subId: 'sub_id', orderId: 'action_id', amount: 'price', commission: 'profit', currency: 'currency', status: 'state' }, statusMap: { paid: 'confirmed' } },
+};
+let flightPartner = '';
+
+describe('stage 2: a flight partner end to end', () => {
   let searchId = '';
   let offerId = '';
 
-  it('configures the seeded Travelpayouts connector, stores the token encrypted and masked', async () => {
+  it('starts with the booking suppliers only, and leaves an old Travelpayouts connection out of everything', async () => {
     const list = await call('GET', '/api/admin/connectors');
-    const tp = list.json.connectors.find((c: any) => c.builtin === 'travelpayouts');
-    expect(tp).toBeTruthy();
-    expect(tp.enabled).toBe(false);
+    expect(list.json.connectors.map((c: any) => c.id).sort()).toEqual(['duffel_main', 'liteapi_flights_main', 'liteapi_hotels_main']);
+    // as a site that used the old built-in connection has it in its database
+    await db.run("INSERT INTO connectors(id,kind,builtin,name,category,enabled,priority,definition,version,postback_token,created_at,updated_at) VALUES('tp_main','builtin','travelpayouts','Aviasales','flights',1,60,'{}',1,'tok',1,1)");
+    await db.run("INSERT INTO clicks(id,connector_id,category,sub_id,status,created_at) VALUES('old1','tp_main','flights','glold','redirected',?)", Date.now());
+    const migration = readFileSync(join(import.meta.dirname, '../migrations/0010_retire_travelpayouts.sql'), 'utf8');
+    await db.run(migration.replace(/^--.*$/gm, ''));
+    expect(await db.first("SELECT enabled FROM connectors WHERE id='tp_main'")).toEqual({ enabled: 0 });
+    await db.run("UPDATE connectors SET enabled=1 WHERE id='tp_main'"); // even switched on by hand it must not break a search
+    expect((await call('GET', '/api/admin/connectors')).json.connectors.some((c: any) => c.id === 'tp_main')).toBe(false);
+    expect((await call('GET', '/api/admin/connectors/tp_main')).status).toBe(404);
+    expect((await call('POST', '/api/admin/connectors/tp_main/enabled', { enabled: true })).status).toBe(404);
+    const r = await call('POST', '/api/search', { category: 'flights', tripType: 'oneway', origin: 'RUH', destination: 'LHR', departDate: future(50), adults: 1, currency: 'SAR' }, { auth: false });
+    expect(r.status).toBe(200);
+    expect(r.json.providers).toEqual([]);
+    // past clicks keep the partner's name in the report
+    expect((await call('GET', '/api/admin/analytics')).json.connectors.find((c: any) => c.id === 'tp_main')).toMatchObject({ name: 'Aviasales', clicks: 1 });
+    await db.run("DELETE FROM clicks WHERE id='old1'");
+  });
+
+  it('adds the partner, stores its token encrypted and masked', async () => {
+    const made = await call('POST', '/api/admin/connectors', { kind: 'generic', definition: { ...FLIGHT_PARTNER, postback: { ...FLIGHT_PARTNER.postback, enabled: false } } });
+    expect(made.status).toBe(201);
+    flightPartner = made.json.connector.id;
+    expect(made.json.connector.enabled).toBe(false);
     // cannot enable without the token
-    expect((await call('POST', `/api/admin/connectors/${tp.id}/enabled`, { enabled: true })).status).toBe(400);
-    const def = { ...tp.definition, marker: '123456', postback: { ...tp.definition.postback, enabled: true } };
-    expect((await call('PUT', `/api/admin/connectors/${tp.id}`, { definition: def, note: 'set marker' })).status).toBe(200);
-    const s = await call('PUT', `/api/admin/connectors/${tp.id}/secrets/api_token`, { value: 'tp-secret-token' });
+    expect((await call('POST', `/api/admin/connectors/${flightPartner}/enabled`, { enabled: true })).status).toBe(400);
+    expect((await call('PUT', `/api/admin/connectors/${flightPartner}`, { definition: FLIGHT_PARTNER, note: 'postbacks on' })).status).toBe(200);
+    const s = await call('PUT', `/api/admin/connectors/${flightPartner}/secrets/api_token`, { value: 'fly-secret-token' });
     expect(s.status).toBe(200);
     expect(s.json.secrets[0].hint).toBe('••••oken');
     const stored = await db.first<{ ciphertext: string }>('SELECT ciphertext FROM secrets WHERE name=?', 'api_token');
     expect(stored!.ciphertext).toMatch(/^v1:/);
-    expect(stored!.ciphertext).not.toContain('tp-secret-token');
-    expect((await call('POST', `/api/admin/connectors/${tp.id}/enabled`, { enabled: true })).status).toBe(200);
-    const detail = await call('GET', `/api/admin/connectors/${tp.id}`);
-    expect(detail.text).not.toContain('tp-secret-token');
+    expect(stored!.ciphertext).not.toContain('fly-secret-token');
+    expect((await call('POST', `/api/admin/connectors/${flightPartner}/enabled`, { enabled: true })).status).toBe(200);
+    const detail = await call('GET', `/api/admin/connectors/${flightPartner}`);
+    expect(detail.text).not.toContain('fly-secret-token');
     expect(detail.json.connector.version).toBe(2);
   });
 
@@ -213,20 +246,20 @@ describe('stage 2: Travelpayouts end to end', () => {
     expect(r.json.offers).toHaveLength(2);
     expect(r.json.offers[0].price).toBe(1980); // cheapest first
     expect(r.json.providers[0]).toMatchObject({ status: 'ok', count: 2 });
-    expect(r.text).not.toContain('tp-secret-token');
-    expect(outbound.some((o) => o.url.includes('prices_for_dates') && o.url.includes('currency=sar'))).toBe(true);
+    expect(r.text).not.toContain('fly-secret-token');
+    expect(outbound.some((o) => o.url.includes('example-flights.com/v1/search') && o.url.includes('currency=SAR'))).toBe(true);
     searchId = r.json.search_id;
     offerId = r.json.offers[0].id;
     const logs = await call('GET', '/api/admin/logs');
     expect(logs.json.logs.length).toBeGreaterThan(0);
-    expect(logs.text).not.toContain('tp-secret-token');
+    expect(logs.text).not.toContain('fly-secret-token');
   });
 
   it('serves repeated searches from cache', async () => {
-    const before = outbound.filter((o) => o.url.includes('prices_for_dates')).length;
+    const before = outbound.filter((o) => o.url.includes('example-flights.com/v1/search')).length;
     const r = await call('POST', '/api/search', { category: 'flights', tripType: 'round', origin: 'RUH', destination: 'LHR', departDate: future(60), returnDate: future(67), adults: 1, currency: 'SAR' }, { auth: false });
     expect(r.json.cached).toBe(true);
-    expect(outbound.filter((o) => o.url.includes('prices_for_dates')).length).toBe(before);
+    expect(outbound.filter((o) => o.url.includes('example-flights.com/v1/search')).length).toBe(before);
   });
 
   it('validates public input', async () => {
@@ -238,14 +271,14 @@ describe('stage 2: Travelpayouts end to end', () => {
     const r = await call('GET', `/api/go/${searchId}/${offerId}`, undefined, { auth: false });
     expect(r.status).toBe(302);
     const loc = r.headers.get('location')!;
-    expect(loc).toMatch(/^https:\/\/www\.aviasales\.com\/search\/RUH1003LGW17031\?t=TK1&marker=123456\.gl[a-z0-9]+$/);
+    expect(loc).toMatch(/^https:\/\/www\.example-flights\.com\/book\/f2\?marker=123456\.gl[a-z0-9]+$/);
     const subId = loc.split('marker=123456.')[1];
     const click = await db.first<{ sub_id: string; status: string; connector_id: string }>('SELECT * FROM clicks WHERE sub_id=?', subId);
-    expect(click).toMatchObject({ status: 'redirected', connector_id: 'tp_main' });
+    expect(click).toMatchObject({ status: 'redirected', connector_id: flightPartner });
 
     // conversion postback matched by sub-id ("marker.subid" form accepted)
-    const tp = (await call('GET', '/api/admin/connectors/tp_main')).json.connector;
-    const pbPath = new URL(tp.postbackUrl).pathname;
+    const partner = (await call('GET', `/api/admin/connectors/${flightPartner}`)).json.connector;
+    const pbPath = new URL(partner.postbackUrl).pathname;
     const pb = await call('GET', `${pbPath}?sub_id=123456.${subId}&action_id=A1&price=2000&profit=40&currency=sar&state=paid`, undefined, { auth: false });
     expect(pb.json).toEqual({ ok: true, matched_click: true });
     expect((await call('GET', `${pbPath.replace(/[^/]+$/, 'wrong-token')}?sub_id=x`, undefined, { auth: false })).status).toBe(404);
@@ -253,21 +286,7 @@ describe('stage 2: Travelpayouts end to end', () => {
     const a = await call('GET', '/api/admin/analytics');
     expect(a.json.totals).toMatchObject({ clicks: 1, conversions: 1, commission: 40 });
     expect(a.json.totals.searches).toBeGreaterThanOrEqual(2);
-    expect(a.json.connectors[0]).toMatchObject({ id: 'tp_main', clicks: 1, conversions: 1 });
-  });
-
-  it('opens the partner\'s live results for the same search, also from cached results', async () => {
-    const day = future(60), back = future(67), dm = (d: string) => d.slice(8, 10) + d.slice(5, 7);
-    for (let i = 0; i < 2; i++) {
-      const r = await call('POST', '/api/search', { category: 'flights', tripType: 'round', origin: 'RUH', destination: 'LHR', departDate: day, returnDate: back, adults: 2, currency: 'SAR' }, { auth: false });
-      expect(r.json.cached).toBe(i === 1);
-      expect(r.json.offers.map((o: any) => o.price)).toEqual([3960, 4900]); // both travellers
-      expect(r.json.live_links).toMatchObject([{ provider_id: 'tp_main' }]);
-      expect(r.json.offers.some((o: any) => o.id === r.json.live_links[0].offer_id || o.price === 0)).toBe(false);
-      const loc = (await call('GET', `/api/go/${r.json.search_id}/${r.json.live_links[0].offer_id}`, undefined, { auth: false })).headers.get('location')!;
-      expect(loc).toMatch(new RegExp(`^https://www\\.aviasales\\.com/search/RUH${dm(day)}LHR${dm(back)}2\\?marker=123456\\.gl[a-z0-9]+$`));
-      expect(await db.first('SELECT price, status, route FROM clicks WHERE sub_id=?', loc.split('marker=123456.')[1])).toEqual({ price: null, status: 'redirected', route: 'RUH-LHR' });
-    }
+    expect(a.json.connectors[0]).toMatchObject({ id: flightPartner, clicks: 1, conversions: 1 });
   });
 
   it('logs failed redirects for expired/unknown offers', async () => {
@@ -275,13 +294,6 @@ describe('stage 2: Travelpayouts end to end', () => {
     expect(r.status).toBe(302);
     expect(r.headers.get('location')).toMatch(/redirect-error/);
     expect((await call('GET', '/api/admin/clicks?status=failed')).json.clicks.length).toBe(1);
-  });
-
-  it('serves calendar and popular directions from the Data API', async () => {
-    const cal = await call('GET', '/api/calendar?origin=RUH&destination=LHR&month=2027-03&currency=SAR', undefined, { auth: false });
-    expect(cal.json.days['2027-03-12'].price).toBe(1700);
-    const pop = await call('GET', '/api/popular?origin=RUH&currency=SAR', undefined, { auth: false });
-    expect(pop.json.directions[0]).toMatchObject({ destination: 'DXB', price: 400 });
   });
 });
 
@@ -373,8 +385,13 @@ describe('LiteAPI hotels connector (example file)', () => {
 
 describe('stage 4: CMS + settings', () => {
   it('validates and saves content, exposes it publicly', async () => {
-    const bad = await call('PUT', '/api/admin/content/widgets', { value: [{ id: 'w', placement: 'home', scriptUrl: 'https://evil.example/x.js' }] });
-    expect(bad.status).toBe(400);
+    const save = (w: object) => call('PUT', '/api/admin/content/widgets', { value: [{ id: 'w', title: 'Partner', ...w }] });
+    expect((await save({ code: '<script async src="https://evil.example/x.js"></script>' })).status).toBe(400);
+    expect((await save({ code: 'hello' })).json.issues?.join() ?? '').toContain('Travelpayouts');
+    const w = await save({ code: '<script async src="https://tpwgt.com/content?trs=1&shmarker=2&promo_id=3" charset="utf-8"></script>', width: 'large' });
+    expect(w.status).toBe(200);
+    // an entry saved before the partners section existed (only the script's address) still works
+    expect((await save({ placement: 'home', scriptUrl: 'https://tp.media/content?promo_id=1' })).json.value[0]).toMatchObject({ code: 'https://tp.media/content?promo_id=1', width: 'medium', active: true });
     const ok = await call('PUT', '/api/admin/content/popular_routes', { value: [{ origin: 'RUH', destination: 'LHR' }] });
     expect(ok.status).toBe(200);
     const pub = await call('GET', '/api/content', undefined, { auth: false });
@@ -411,7 +428,7 @@ describe('GraceLink own bookings via WhatsApp', () => {
     expect(r.status).toBe(200);
     const own = r.json.offers.find((o: any) => o.provider_id === 'gracelink');
     expect(own).toMatchObject({ price: 4200, flight_number: 'SV119', baggage: '2 × 23 kg', own_booking: { kind: 'own_fare' } });
-    const sv = r.json.offers.find((o: any) => o.provider_id === 'tp_main' && o.airline === 'SV');
+    const sv = r.json.offers.find((o: any) => o.provider_id === flightPartner && o.airline === 'SV');
     const tk = r.json.offers.find((o: any) => o.airline === 'TK');
     expect(sv.own_booking).toEqual({ kind: 'rule' });
     expect(tk.own_booking).toBeUndefined();
@@ -422,7 +439,7 @@ describe('GraceLink own bookings via WhatsApp', () => {
     const r = await search();
     const sid = r.json.search_id;
     const own = r.json.offers.find((o: any) => o.provider_id === 'gracelink');
-    const sv = r.json.offers.find((o: any) => o.provider_id === 'tp_main' && o.airline === 'SV');
+    const sv = r.json.offers.find((o: any) => o.provider_id === flightPartner && o.airline === 'SV');
     const tk = r.json.offers.find((o: any) => o.airline === 'TK');
 
     const g = await call('GET', `/api/go/${sid}/${own.id}`, undefined, { auth: false });
@@ -438,17 +455,17 @@ describe('GraceLink own bookings via WhatsApp', () => {
     expect(JSON.parse(row.details)).toMatchObject({ kind: 'own_fare', fare_id: 'ruh-lhr-sv', adults: 2, origin: 'RUH', destination: 'LHR' });
 
     // rule-matched partner flight: partner button by default, WhatsApp only when chosen
-    expect(new URL((await call('GET', `/api/go/${sid}/${sv.id}`, undefined, { auth: false })).headers.get('location')!).hostname).toBe('www.aviasales.com');
+    expect(new URL((await call('GET', `/api/go/${sid}/${sv.id}`, undefined, { auth: false })).headers.get('location')!).hostname).toBe('www.example-flights.com');
     const w = await call('GET', `/api/go/${sid}/${sv.id}?via=whatsapp`, undefined, { auth: false });
     expect(new URL(w.headers.get('location')!).hostname).toBe('wa.me');
-    expect(new URL(w.headers.get('location')!).searchParams.get('text')).toContain('Seen on: Aviasales');
+    expect(new URL(w.headers.get('location')!).searchParams.get('text')).toContain('Seen on: Example Flights');
     // a flight no rule matches cannot be sent to WhatsApp
-    expect(new URL((await call('GET', `/api/go/${sid}/${tk.id}?via=whatsapp`, undefined, { auth: false })).headers.get('location')!).hostname).toBe('www.aviasales.com');
+    expect(new URL((await call('GET', `/api/go/${sid}/${tk.id}?via=whatsapp`, undefined, { auth: false })).headers.get('location')!).hostname).toBe('www.example-flights.com');
 
     const a = await call('GET', '/api/admin/analytics');
     expect(a.json.totals.whatsappRequests).toBe(2);
     expect(a.json.connectors.find((c: any) => c.id === 'gracelink')).toMatchObject({ name: 'GraceLink Travel (own fares)', deleted: false, whatsapp: 1, clicks: 0 });
-    expect(a.json.connectors.find((c: any) => c.id === 'tp_main').whatsapp).toBe(1);
+    expect(a.json.connectors.find((c: any) => c.id === flightPartner).whatsapp).toBe(1);
   });
 
   it('lets the team track each request', async () => {

@@ -133,7 +133,7 @@ export default function App() {
     case 'hotels': page = <HotelApis user={user} />; break;
     case 'visa': page = <VisaServices user={user} tab={id} />; break;
     case 'own': page = <OwnBooking user={user} tab={id} />; break;
-    case 'content': page = <Content user={user} />; break;
+    case 'content': page = <Content user={user} tab={id} />; break;
     case 'settings': page = <Settings user={user} />; break;
     case 'logs': page = <Logs key={id || ''} tab={id} />; break;
     case 'crm': page = <Crm id={id} user={user} />; break;

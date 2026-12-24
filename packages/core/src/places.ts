@@ -1,4 +1,4 @@
-/** Offline fallback for airport/city autocomplete (used if the Travelpayouts places API is unreachable). */
+/** Offline fallback for airport/city autocomplete (used if the online airport list is unreachable). */
 type P = { code: string; type: 'city' | 'airport'; name: { en: string; ar: string }; city: { en: string; ar: string }; country: string };
 const c = (code: string, en: string, ar: string, country: string): P => ({ code, type: 'city', name: { en, ar }, city: { en, ar }, country });
 const a = (code: string, en: string, ar: string, cityEn: string, cityAr: string, country: string): P => ({ code, type: 'airport', name: { en, ar }, city: { en: cityEn, ar: cityAr }, country });

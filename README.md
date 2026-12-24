@@ -2,7 +2,7 @@
 
 GraceLink Travel is two things on one site, run by Grace Link Travel & Tourism Company Ltd. (UK):
 - **An online travel agency.** Customers book and pay for flights and hotels on gracelinktravel.com. GraceLink orders the tickets and rooms from a booking supplier (Duffel for flights and LiteAPI for flights and hotels are built in; Amadeus and Sabre slot in once their contracts exist), takes the payment by card through Stripe, issues the invoice, and keeps the books.
-- **A metasearch site.** Results from affiliate partners are shown next to GraceLink's own fares; the traveller is redirected to the partner to book, and GraceLink earns commission. Partners are connected from the admin panel without code changes or redeploys; Travelpayouts (Aviasales) is built in.
+- **A metasearch site.** Results from affiliate partners are shown next to GraceLink's own fares; the traveller is redirected to the partner to book, and GraceLink earns commission. Partners are connected from the admin panel without code changes or redeploys. Travelpayouts widgets have their own place, the **Our official partners** section on the home page.
 
 The admin panel has sales reports, bookings with staff actions, invoices and credit notes, double-entry accounting with VAT and profit-and-loss reports, pricing rules, and everything for partners and site content.
 
@@ -11,12 +11,12 @@ apps/web       Public site (Astro, static) + admin panel (Preact SPA at /admin) 
 apps/api       Backend (Hono on a Cloudflare Worker) + D1 database          → Cloudflare Workers
 packages/core  Shared engine: normalized schema, templates, JSONPath/XPath mapping,
                SSRF-safe HTTP, auth (API key/Bearer/Basic/OAuth2/HMAC), generic connector,
-               Travelpayouts, Duffel and LiteAPI adapters, merge/de-dupe/sort,
+               Duffel and LiteAPI adapters, merge/de-dupe/sort,
                booking domain (pricing, money, invoices, double-entry accounting, Stripe)
 examples/      Connector export files used in the guide below
 ```
 
-See [REPORT.md](REPORT.md) for the stack decision, the normalized schema, Travelpayouts findings, placeholders and recommended next partners.
+See [REPORT.md](REPORT.md) for the stack decision, the normalized schema, how Travelpayouts is used, placeholders and recommended next partners.
 
 ## How it fits together
 
@@ -103,7 +103,7 @@ Build-time variables (Cloudflare Pages → Settings → Variables, or your shell
 | Variable | Example | Purpose |
 |---|---|---|
 | `SITE_URL` | `https://gracelinktravel.com` | Canonical URLs, sitemap, hreflang |
-| `API_BUILD_URL` | `https://gracelink-api.<account>.workers.dev` | Where the build reads CMS content, popular routes and cached prices for pre-rendered pages. Without it the build uses the default content in `packages/core/src/content-defaults.ts`. |
+| `API_BUILD_URL` | `https://gracelink-api.<account>.workers.dev` | Where the build reads CMS content, popular routes and partner widgets for pre-rendered pages. Without it the build uses the default content in `packages/core/src/content-defaults.ts`. |
 | `PUBLIC_API_BASE` | *(empty)* | Only if the browser must call the API on another origin. Leave empty to use the same-origin `/api` proxy. |
 | `API_DEV_URL` | `http://localhost:8787` | Local dev proxy target |
 
@@ -136,6 +136,7 @@ The menu bar stays fixed at the top of the screen on every page. Over the openin
 - **The sky:** the dive at the end of the home page's opening ends with the Sun at its real height for the visitor: dawn and dusk glow orange and rose, night has stars. Clouds cover as much of the sky as they do there now, with rain, snow, fog or thunderstorms (one soft flash every 7 to 16 seconds) and clouds drifting with the wind.
 - **The Moon:** clear and cloudy nights show the Moon in its real shape for that date, worked out from the positions of the Sun and Moon (`packages/core/src/moon.ts`, checked against known new and full moons). It grows and shrinks through the month, is tilted by the visitor's latitude, and is upside down south of the equator, as it really looks there. Its place on the screen is fixed, so it stays clear of the header and the search box, and it shows on every clear night, even when the real Moon is below the horizon. It fades behind thick cloud, rain and fog, and lights a path on the sea; around new Moon the sky is dark. The ball itself turns slowly, once in three minutes, while its lit shape stays the real one.
 - **Shooting stars:** every 5 to 14 seconds one crosses the night sky when it is not overcast (`newMeteor` in `space-scene.ts`). `?theme=night&meteor=0.5` holds one still.
+- **Airliners and birds:** behind the search box an airliner in GraceLink's colours passes now and then, close by or high up with a vapour trail behind the clouds, and flocks of gulls cross at random (`scripts/sky-life.ts`). They take the light of the sky: sunlit by day, orange at dawn and dusk, and at night dark, with lit windows, a lit tail and flashing lamps. No birds in storms or heavy rain and snow, no high flights under thick cloud, and nothing in fog. The shapes are made in code, so nothing is downloaded; they are loaded last and drawn over a kept copy of the sky, which costs far less than drawing the sky again. How often they come is `PAUSE` in that file. For testing, `?fly=plane:0.5,high:0.6,birds:0.4` holds each that far along its way.
 - **The page:** its ground colour is tinted at dawn and dusk (within 6° of the horizon) and turns a cooler grey in bad weather. Text colours stay readable throughout. The tints are in `global.css` under `data-phase` and `data-weather`.
 - **Where the weather comes from:** [MET Norway](https://api.met.no/) (CC BY 4.0, commercial use allowed, no key; the credit is on the terms page, linked from the footer, and must stay). The browser asks this site's `/api/weather` every half hour, and only the server contacts MET Norway, with the place rounded to half a degree (about 50 km). Answers are cached until MET Norway says they expire. See `apps/api/src/weather.ts`.
 - **The sea:** the horizon lies behind the clear glass of the search box (`BEHIND` in `coast.ts`), so the water comes right up to it and under it. Breakers roll in, green where light shines through them, and foam washes over the sand that the slim footer stands on (`Coast.astro`, `scripts/coast.ts`, `scripts/coast-shader.ts`). It is drawn live like the sky, with the same light and weather: orange at dawn and dusk, dark at night, grey under cloud, hazy in fog, with rain or snow, and higher waves in more wind. The water's surface is 40 real waves of different lengths, each moving at its natural speed, worked out once per picture into a small tile (`RIPPLES` in `coast-shader.ts`) that the picture then uses at several sizes. It downloads nothing and runs only while on screen. It starts at a moderate sharpness, times the graphics chip, and goes up to every pixel of the screen (4K at most) where there is time for it, or down on slow devices; the slowest get a still picture. With reduced motion it is a still picture; without WebGL2, plain sea and sand colours. The visa banner and home page widgets float over the water. Other pages have the same slim footer on navy. The colours are at the top of `coast.ts`; the sand is light with dark text in the light theme and dark with light text in the dark theme, so the footer stays readable.
@@ -236,9 +237,9 @@ Optional extra lock on the admin panel: Cloudflare Zero Trust → Access → add
 
 Open `https://gracelinktravel.com/admin/`, enter `SETUP_TOKEN` and create the super admin. Then:
 
-1. **Partner APIs → Travelpayouts → Connect**: enter your Partner ID (marker) and API token, press **Save and test**, then switch it on. Other partners are on the same page. See [Partner APIs](#partner-apis).
+1. **Partner APIs**: connect the referral partners you have a key for. See [Partner APIs](#partner-apis). Travelpayouts widgets go in **Content → Official partners** instead: see [Our official partners](#our-official-partners).
 2. **Settings**: check currencies and replace the placeholder exchange rates (only SAR/USD is a real peg).
-3. **Content**: review contacts, popular routes (shown as related routes on route pages) and destinations (their own pages), add Travelpayouts widget script URLs if you want widgets, then **Rebuild site**. The home page no longer lists deals, popular routes or destinations; deals saved in the admin are kept but not shown.
+3. **Content**: review contacts, popular routes (shown as related routes on route pages) and destinations (their own pages), add your partner widgets under **Official partners**, then **Rebuild site**. The home page no longer lists deals, popular routes or destinations; deals saved in the admin are kept but not shown.
 4. **Users & audit**: add managers (manage connectors, content, settings, bookings) and viewers (read-only).
 5. **Direct selling** (to sell tickets and rooms yourself): Duffel and/or LiteAPI, Stripe, company and VAT details, pricing, then switch on online booking. See [Direct selling](#direct-selling-own-ota).
 6. **GraceLink fares** (optional): flights your own team issues, booked over WhatsApp. See [GraceLink fares](#gracelink-fares-flights-issued-by-your-team-booked-over-whatsapp).
@@ -531,11 +532,30 @@ What to know:
 
 **Ask for access first:** Skyscanner, Booking.com, Agoda and Kiwi.com choose who may use their API. Their cards link to where you apply. Skyscanner and Booking.com also need a built-in connection, because their answers cannot be mapped without code.
 
-**Through Travelpayouts:** Airalo and other car, transfer, insurance, tour and eSIM brands work with links and widgets (**Content → Widgets**).
+**Travelpayouts** is not a search partner here: its widgets and banners go in the partners section of the home page (next chapter).
 
 **Any other API:** pick a category to open the wizard, or import a connector file.
 
 To add a ready-made partner in code: put its connector file in `examples/connectors` (a test checks every file there) and add an entry to `apps/web/src/admin/partner-list.ts`.
+
+## Our official partners
+
+The home page shows your Travelpayouts widgets and banners under the search box, in a row that moves from right to left like a train. This is the only place where the site uses Travelpayouts. Without any active partner the section is hidden.
+
+**Add one:** **Admin → Content → Official partners → Add a partner**. In Travelpayouts, open the brand you joined, choose a widget or banner under **Tools**, copy its code and paste all of it. Give it the partner's name and a width, look at the **Preview**, press **Save**, then **Rebuild site**. The code already carries your Partner ID; clicks and earnings are counted in your Travelpayouts account, not in this admin panel.
+
+| Code | Works as |
+| --- | --- |
+| Widget (`<script … src="https://tpwgt.com/content?…">` and similar) | The widget itself, to search or choose in |
+| White Label, widget type (`…/wl_web/main.js?wl_id=…`) | Search form and results; choose the width **Large** |
+| Banner (`<a href="…"><img src="…"></a>`) | A picture that opens the partner |
+
+- **Moving it:** with a mouse, the train stops under the pointer and that widget can be used at once; drag it by a name, a gap or a picture. On a touch screen, swipe to move it and tap a widget to use it; tap anywhere else and the train goes on. The arrows line up the next or previous partner and the train waits 5 seconds there; the middle button stops and starts it. With "reduced motion" switched on in the device it does not move by itself.
+- **Protected:** each widget runs in its own sandboxed frame (`apps/web/src/pages/partner-widget.astro`), cut off from the site's pages, cookies and admin session. Only scripts from Travelpayouts' own addresses are accepted, checked when saving and again in the frame. A widget whose script does not load is left out.
+- **Speed:** a widget loads only when its card is about to be seen, and nothing moves while the section is off the screen.
+- **Limits:** the frame gives widgets a storage that lasts only while the page is open. A widget that opens another site inside itself may not work there; use that partner's banner instead.
+
+**Coming from an earlier version:** the Travelpayouts flight search, the "See prices on Aviasales" box and the price calendars were removed. An existing connection is switched off by the update and no longer shown; its past clicks and earnings stay in the reports.
 
 ## Hotel APIs
 

@@ -73,15 +73,16 @@ export function initJourney(root: HTMLElement): void {
       el.classList.toggle('on', land === 0 && local > (c === 0 ? 0.12 : 0.06) && local < (c === caps.length - 1 ? 0.85 : 0.88));
     });
     root.classList.toggle('landed', land > 0);
-    let slide = SLIDE * pin.offsetHeight;
+    let slide = SLIDE * pin.offsetHeight, boxTop = 0.5;
     if (box) {
       // where the box's foot will be once the landing is over (the pin is then at the top of the screen)
       const r = root.getBoundingClientRect();
-      const footAtEnd = box.getBoundingClientRect().bottom - (r.top + (r.height - pin.offsetHeight));
+      const b = box.getBoundingClientRect(), screenTop = r.top + (r.height - pin.offsetHeight), footAtEnd = b.bottom - screenTop;
+      boxTop = Math.min(0.9, Math.max(0.15, (b.top - screenTop) / pin.offsetHeight));
       slide = Math.min(slide, Math.max(0, pin.offsetHeight - footAtEnd - BELOW_BOX));
     }
     // the sea below (scripts/coast.ts) starts where the picture ends once it has slid up
-    if (root.dataset.slide !== slide.toFixed(0)) { root.dataset.slide = slide.toFixed(0); scene?.setSlide(slideShare()); root.dispatchEvent(new Event('journey-slide')); }
+    if (root.dataset.slide !== slide.toFixed(0)) { root.dataset.slide = slide.toFixed(0); root.dataset.boxTop = boxTop.toFixed(3); scene?.setSlide(slideShare(), boxTop); root.dispatchEvent(new Event('journey-slide')); }
     stage.style.transform = land > 0 ? `translate3d(0, ${(-slide * land).toFixed(1)}px, 0)` : '';
     if (bar) bar.style.transform = `scaleX(${story})`;
     // the picture shows through behind the glass search box, down to where the slid-up picture ends
@@ -97,6 +98,7 @@ export function initJourney(root: HTMLElement): void {
       best: new URLSearchParams(location.search).has('space-stills'),
       sky: currentSky(),
       slide: slideShare(),
+      boxTop: Number(root.dataset.boxTop) || undefined,
       onReady: () => root.classList.add('ready'),
     });
     if (!scene) return;

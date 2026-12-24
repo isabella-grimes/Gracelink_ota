@@ -51,7 +51,7 @@ describe('own fares', () => {
 
   it('keeps own fares apart when merging with a partner offer for the same flight', () => {
     const [own] = ownFareOffers([fare], q);
-    const partner: NormalizedOffer = { ...own, id: 'p1', provider_id: 'travelpayouts', provider_name: 'Aviasales', own_booking: undefined, price: 3000 };
+    const partner: NormalizedOffer = { ...own, id: 'p1', provider_id: 'partner', provider_name: 'Example Flights', own_booking: undefined, price: 3000 };
     expect(dedupeKey(own)).not.toBe(dedupeKey(partner));
     const merged = mergeOffers([[own], [partner]], { displayCurrency: 'SAR', rates: {}, priority: {}, ordering: 'price' });
     expect(merged).toHaveLength(2);
@@ -59,7 +59,7 @@ describe('own fares', () => {
 });
 
 describe('rules', () => {
-  const partner = (airline: string, origin: string, destination: string): NormalizedOffer => ({ id: airline + origin, category: 'flights', provider_id: 'tp', provider_name: 'Aviasales', price: 1000, currency: 'SAR', airline, origin, destination });
+  const partner = (airline: string, origin: string, destination: string): NormalizedOffer => ({ id: airline + origin, category: 'flights', provider_id: 'tp', provider_name: 'Example Flights', price: 1000, currency: 'SAR', airline, origin, destination });
   const cfg = OwnBookingSchema.parse({ enabled: true, whatsapp: '+966 55 043 0050', rules: [{ id: 'r1', airlines: ['SV'], origins: ['RUH', 'JED'], destinations: [] , note: 'Saudia from KSA' }] });
 
   it('matches airline and places, with empty lists meaning any', () => {
@@ -97,9 +97,9 @@ describe('WhatsApp hand-off', () => {
     expect(en).toContain('Baggage: 2 × 23 kg');
     expect(en).toContain('Reference: GLABC123');
     expect(en).not.toContain('Seen on');
-    const ar = whatsappMessage({ ...o, own_booking: { kind: 'rule' }, provider_name: 'Aviasales' }, { ...q, locale: 'ar' }, 'GLX');
+    const ar = whatsappMessage({ ...o, own_booking: { kind: 'rule' }, provider_name: 'Example Flights' }, { ...q, locale: 'ar' }, 'GLX');
     expect(ar).toContain('رقم المرجع: GLX');
-    expect(ar).toContain('المصدر: Aviasales');
+    expect(ar).toContain('المصدر: Example Flights');
     expect(ar).toContain('الدرجة: السياحية');
     expect(en).toContain('Cabin: Economy');
   });

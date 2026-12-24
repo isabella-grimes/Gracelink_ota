@@ -1,5 +1,5 @@
 /**
- * The single internal interface every provider implements: built-in adapters (Travelpayouts)
+ * The single internal interface every provider implements: built-in adapters (Duffel, LiteAPI)
  * and admin-created universal connectors alike.
  */
 import type { Category, NormalizedOffer, SearchQuery } from './schema';
@@ -68,11 +68,6 @@ export interface ProviderAdapter {
   readonly rateLimit: { requests: number; perSeconds: number };
   /** whether this provider serves the traveler's market / currency / trip type */
   supports(q: SearchQuery): boolean;
-  /**
-   * A link to the partner's own live results for this search, offered next to the prices found (null = none).
-   * It is an offer without a price: never listed, only opened through buildDeepLink like any other click.
-   */
-  liveLink?(q: SearchQuery): NormalizedOffer | null;
   search(q: SearchQuery, ctx: AdapterContext): Promise<RawResult>;
   normalize(raw: RawResult, q: SearchQuery): NormalizeResult;
   buildDeepLink(offer: NormalizedOffer, click: ClickContext, ctx: AdapterContext): Promise<string>;

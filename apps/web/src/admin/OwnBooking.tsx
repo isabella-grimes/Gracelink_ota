@@ -200,7 +200,7 @@ export default function OwnBooking({ user, tab }: { user: User; tab?: string }) 
       )}
       {current === 'rules' && s && (
         <div class="card stack">
-          <p class="muted small">Partner results (for example from Aviasales) that match an active rule keep their "Book on [partner]" button and get a second button, "Or book with our team on WhatsApp". All three lists must match; an empty list matches anything. A rule with all three lists empty matches every flight.</p>
+          <p class="muted small">Partner results that match an active rule keep their "Book on [partner]" button and get a second button, "Or book with our team on WhatsApp". All three lists must match; an empty list matches anything. A rule with all three lists empty matches every flight.</p>
           <ListEditor fields={RULE_FIELDS} value={s.rules} onChange={(v) => setup.change({ ...s, rules: v })} blank={blankRule}
             label={(r) => `${r.airlines.join(', ') || 'Any airline'} · ${r.origins.join(', ') || 'anywhere'} → ${r.destinations.join(', ') || 'anywhere'}${r.note ? ` · ${r.note}` : ''}`} />
           <ErrorBox error={setup.a.error} />

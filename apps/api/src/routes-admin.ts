@@ -5,12 +5,12 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { z } from 'zod';
 import {
   blankDefinition, isBookingSupplier, maskText, CATEGORIES, NORMALIZED_FIELDS, TRANSFORMS, REQUEST_VARS, GenericConnector, sampleQuery,
-  OwnBookingSchema, OwnFaresSchema, OWN_PROVIDER_ID, OWN_PROVIDER_NAME, VisaSetupSchema, VisaCheckSchema, tamreerUrls,
+  OwnBookingSchema, OwnFaresSchema, PartnerWidgetsSchema, OWN_PROVIDER_ID, OWN_PROVIDER_NAME, VisaSetupSchema, VisaCheckSchema, tamreerUrls,
   type ParsedResponse, type SearchQuery,
 } from '@gracelink/core';
 import type { AppContext } from './platform';
 import {
-  audit, buildAdapter, BuiltinDuffelSchema, BuiltinTravelpayoutsSchema, builtinCategory, BUILTIN_INFO, BUILTINS, CONTENT_KEYS, createConnector, definitionSecrets, getAllContent, getConnector, getContent,
+  audit, buildAdapter, BuiltinDuffelSchema, builtinCategory, BUILTIN_INFO, BUILTINS, CONTENT_KEYS, createConnector, definitionSecrets, getAllContent, getConnector, getContent,
   getPrivateSetting, getSettings, listConnectors, listSecretHints, loadSecrets, now, saveSettings, setContent, setPrivateSetting,
   setSecret, SettingsSchema, updateConnectorDefinition, validateConnectorInput, type ConnectorRow, type ContentKey,
 } from './repo';
@@ -177,7 +177,6 @@ adminRoutes.get('/meta', (c) => c.json({
   deeplinkVariables: ['deeplink', 'provider_offer_id', 'sub_id', 'click_id', 'marker', 'affiliate_id', 'price', 'currency', 'airline', 'flight_number', 'depart_at', 'hotel_name', 'title', 'origin', 'destination', 'depart_date', 'return_date', 'adults', 'locale'],
   blank: blankDefinition('flights'),
   blankHotels: blankDefinition('hotels'),
-  travelpayoutsDefaults: BuiltinTravelpayoutsSchema.parse({}),
   duffelDefaults: BuiltinDuffelSchema.parse({}),
 }));
 
@@ -226,7 +225,7 @@ adminRoutes.post('/connectors', role('manager'), async (c) => {
   if (!p.success) return c.json({ error: 'Invalid input', issues: issues(p.error) }, 400);
   const v = validateConnectorInput(p.data.kind, p.data.builtin ?? null, p.data.definition, allowPrivate(app));
   if (!v.ok) return c.json({ error: 'Connector definition is invalid', issues: v.errors }, 400);
-  const id = shortId(p.data.kind === 'builtin' ? BUILTIN_INFO[p.data.builtin ?? 'travelpayouts'].prefix : 'cn');
+  const id = shortId(p.data.kind === 'builtin' ? BUILTIN_INFO[p.data.builtin!].prefix : 'cn');
   const row = await createConnector(app.db, { id, kind: p.data.kind, builtin: p.data.builtin ?? null, definition: v.definition, userId: c.get('user').id, note: p.data.note });
   await audit(app.db, c.get('user'), 'connector.created', 'connector', id, { name: row.name, kind: row.kind }, null);
   return c.json({ connector: publicConnector(row, []) }, 201);
@@ -345,7 +344,7 @@ adminRoutes.post('/connectors/import', role('manager'), async (c) => {
   if (!p.success) return c.json({ error: 'Not a GraceLink connector export file', issues: issues(p.error) }, 400);
   const v = validateConnectorInput(p.data.kind, p.data.builtin ?? null, p.data.definition, allowPrivate(app));
   if (!v.ok) return c.json({ error: 'Imported definition is invalid', issues: v.errors }, 400);
-  const id = shortId(p.data.kind === 'builtin' ? BUILTIN_INFO[p.data.builtin ?? 'travelpayouts'].prefix : 'cn');
+  const id = shortId(p.data.kind === 'builtin' ? BUILTIN_INFO[p.data.builtin!].prefix : 'cn');
   const row = await createConnector(app.db, { id, kind: p.data.kind, builtin: p.data.builtin ?? null, definition: v.definition, userId: c.get('user').id, note: 'imported' });
   await audit(app.db, c.get('user'), 'connector.imported', 'connector', id, { name: row.name }, null);
   return c.json({ connector: publicConnector(row, []) }, 201);
@@ -476,7 +475,7 @@ adminRoutes.get('/analytics', async (c) => {
     app.db.first<{ n: number }>('SELECT COUNT(*) AS n FROM visa_requests WHERE created_at BETWEEN ? AND ?', from, to),
     app.db.first<{ n: number }>('SELECT COUNT(*) AS n FROM visa_checks WHERE http_status IS NOT NULL AND created_at BETWEEN ? AND ?', from, to),
   ]);
-  const names: Record<string, string> = { [OWN_PROVIDER_ID]: `${OWN_PROVIDER_NAME} (own fares)`, ...Object.fromEntries((await listConnectors(app.db)).map((r) => [r.id, r.name])) };
+  const names: Record<string, string> = { [OWN_PROVIDER_ID]: `${OWN_PROVIDER_NAME} (own fares)`, ...Object.fromEntries((await app.db.all<{ id: string; name: string }>('SELECT id,name FROM connectors')).map((r) => [r.id, r.name])) };
   const ids = new Set([...byConnector.map((x) => x.connector_id), ...convByConnector.map((x) => x.connector_id), ...perf.map((x) => x.connector_id), ...waByConnector.map((x) => x.connector_id)]);
   const connectors = [...ids].map((id) => {
     const k = byConnector.find((x) => x.connector_id === id)?.clicks ?? 0;
@@ -670,11 +669,7 @@ adminRoutes.get('/audit', role('manager'), async (c) => {
 
 const ContentValidators: Partial<Record<ContentKey, z.ZodTypeAny>> = {
   popular_routes: z.array(z.object({ origin: z.string().regex(/^[A-Z]{3}$/), destination: z.string().regex(/^[A-Z]{3}$/) })).max(60),
-  widgets: z.array(z.object({
-    id: z.string().max(40), placement: z.enum(['home', 'results', 'route']), title: z.string().max(100).optional(), active: z.boolean().default(true),
-    // only script URLs from Travelpayouts widget hosts are rendered by the site
-    scriptUrl: z.string().url().refine((u) => /^https:\/\/(tp\.media|tpwgt\.com|tpembd\.com|tpemd\.com|www\.travelpayouts\.com)\//.test(u), 'Widget script must be a Travelpayouts widget URL (tp.media, tpwgt.com, tpembd.com, tpemd.com)'),
-  })).max(20),
+  widgets: PartnerWidgetsSchema,
 };
 
 const localized = z.object({ en: z.string().max(2000).default(''), ar: z.string().max(2000).default('') });

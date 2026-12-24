@@ -117,7 +117,7 @@ input:disabled, select:disabled, textarea:disabled { background: #f3f4f7; color:
 .filters-row { display: flex; gap: .8rem; flex-wrap: wrap; align-items: flex-end; margin-bottom: .8rem; }
 .filters-row label { display: flex; flex-direction: column; font-size: .8rem; font-weight: 600; gap: .2rem; }
 .filters-row input, .filters-row select { width: auto; }
-.req { color: var(--bad); }
+.req, .error-text { color: var(--bad); }
 
 .b { display: inline-flex; align-items: center; gap: .35rem; border: 1px solid var(--line-strong); background: #fff; color: var(--ink); border-radius: 8px; padding: .45rem .85rem; cursor: pointer; font: inherit; font-weight: 600; text-decoration: none; white-space: nowrap; min-height: 34px; }
 .b:hover:not(:disabled) { border-color: var(--accent); }

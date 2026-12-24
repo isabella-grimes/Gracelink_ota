@@ -151,7 +151,7 @@ async function runOwnFares(adapter: OwnFaresAdapter, q: SearchQuery): Promise<Pr
   return { status: { provider_id: adapter.id, provider_name: adapter.name, status: 'ok', ms: Date.now() - started, count: n.offers.length }, offers: n.offers, exchanges: [] };
 }
 
-interface Merged { offers: NormalizedOffer[]; all: NormalizedOffer[]; providers: ProviderStatus[]; /** partners' own live results for this search */ links: NormalizedOffer[] }
+interface Merged { offers: NormalizedOffer[]; all: NormalizedOffer[]; providers: ProviderStatus[] }
 interface SearchSetup { settings: Settings; own: OwnSetup; sell: SellSetup; /** GraceLink's own Stripe account is ready */ ownPayments: boolean }
 
 /** `onPartial` is called with what is there so far each time a provider answers while others are still busy. */
@@ -159,11 +159,8 @@ async function searchOnce(app: AppContext, q: SearchQuery, searchId: string, { s
   const adapters = await enabledAdapters(app, q.category);
   const providers: ProviderStatus[] = [];
   const runs: Promise<ProviderRun>[] = [];
-  const links: NormalizedOffer[] = [];
   for (const { row, adapter } of adapters) {
     if (!adapter.supports(q)) { providers.push({ provider_id: adapter.id, provider_name: adapter.name, status: 'skipped', ms: 0, count: 0, error: 'Does not serve this search/market' }); continue; }
-    const link = adapter.liveLink?.(q);
-    if (link) links.push(link);
     runs.push(runProvider(app, row, adapter, q, settings));
   }
   const ownAdapter = own.cfg.enabled && q.category === 'flights' && own.fares.some((f) => f.active) ? new OwnFaresAdapter(own.fares) : null;
@@ -171,7 +168,7 @@ async function searchOnce(app: AppContext, q: SearchQuery, searchId: string, { s
   const priority = Object.fromEntries([...adapters.map(({ adapter }) => [adapter.id, adapter.priority]), ...(ownAdapter ? [[ownAdapter.id, ownAdapter.priority]] : [])]);
   const merge = (rs: ProviderRun[]): Merged => ({
     offers: mergeOffers(rs.map((r) => r.offers), { displayCurrency: q.currency, rates: settings.rates, priority, ordering: settings.providerOrdering }).slice(0, settings.maxResults),
-    all: [...rs.flatMap((r) => r.offers), ...links], providers: [...providers, ...rs.map((r) => r.status)], links,
+    all: rs.flatMap((r) => r.offers), providers: [...providers, ...rs.map((r) => r.status)],
   });
   const done: ProviderRun[] = [];
   const settled = await Promise.all(runs.map(async (run) => {
@@ -242,7 +239,7 @@ export async function runSearch(app: AppContext, q: SearchQuery, onPartial?: (r:
       all = legs.flatMap((l) => l.r.all);
       resp = { search_id: searchId, query: q, offers: legs.flatMap((l) => l.r.offers), legs: legs.map((l) => ({ leg: l.leg, offers: l.r.offers })), providers: [...providers.values()], currency: q.currency, cached: false };
     } else {
-      const respOf = (m: Merged): SearchResponse => ({ search_id: searchId, query: q, offers: m.offers, providers: m.providers, currency: q.currency, cached: false, ...(m.links.length ? { live_links: m.links.map((l) => ({ provider_id: l.provider_id, provider_name: l.provider_name, offer_id: l.id })) } : {}) });
+      const respOf = (m: Merged): SearchResponse => ({ search_id: searchId, query: q, offers: m.offers, providers: m.providers, currency: q.currency, cached: false });
       // early results are stored before they are shown, so their buttons work at once; one at a time, newest last
       let early: Promise<void> = Promise.resolve();
       const r = await searchOnce(app, q, searchId, setup, onPartial && ((m) => {

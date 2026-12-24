@@ -1,7 +1,7 @@
-/** Public API: search, autocomplete, calendar, content, click redirect, postbacks. */
+/** Public API: search, autocomplete, content, click redirect, postbacks. */
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
-import { CATEGORIES, GlobalVisaRequestSchema, PRIVATE_CONTENT_KEYS, PURPOSE_NAMES, ServiceRequestSchema, TravelpayoutsAdapter, countryName, globalVisaMessage, offeredTo, publicGeneralServices, publicGlobalVisa, serviceMessage, type VisaSetup, leadDetails, leadReference, maskIqama, publicTamreerResult, publicVisaInfo, VisaCheckSchema, VisaRequestSchema, VisaSetupSchema, visaMessage, whatsappMessage, whatsappUrl, type SearchQuery } from '@gracelink/core';
+import { CATEGORIES, GlobalVisaRequestSchema, PRIVATE_CONTENT_KEYS, PURPOSE_NAMES, ServiceRequestSchema, countryName, globalVisaMessage, offeredTo, publicGeneralServices, publicGlobalVisa, serviceMessage, type VisaSetup, leadDetails, leadReference, maskIqama, publicTamreerResult, publicVisaInfo, VisaCheckSchema, VisaRequestSchema, VisaSetupSchema, visaMessage, whatsappMessage, whatsappUrl, type SearchQuery } from '@gracelink/core';
 import type { AppContext } from './platform';
 import { buildAdapter, getAllContent, getContent, getConnector, getSettings, listConnectors, loadSecrets, now, postbackConfig } from './repo';
 import { loadOwnBooking, loadStoredOffer, makeContext, rateLimitAllow, routeOf, runSearch, writeProviderLogs } from './search';
@@ -263,7 +263,7 @@ publicRoutes.get('/categories', async (c) => {
   return c.json({ categories: CATEGORIES.filter((x) => cats.includes(x)), currencies: s.currencies, defaultCurrency: s.defaultCurrency, defaultOrigin: s.defaultOrigin });
 });
 
-/** Airport / city autocomplete (Travelpayouts places API, no token needed) with a local fallback. */
+/** Airport / city autocomplete: names from an open online list (English and Arabic, no account), with a local fallback. */
 publicRoutes.get('/places', async (c) => {
   const app = c.get('app');
   if (!(await limitPublic(app, c, 'places', 120))) return c.json({ error: 'Too many requests' }, 429);
@@ -294,83 +294,6 @@ publicRoutes.get('/places', async (c) => {
     app.defer(app.cache.put(key, JSON.stringify(places), 86400));
   }
   return c.json({ places });
-});
-
-async function travelpayoutsAdapter(app: AppContext) {
-  const row = (await listConnectors(app.db)).find((r) => r.enabled && r.kind === 'builtin' && r.builtin === 'travelpayouts');
-  if (!row) return null;
-  const adapter = buildAdapter(row) as TravelpayoutsAdapter;
-  return { row, adapter, ctx: makeContext(app, adapter, await loadSecrets(app, row.id)) };
-}
-
-/** Price calendar (cheapest cached price per day) for flexible dates. */
-publicRoutes.get('/calendar', async (c) => {
-  const app = c.get('app');
-  if (!(await limitPublic(app, c, 'calendar', 60))) return c.json({ error: 'Too many requests' }, 429);
-  const p = z.object({ origin: iata, destination: iata, month: z.string().regex(/^\d{4}-\d{2}$/), currency: z.string().regex(/^[A-Z]{3}$/).default('GBP') }).safeParse(c.req.query());
-  if (!p.success) return c.json({ error: 'origin, destination (IATA) and month (YYYY-MM) are required' }, 400);
-  const { origin, destination, month, currency } = p.data;
-  const key = `cal:${origin}:${destination}:${month}:${currency}`;
-  const cached = await app.cache.get(key);
-  if (cached) return c.json(JSON.parse(cached));
-  const tp = await travelpayoutsAdapter(app);
-  if (!tp) return c.json({ days: {}, currency, source: null });
-  try {
-    const days = await tp.adapter.calendar(tp.ctx, origin, destination, month, currency);
-    const body = { days, currency, source: tp.adapter.name };
-    app.defer(app.cache.put(key, JSON.stringify(body), 3 * 3600));
-    return c.json(body);
-  } catch (e) {
-    app.defer(writeProviderLogs(app, null, tp.ctx.exchanges.map((x) => ({ ...x, connector_id: tp.row.id }))));
-    return c.json({ days: {}, currency, source: tp.adapter.name, error: 'Calendar unavailable' });
-  }
-});
-
-/** Popular destinations from an origin with cached "from" prices. */
-publicRoutes.get('/popular', async (c) => {
-  const app = c.get('app');
-  const p = z.object({ origin: iata, currency: z.string().regex(/^[A-Z]{3}$/).default('GBP') }).safeParse(c.req.query());
-  if (!p.success) return c.json({ error: 'origin (IATA) is required' }, 400);
-  const key = `pop:${p.data.origin}:${p.data.currency}`;
-  const cached = await app.cache.get(key);
-  if (cached) { c.header('cache-control', 'public, max-age=1800'); return c.json(JSON.parse(cached)); }
-  const tp = await travelpayoutsAdapter(app);
-  if (!tp) return c.json({ directions: [] });
-  try {
-    const directions = (await tp.adapter.popularDirections(tp.ctx, p.data.origin, p.data.currency)).slice(0, 24);
-    const body = { directions, currency: p.data.currency };
-    app.defer(app.cache.put(key, JSON.stringify(body), 6 * 3600));
-    return c.json(body);
-  } catch {
-    return c.json({ directions: [] });
-  }
-});
-
-/** Cheapest cached fares for a route (SEO landing pages, pre-rendered at build time). */
-publicRoutes.get('/route/:origin/:destination', async (c) => {
-  const app = c.get('app');
-  const o = iata.safeParse(c.req.param('origin'));
-  const d = iata.safeParse(c.req.param('destination'));
-  if (!o.success || !d.success) return c.json({ error: 'Invalid route' }, 400);
-  const currency = /^[A-Z]{3}$/.test(c.req.query('currency') || '') ? c.req.query('currency')! : 'GBP';
-  const key = `route:${o.data}:${d.data}:${currency}`;
-  const cached = await app.cache.get(key);
-  if (cached) return c.json(JSON.parse(cached));
-  const tp = await travelpayoutsAdapter(app);
-  if (!tp) return c.json({ months: [], currency });
-  const months: { month: string; price: number | null }[] = [];
-  for (let i = 0; i < 3; i++) {
-    const dt = new Date(); dt.setUTCDate(1); dt.setUTCMonth(dt.getUTCMonth() + i);
-    const m = dt.toISOString().slice(0, 7);
-    try {
-      const days = await tp.adapter.calendar(tp.ctx, o.data, d.data, m, currency);
-      const prices = Object.values(days).map((x) => x.price);
-      months.push({ month: m, price: prices.length ? Math.min(...prices) : null });
-    } catch { months.push({ month: m, price: null }); }
-  }
-  const body = { months, currency };
-  app.defer(app.cache.put(key, JSON.stringify(body), 6 * 3600));
-  return c.json(body);
 });
 
 /** Public CMS content (banners, deals, routes, contacts, translations, widgets, seo). */
@@ -449,7 +372,7 @@ publicRoutes.get('/go/:searchId/:offerId', async (c) => {
   const o = stored.offer;
   const q = stored.query;
   await app.db.run('INSERT INTO clicks(id,sub_id,search_id,connector_id,offer_id,category,route,price,currency,display_price,display_currency,target_host,status,ip_hash,user_agent,country,locale,created_at,ip,region,city) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-    clickId, subId, searchId, row.id, offerId, o.category, q.category === 'flights' ? `${q.origin}-${q.destination}` : (q.destination || q.location || null), o.price || null, o.currency, o.display_price ?? null, o.display_currency ?? null,
+    clickId, subId, searchId, row.id, offerId, o.category, q.category === 'flights' ? `${q.origin}-${q.destination}` : (q.destination || q.location || null), o.price, o.currency, o.display_price ?? null, o.display_currency ?? null,
     new URL(url).hostname, 'redirected', await hashIp(clientIp(c), app.env.IP_HASH_SALT), (c.req.header('user-agent') || '').slice(0, 200), at.country, q.locale, now(), at.ip, at.region, at.city);
   logVisit(app, c, { kind: 'click', path: '/search/', detail: `${row.name}: ${q.category === 'flights' ? `${q.origin}-${q.destination}` : q.location || q.destination || ''}`, locale: q.locale });
   if (ctx.exchanges.length) app.defer(writeProviderLogs(app, searchId, ctx.exchanges.map((x) => ({ ...x, connector_id: row.id }))));

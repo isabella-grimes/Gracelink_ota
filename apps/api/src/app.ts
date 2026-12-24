@@ -10,18 +10,15 @@ import { bookingHousekeeping } from './booking';
 import { syncCrm } from './crm';
 import { pruneVisits } from './visitor';
 import { VisaSetupSchema } from '@gracelink/core';
-import { BuiltinDuffelSchema, BuiltinLiteApiFlightsSchema, BuiltinLiteApiHotelsSchema, BuiltinTravelpayoutsSchema, createConnector, getContent, getSettings, listConnectors, now } from './repo';
+import { BuiltinDuffelSchema, BuiltinLiteApiFlightsSchema, BuiltinLiteApiHotelsSchema, createConnector, getContent, getSettings, listConnectors, now } from './repo';
 
 type HEnv = { Variables: { app: AppContext } };
 
 let seeded = false;
-/** Make sure the built-in Travelpayouts connector exists (disabled until a token + marker are saved). */
+/** Make sure the built-in booking suppliers exist (switched off until their key is saved). */
 export async function ensureSeed(app: AppContext) {
   if (seeded) return;
   const rows = await listConnectors(app.db);
-  if (!rows.some((r) => r.kind === 'builtin' && r.builtin === 'travelpayouts')) {
-    await createConnector(app.db, { id: 'tp_main', kind: 'builtin', builtin: 'travelpayouts', definition: BuiltinTravelpayoutsSchema.parse({}), enabled: false, note: 'seeded built-in adapter' });
-  }
   // Duffel (direct booking): seeded switched off until an access token is saved
   if (!rows.some((r) => r.kind === 'builtin' && r.builtin === 'duffel')) {
     await createConnector(app.db, { id: 'duffel_main', kind: 'builtin', builtin: 'duffel', definition: BuiltinDuffelSchema.parse({}), enabled: false, note: 'seeded built-in adapter' });
