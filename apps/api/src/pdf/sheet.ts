@@ -21,6 +21,8 @@ const LEFT = 45, TOP = 42, BOTTOM = 52;
 
 /** Keeps a value such as a phone number or a date in digits in one left-to-right piece inside Arabic text. */
 export const ltr = (s: string) => `\u2066${s}\u2069`;
+/** The same for a piece of Arabic inside English text. */
+export const rtl = (s: string) => `\u2067${s}\u2069`;
 const ISOLATES = /[\u2066-\u2069]/g;
 
 export type Align = 'start' | 'end' | 'center';
@@ -31,7 +33,7 @@ export interface Column { label: string; /** share of the width */ w: number; al
 interface Face { font: PDFFont; has: Set<number>; width: Map<string, number> }
 interface Run { text: string; face: Face }
 
-export interface SheetOptions { title: string; author: string; rtl?: boolean; landscape?: boolean; /** small text at the bottom of every page */ footer?: string; /** e.g. "Page {n} of {m}" */ pageText?: string }
+export interface SheetOptions { title: string; author: string; rtl?: boolean; landscape?: boolean; /** small text at the bottom of every page */ footer?: string; /** e.g. "Page {n} of {m}" */ pageText?: string; /** a line around the page instead of the footer and page numbers */ framed?: boolean }
 
 export class Sheet {
   readonly width: number;
@@ -270,7 +272,21 @@ export class Sheet {
     this.y += 10;
   }
 
+  /** The page as one picture-like sheet: a thin line all around. */
+  private frame(p: PDFPage) {
+    const m = 27;
+    p.drawRectangle({ x: m, y: m, width: this.width + 2 * (LEFT - m), height: this.height - 2 * m, borderColor: rgb(0, 0, 0), borderWidth: 1 });
+  }
+
+  /** A tick, a cross or a question in a circle, `d` wide. */
+  sign(kind: 'yes' | 'no' | 'unknown', at: number, top: number, d: number, color: Color) {
+    const o = { x: this.left(at, d), y: this.height - top, scale: d / 24, borderColor: color, borderWidth: 2.2, borderLineCap: 1 } as const;
+    this.page.drawSvgPath('M12 2A10 10 0 1 1 12 22A10 10 0 1 1 12 2', o);
+    this.page.drawSvgPath(kind === 'yes' ? 'M8 12.2L11 15.2L16.2 9.4' : kind === 'no' ? 'M8.5 8.5L15.5 15.5M15.5 8.5L8.5 15.5' : 'M7.5 12H16.5', o);
+  }
+
   async save(): Promise<Uint8Array> {
+    if (this.o.framed) { this.pages.forEach((p) => this.frame(p)); return this.doc.save(); }
     this.pages.forEach((p, i) => {
       this.page = p;
       const top = this.height - 36, n = (this.o.pageText ?? 'Page {n} of {m}').replace('{n}', String(i + 1)).replace('{m}', String(this.pages.length));

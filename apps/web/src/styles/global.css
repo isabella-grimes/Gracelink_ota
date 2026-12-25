@@ -567,7 +567,8 @@ section.block { padding-block: clamp(2.5rem, 6vw, 4.5rem); }
 .seg span { display: block; text-align: center; padding: .5rem .6rem; border-radius: 999px; font-weight: 600; font-size: .9rem; color: var(--muted); }
 .seg input:checked + span { background: var(--sel); color: var(--sel-ink); }
 .seg input:focus-visible + span { outline: 3px solid var(--gold); outline-offset: 2px; }
-.vc-result { display: grid; gap: .8rem; }
+.vcheck.has-report { grid-template-columns: minmax(0, 1fr); }
+.vc-result { display: grid; gap: .8rem; min-width: 0; scroll-margin-top: 5.25rem; }
 .vc-verdict { margin: 0; font-weight: 700; font-size: 1.15rem; border-radius: 12px; padding: .8rem 1rem; }
 .vc-verdict.yes { background: var(--yes-bg); color: var(--ok); }
 .vc-verdict.no { background: var(--err-bg); color: var(--err-ink); }

@@ -1,7 +1,8 @@
 /** The PDFs people download: invoice, credit note, booking confirmation (English or Arabic) and the reports in the admin. */
-import { formatMoney, type Account, type BookedTour, type Company, type InvoiceDoc, type NormalizedOffer, type ProfitAndLoss, type TrialBalanceRow } from '@gracelink/core';
+import { formatMoney, type Account, type BookedTour, type Company, type InvoiceDoc, type NormalizedOffer, type ProfitAndLoss, type TrialBalanceRow, type VisaReport } from '@gracelink/core';
 import { FALLBACK_PLACES } from '@gracelink/core/places';
-import { INK, LINE, ltr, MUTED, NAVY, PAPER, Sheet, TONES, type Cell, type Column } from './sheet';
+import type { Color } from 'pdf-lib';
+import { INK, LINE, ltr, MUTED, NAVY, PAPER, rtl, Sheet, TONES, type Cell, type Column } from './sheet';
 
 export type PdfLang = 'en' | 'ar';
 
@@ -329,3 +330,78 @@ export async function journalPdf(rows: JournalRow[], r: Period, company: Company
   return s.save();
 }
 
+// ---------------- visa report (one page, English and Arabic side by side) ----------------
+
+/** The same sheet as the preview on the site (apps/web/src/scripts/visa-report.ts). */
+export async function visaReportPdf(r: VisaReport): Promise<Uint8Array> {
+  const s = await Sheet.create({ title: `${r.title.en} ${r.reference}`, author: 'GraceLink Travel & Tourism', framed: true });
+  const both = (w: { en: string; ar: string }) => (w.en === w.ar ? w.en : `${w.en}  /  ${rtl(w.ar)}`);
+
+  s.logo(42);
+  const top = s.y, half = s.width / 2;
+  let y = top;
+  y += s.put(r.title.en, half, y, half, { size: 14.5, bold: true, color: NAVY, align: 'end' });
+  y += s.put(r.title.ar, half, y, half, { size: 12.5, bold: true, color: NAVY, align: 'end', auto: 'dir' });
+  s.y = Math.max(y, top + 42) + 9;
+  s.rule(s.y, NAVY, 1.4);
+  s.y += 9;
+  s.put(`Reference: ${r.reference}`, 0, s.y, half, { size: 9, color: MUTED });
+  s.put(r.checked.en, half, s.y, half, { size: 9, color: MUTED, align: 'end' });
+  s.y += 13;
+  s.put(rtl(r.checked.ar), 0, s.y, s.width, { size: 9, color: MUTED, align: 'end' });
+  s.y += 18;
+
+  if (r.test) {
+    s.box(0, s.y, s.width, 22, TONES.bad[0]);
+    s.put(both(r.test), 0, s.y + 4, s.width, { size: 10, bold: true, color: TONES.bad[1], align: 'center' });
+    s.y += 28;
+  }
+
+  const tone = TONES[r.permitted === true ? 'ok' : r.permitted === false ? 'bad' : 'warn'];
+  s.box(0, s.y, s.width, 42, tone[0]);
+  s.sign(r.permitted === true ? 'yes' : r.permitted === false ? 'no' : 'unknown', 14, s.y + 11, 20, tone[1]);
+  s.put(r.verdict.en, 42, s.y + 9, half, { size: 16, bold: true, color: tone[1] });
+  s.put(r.verdict.ar, half, s.y + 9, half - 14, { size: 16, bold: true, color: tone[1], align: 'end', auto: 'dir' });
+  s.y += 50;
+
+  // the same words in both languages, side by side
+  const col = half - 10;
+  const pairOf = (w: { en: string; ar: string }, st: { size: number; color: Color; bold?: boolean }, at = 0) =>
+    Math.max(s.put(w.en, at, s.y, col - at, st), s.put(w.ar, half + 10, s.y, col - at, { ...st, align: 'end', auto: 'dir' }));
+  for (const a of r.advice) {
+    const color = TONES[a.tone][1];
+    s.box(0, s.y + 4, 4.5, 4.5, color, undefined, 2.2);
+    s.box(s.width - 4.5, s.y + 4, 4.5, 4.5, color, undefined, 2.2);
+    s.y += pairOf(a.text, { size: 9, color: INK, bold: true }, 11) + 2.5;
+  }
+  if (r.advice.length) s.y += 6;
+
+  // who made it, at the foot of the sheet; the rows share the room that is left
+  const lines = r.offices.map((o) => `${o.name.en}: ${o.phones.join(', ')}`);
+  const foot = s.height - 42 - 18 - lines.length * 12;
+  const small = { size: 8, color: MUTED };
+  const notesH = r.notes.reduce((h, n) => h + 3 + Math.max(s.wrap(n.en, col, small).length, s.wrap(n.ar, col, { ...small, auto: 'dir' }).length) * 8 * 1.42, 0);
+
+  // label, value, the same label in Arabic
+  const side = s.width * 0.27, mid = s.width - 2 * side, size = 9.6;
+  const textH = r.rows.reduce((h, row) => h + s.wrap(both(row.value), mid - 12, { size, bold: true, auto: 'dir' }).length * size * 1.42, 0);
+  const pad = Math.max(1.2, Math.min(4.6, (foot - s.y - notesH - 18 - textH) / (2 * r.rows.length)));
+  r.rows.forEach((row, i) => {
+    const h = s.wrap(both(row.value), mid - 12, { size, bold: true, auto: 'dir' }).length * size * 1.42 + 2 * pad;
+    if (i % 2 === 0) s.box(0, s.y, s.width, h, PAPER, undefined, 3);
+    s.put(row.label.en, 8, s.y + pad, side - 8, { size, color: MUTED });
+    s.put(both(row.value), side + 6, s.y + pad, mid - 12, { size, bold: true, align: 'center', auto: 'dir' });
+    s.put(row.label.ar, s.width - side, s.y + pad, side - 8, { size, color: MUTED, align: 'end', auto: 'dir' });
+    s.y += h;
+  });
+  s.y += 10;
+  for (const n of r.notes) s.y += pairOf(n, small) + 3;
+
+  s.y = Math.max(s.y + 4, foot);
+  s.rule(s.y, LINE, 0.8);
+  s.y += 7;
+  s.put('GraceLink Travel & Tourism', 0, s.y, half, { size: 9, bold: true, color: NAVY });
+  s.put(r.website, half, s.y, half, { size: 9, bold: true, color: NAVY, align: 'end' });
+  lines.forEach((l, i) => s.put(l, 0, s.y + 13 + i * 12, s.width, { size: 8.6, color: INK }));
+  return s.save();
+}

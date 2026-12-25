@@ -35,6 +35,8 @@ export const TamreerSettingsSchema = z.object({
   testSignIn: z.enum(['production', 'test']).default('production'),
   /** let site visitors run checks themselves on the visa page; each check is billed by Tamreer */
   publicCheck: z.boolean().default(false),
+  /** a visitor's result shows every detail of the visa and comes with a PDF report; off: only the decision, status, type and dates */
+  publicReport: z.boolean().default(true),
   /** all checks (site + staff) per UTC day; protects the prepaid balance */
   dailyLimit: z.number().int().min(1).max(100_000).default(200),
   /** checks one visitor may run per hour on the site */
@@ -156,8 +158,11 @@ export interface TamreerResult {
   returnBeforeHijri?: number | null;
   insideKingdom?: boolean | null;
   issueDate?: string | null;
+  issueDateHijri?: number | null;
   birthDate?: string | null;
+  birthDateHijri?: number | null;
   iqamaExpiry?: string | null;
+  iqamaExpiryHijri?: number | null;
   premium?: boolean | null;
   // visit
   entries?: { en: string; ar: string; code: string } | null;
@@ -182,14 +187,14 @@ export function normalizeTamreer(kind: 'er' | 'visit', json: any): TamreerResult
   };
   if (!d) return base;
   if (kind === 'er') {
-    return { ...base, iqamaNumber: str(d.iqamaNumber), durationDays: num(d.duration), returnBefore: str(d.returnBeforeGre), returnBeforeHijri: num(d.returnBeforeHij), insideKingdom: typeof d.insideKingdom === 'boolean' ? d.insideKingdom : null, issueDate: str(d.issueDateGre), birthDate: str(d.birthDateGre), iqamaExpiry: str(d.iqamaExpiryGre), premium: typeof d.premium === 'boolean' ? d.premium : null };
+    return { ...base, iqamaNumber: str(d.iqamaNumber), durationDays: num(d.duration), returnBefore: str(d.returnBeforeGre), returnBeforeHijri: num(d.returnBeforeHij), insideKingdom: typeof d.insideKingdom === 'boolean' ? d.insideKingdom : null, issueDate: str(d.issueDateGre), issueDateHijri: num(d.issueDateHij), birthDate: str(d.birthDateGre), birthDateHijri: num(d.birthDateHij), iqamaExpiry: str(d.iqamaExpiryGre), iqamaExpiryHijri: num(d.iqamaExpiryHij), premium: typeof d.premium === 'boolean' ? d.premium : null };
   }
   return { ...base, entries: d.numberOfEntries ? lbl(d.numberOfEntries) : null, issueDate: str(d.visaIssueDateG), expiryDate: str(d.visaExpiryDateG), birthDate: str(d.birthDateG), durationDays: num(d.visaDurationInDays), residentDaysUsed: num(d.residentDaysUsed), remainingDays: num(d.visaRemainingDuration) };
 }
 
 /**
- * What a site visitor sees: the decision, the visa's status, type and dates. No name, passport,
- * birth date, iqama number or iqama expiry, so a number found elsewhere reveals little.
+ * What a site visitor sees when the full report is switched off (publicReport): the decision, the visa's status,
+ * type and dates. No name, passport, birth date, iqama number or iqama expiry.
  */
 export function publicTamreerResult(r: TamreerResult) {
   return {

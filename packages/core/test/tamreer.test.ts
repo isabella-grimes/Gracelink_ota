@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { reportHelpMessage, visaReport, hijriDate } from '../src/visa-report';
 import { ErCheckSchema, normalizeTamreer, parseTamreerToken, publicTamreerResult, tamreerBody, tamreerError, tamreerUrls, VisitCheckSchema } from '../src/tamreer';
 
 describe('Tamreer helpers (integration guide v1.2)', () => {
@@ -54,5 +55,70 @@ describe('Tamreer helpers (integration guide v1.2)', () => {
     const pub = JSON.stringify(publicTamreerResult(r));
     for (const s of ['AHMED', 'AA1234567', '1999-01-01', '2000000000', '2026-12-30']) expect(pub).not.toContain(s);
     expect(normalizeTamreer('visit', { success: false, message: 'Not found', permittedToEnter: false, data: null })).toMatchObject({ found: false, message: 'Not found', status: null });
+  });
+
+  it('puts the check of a resident into a report: every detail, in order, in both languages', () => {
+    const data = { iqamaNumber: '2000000001', visaNumber: '10002', fullName: 'AHMED OMAR', status: { ar: 'سارية', en: 'Active', code: '2' }, passportNumber: 'AA1234561', type: null, duration: 1, returnBeforeGre: '2030-07-21', returnBeforeHij: 14520301, insideKingdom: false, issueDateGre: '2030-01-22', issueDateHij: 14510917, birthDateGre: '1999-01-02', birthDateHij: 14190914, iqamaExpiryGre: '2030-12-28', iqamaExpiryHij: null, premium: true };
+    const r = visaReport(normalizeTamreer('er', { success: true, message: null, permittedToEnter: true, data }), { reference: 'VC1', at: Date.UTC(2026, 11, 25, 21, 30), test: false, offices: [{ name: { en: 'UK', ar: 'بريطانيا' }, phones: ['+44 1'] }, { name: { en: 'Empty', ar: '' }, phones: [] }], website: 'https://gracelinktravel.com/' });
+    expect(r).toMatchObject({ kind: 'er', reference: 'VC1', permitted: true, verdict: { en: 'Permitted to Enter' }, test: null, website: 'gracelinktravel.com' });
+    expect(r.rows.map((x) => `${x.label.en}: ${x.value.en}`)).toEqual(['Iqama Number: 2000000001', 'Visa Number: 10002', 'Full Name: AHMED OMAR', 'Passport Number: AA1234561', 'Duration: 1 day', 'Return Before Gre: 2030-07-21', 'Return Before Hij: 1452-03-01', 'Inside Kingdom: No', 'Issue Date Gre: 2030-01-22', 'Issue Date Hij: 1451-09-17', 'Birth Date Gre: 1999-01-02', 'Birth Date Hij: 1419-09-14', 'Iqama Expiry Gre: 2030-12-28', 'Iqama Expiry Hij: –', 'Premium: Yes', 'Visa Status: Active']);
+    expect(r.rows.every((x) => x.label.ar && x.value.ar)).toBe(true);
+    expect(r.checked.en).toContain('26 December 2026'); // half past midnight in Riyadh
+    expect(r.checked.en).toContain('00:30');
+    expect(r.offices).toHaveLength(1);
+  });
+
+  it('reports a visit visa, a refusal, a missing decision and test data for what they are', () => {
+    const visit = (permittedToEnter: unknown) => visaReport(normalizeTamreer('visit', { success: true, permittedToEnter, data: { visaNumber: '20002', fullName: 'Mohammed Ali', birthDateG: '1980-01-01', visaDurationInDays: 90, visaRemainingDuration: 0 } }), { reference: 'VC2', at: 0, test: true });
+    expect(visit(false)).toMatchObject({ kind: 'visit', permitted: false, verdict: { en: 'Not Permitted to Enter' }, title: { en: 'Visit Visa Report' }, test: { en: 'TEST DATA: not a real visa' } });
+    expect(visit(undefined)).toMatchObject({ permitted: null, verdict: { en: 'Entry permission not stated' } });
+    expect(visit(true).rows.find((x) => x.key === 'remaining')!.value.en).toBe('0 days');
+  });
+
+  it('shows a Hijri number as a date only when it is one', () => {
+    expect([14470115, 14470131, 1447, null].map(hijriDate)).toEqual(['1447-01-15', '14470131', '1447', null]);
+  });
+
+  describe('what the details mean', () => {
+    const at = Date.UTC(2026, 11, 25, 22); // 26 December in Riyadh
+    const er = (code: string, o: object = {}, permitted: boolean | undefined = code === '2') => visaReport(normalizeTamreer('er', { success: true, permittedToEnter: permitted, data: { status: { en: ['Used', 'Expired', 'Active', 'Canceled'][Number(code)], ar: 'x', code }, returnBeforeGre: '2027-03-31', iqamaExpiryGre: '2027-12-31', premium: false, ...o } }), { reference: 'VC1', at, test: false }).advice;
+    const said = (a: ReturnType<typeof er>) => a.map((x) => `${x.tone}: ${x.text.en}`);
+
+    it('counts the days in Riyadh time and warns when they run out', () => {
+      expect(said(er('2'))).toEqual(['ok: This visa is active.', 'ok: 95 days left until the return-before date (2027-03-31).']);
+      expect(er('2')[1].text.ar).toBe('باقي 95 يوماً على تاريخ العودة (\u20662027-03-31\u2069).');
+      expect(said(er('2', { returnBeforeGre: '2026-12-27' }))[1]).toBe('warn: 1 day left until the return-before date (2026-12-27).');
+      expect(said(er('2', { returnBeforeGre: '2026-12-26' }))[1]).toBe('warn: The return-before date is today.');
+      expect(said(er('1', { returnBeforeGre: '2026-12-14' }))).toEqual(['bad: This visa has expired. Ask the employer or sponsor, or our team, what can be done.', 'bad: The return-before date was 12 days ago (2026-12-14).']);
+      expect(said(er('0'))).toEqual(['warn: This visa has already been used. A new one may be needed for another trip.']); // no countdown for a used visa
+    });
+
+    it('warns about an iqama that ends before the return', () => {
+      expect(said(er('2', { iqamaExpiryGre: '2027-02-01' }))[2]).toBe('warn: The iqama ends on 2027-02-01, before the return-before date. Ask the employer or sponsor to renew it in time.');
+      expect(said(er('2', { iqamaExpiryGre: '2027-02-01', premium: true }))[2]).toContain('Renew it in time.');
+      expect(said(er('3', { iqamaExpiryGre: '2026-11-01' }))).toEqual(['bad: This visa was cancelled and cannot be used.', 'bad: The iqama expired on 2026-11-01. Ask the employer or sponsor to renew it.']);
+    });
+
+    it('never contradicts what Tamreer decided', () => {
+      expect(said(er('2', {}, false))[0]).toBe('bad: This visa is active, but entry is not permitted. Ask our team before you book or travel.');
+      expect(said(visaReport(normalizeTamreer('er', { success: true, data: { status: { en: 'Active', ar: 'x', code: '2' } } }), { reference: 'VC1', at, test: false }).advice)).toEqual(['bad: This visa is active, but entry is not confirmed. Ask our team before you book or travel.']);
+      const odd = said(er('1', { returnBeforeGre: '2026-12-14', iqamaExpiryGre: '2026-11-01' }, true));
+      expect(odd[0]).toContain('"Expired", but Tamreer permits entry');
+      expect(odd.every((x) => x.startsWith('warn: '))).toBe(true);
+    });
+
+    it('explains visit visas and stays silent about codes it does not know', () => {
+      const visit = (code: string, visaExpiryDateG = '2027-01-05') => said(visaReport(normalizeTamreer('visit', { success: true, permittedToEnter: code === '2', data: { visaStatus: { en: 'S', ar: 'x', code }, visaExpiryDateG } }), { reference: 'VC1', at, test: false }).advice);
+      expect(visit('2')).toEqual(['ok: This visa has been issued.', 'warn: 10 days left until the visa expires (2027-01-05).']);
+      expect(visit('4')).toEqual(['bad: This visa was rejected and cannot be used.']);
+      expect(visit('9')).toEqual([]);
+      expect(visit('2', 'soon')).toEqual(['ok: This visa has been issued.']);
+    });
+
+    it('asks for help with the reference and the decision only', () => {
+      const r = visaReport(normalizeTamreer('er', { success: true, permittedToEnter: false, data: { fullName: 'AHMED OMAR', passportNumber: 'AA1234567', iqamaNumber: '2000000000' } }), { reference: 'VC1', at, test: false });
+      expect(reportHelpMessage(r, 'en')).toBe('Hello GraceLink Travel, I need help with my visa check.\nResult: Not Permitted to Enter\nReference: VC1');
+      expect(reportHelpMessage(r, 'ar')).toContain('VC1');
+    });
   });
 });

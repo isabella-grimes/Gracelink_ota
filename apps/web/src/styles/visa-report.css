@@ -1,0 +1,82 @@
+/* The result of a visa check with its report (scripts/visa-report.ts), on the visa page and in the admin panel. */
+.vr { display: grid; gap: 1.25rem; min-width: 0; }
+.vr:focus { outline: 0; }
+.vr-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1rem; }
+.vr-title { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; }
+.vr-title h2 { margin: 0; font-size: 1.25rem; font-weight: 600; }
+.vr-badge { display: inline-flex; align-items: center; gap: .4rem; border-radius: 999px; padding: .3rem .8rem; font-size: .82rem; font-weight: 700; border: 1px solid; }
+.vr-badge svg { width: 1rem; height: 1rem; flex: none; }
+.vr .yes { color: var(--ok); background: var(--yes-bg, var(--ok-bg)); border-color: color-mix(in srgb, var(--ok) 35%, transparent); }
+.vr .no { color: var(--err-ink, var(--bad)); background: var(--err-bg, var(--bad-bg)); border-color: color-mix(in srgb, var(--err-ink, var(--bad)) 35%, transparent); }
+.vr .unknown { color: var(--warn); background: var(--warn-bg); border-color: color-mix(in srgb, var(--warn) 35%, transparent); }
+.vr-btns { display: flex; flex-wrap: wrap; gap: .5rem; }
+.vr-btns button { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 2.75rem; padding: .5rem 1rem; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); font: inherit; font-size: .9rem; font-weight: 600; cursor: pointer; }
+.vr-btns button:hover { border-color: currentColor; }
+.vr-btns button:disabled { opacity: .55; cursor: default; }
+.vr-btns svg { width: 1.05rem; height: 1.05rem; flex: none; }
+.vr-test, .vr-error { margin: 0; border-radius: 10px; padding: .6rem .9rem; font-weight: 600; font-size: .9rem; }
+.advice { list-style: none; margin: 0; padding: 0; }
+.advice li { position: relative; }
+.advice .nb { white-space: nowrap; }
+.advice li::before { content: ""; position: absolute; inset-inline-start: 0; top: .5em; width: .5em; height: .5em; border-radius: 50%; background: currentColor; }
+.vr > .advice { display: grid; gap: .45rem; font-size: .95rem; font-weight: 600; }
+.vr > .advice li { padding-inline-start: 1.1rem; }
+.vr > .advice li::before { background: var(--dot); }
+.advice .ok { --dot: var(--ok, #0f6b4a); } .advice .warn { --dot: var(--warn, #b26a00); } .advice .bad { --dot: var(--err-ink, var(--bad, #a11d12)); }
+.vr .vr-rows { display: grid; grid-template-columns: minmax(0, 1fr); gap: .7rem 1.5rem; margin: 0; font-size: .92rem; }
+.vr .vr-rows div { min-width: 0; overflow-wrap: anywhere; }
+.vr .vr-rows dt { display: inline; font-size: inherit; font-weight: 700; color: var(--ink); text-transform: none; letter-spacing: normal; }
+.vr .vr-rows dt::after { content: ":"; }
+.vr .vr-rows dd { display: inline; margin: 0; font-weight: 400; }
+.vr-doc { display: grid; gap: .6rem; min-width: 0; }
+.vr-doc h3 { display: block; margin: 0; font-size: .95rem; font-weight: 600; }
+@media (min-width: 640px) { .vr .vr-rows { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 480px) { .vr-btns { width: 100%; } .vr-btns button { flex: 1 1 auto; padding-inline: .7rem; white-space: nowrap; } }
+
+/* The sheet itself: A4, always white, the same as the PDF (apps/api/src/pdf/documents.ts, visaReportPdf). Its size follows its box, like a picture. */
+.sheet-box { container-type: inline-size; width: 100%; max-width: 8.5in; margin-inline: auto; background: #fff; border: 1px solid #d1d5db; border-radius: 4px; box-shadow: 0 10px 24px -12px rgba(16, 24, 40, .35); overflow: hidden; }
+.sheet { box-sizing: border-box; aspect-ratio: 210 / 297; padding: 4.5cqw; font-size: 1.65cqw; line-height: 1.42; color: #141a2e; background: #fff; direction: ltr; text-align: left; font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans Arabic", sans-serif; }
+.sheet * { box-sizing: border-box; }
+.sheet p { margin: 0; }
+.sheet [dir="rtl"] { text-align: right; }
+.sheet-frame { height: 100%; border: 1px solid #000; padding: 1.7em 1.85em 1.5em; display: flex; flex-direction: column; }
+.sheet-top { display: flex; justify-content: space-between; align-items: center; gap: 1em; padding-bottom: .9em; border-bottom: .15em solid #0e1735; }
+.sheet-logo { display: flex; align-items: center; gap: .4em; }
+.sheet-logo img { display: block; width: auto; }
+.sheet-logo img:first-child { height: 4.2em; }
+.sheet-logo img:last-child { height: 3.4em; }
+.sheet-name { text-align: right; color: #0e1735; font-weight: 700; font-size: 1.45em; line-height: 1.35; }
+.sheet-when { display: flex; justify-content: space-between; gap: 1em; padding: .9em 0 1em; color: #5d6578; font-size: .92em; }
+.sheet-when > :last-child { text-align: right; }
+.sheet-test { background: #fdeceb; color: #a11d12; font-weight: 700; text-align: center; border-radius: .5em; padding: .35em; margin-bottom: .6em !important; }
+.sheet-verdict { display: flex; align-items: center; gap: .55em; border-radius: .4em; padding: .55em .8em; margin-bottom: .6em; font-size: 1.6em; font-weight: 700; line-height: 1.4; }
+.sheet-verdict svg { width: 1.3em; height: 1.3em; flex: none; }
+.sheet-verdict > :last-child { margin-left: auto; }
+.sheet-verdict.yes { background: #e5f4ee; color: #0f6b4a; }
+.sheet-verdict.no { background: #fdeceb; color: #a11d12; }
+.sheet-verdict.unknown { background: #fdf1dc; color: #7a4a00; }
+.sheet .advice { display: grid; gap: .25em; margin-bottom: .8em; font-size: .93em; font-weight: 700; }
+.sheet .advice li { display: grid; grid-template-columns: 1fr 1fr; gap: 1.6em; padding: 0 1em; }
+.sheet .advice li::before, .sheet .advice li::after { content: ""; position: absolute; top: .45em; width: .5em; height: .5em; border-radius: 50%; background: var(--dot); }
+.sheet .advice li::before { left: 0; } .sheet .advice li::after { right: 0; }
+.sheet .advice .ok { --dot: #0f6b4a; } .sheet .advice .warn { --dot: #7a4a00; } .sheet .advice .bad { --dot: #a11d12; }
+.sheet-rows > div { display: grid; grid-template-columns: 27% minmax(0, 1fr) 27%; gap: .6em; padding: .36em .8em; border-radius: .3em; }
+.sheet-rows > div:nth-child(odd) { background: #f5f6f9; }
+.sheet-rows span { color: #5d6578; }
+.sheet-rows strong { text-align: center; overflow-wrap: anywhere; }
+.sheet-notes { padding: 1em 0; color: #5d6578; font-size: .84em; display: grid; gap: .3em; }
+.sheet-notes div { display: grid; grid-template-columns: 1fr 1fr; gap: 1.6em; }
+.sheet-foot { margin-top: auto; border-top: 1px solid #dfe2ea; padding-top: .7em; font-size: .9em; }
+.sheet-foot > :first-child { display: flex; justify-content: space-between; color: #0e1735; font-weight: 700; }
+
+/* Printing while a report is open prints the report and nothing else, also from the browser's own menu. */
+.print-only { display: none; }
+@media print {
+  @page { size: A4; margin: 10mm; }
+  html:has(> body > .print-only) { background: #fff !important; }
+  body:has(> .print-only) { background: #fff !important; margin: 0 !important; padding: 0 !important; min-height: 0 !important; }
+  body:has(> .print-only) > :not(.print-only) { display: none !important; }
+  .print-only { display: block; }
+  .print-only .sheet { aspect-ratio: auto; padding: 0; font-size: 3.35mm; min-height: 0; print-color-adjust: exact; -webkit-print-color-adjust: exact; break-inside: avoid; }
+  .print-only .sheet-frame { height: auto; min-height: 250mm; }
+}

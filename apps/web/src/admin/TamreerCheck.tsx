@@ -1,9 +1,11 @@
 /** Tamreer (Muqeem Visa Validity Portal) checks: keys, settings, a staff check and the check log. */
-import { useEffect, useState } from 'preact/hooks';
-import { get, post, put } from './api';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { clearReport, showReport } from '../scripts/visa-report';
+import '../styles/visa-report.css';
+import { BASE, get, post, put } from './api';
 import { Badge, ErrorBox, Field, Num, Select, Text, Toggle, fmtDate, useAsync } from './ui';
 
-export const TAMREER_DEFAULTS = { enabled: false, environment: 'test', testSignIn: 'production', publicCheck: false, dailyLimit: 200, perVisitorPerHour: 5, followUpService: 'extend_exit_reentry' };
+export const TAMREER_DEFAULTS = { enabled: false, environment: 'test', testSignIn: 'production', publicCheck: false, publicReport: true, dailyLimit: 200, perVisitorPerHour: 5, followUpService: 'extend_exit_reentry' };
 
 const ER_FIELDS: [string, string][] = [['iqamaNumber', 'Iqama number'], ['visaNumber', 'Exit/re-entry visa number'], ['passportNumber', 'Passport number'], ['birthDate', 'Birth date (YYYY-MM-DD)'], ['iqamaExpiryDate', 'Iqama expiry date (YYYY-MM-DD)'], ['visaExpiryDate', 'Visa expiry date (YYYY-MM-DD)']];
 
@@ -47,9 +49,14 @@ function Keys({ manager }: { manager: boolean }) {
   );
 }
 
-function Row({ k, v }: { k: string; v: unknown }) {
-  if (v == null || v === '') return null;
-  return <tr><th>{k}</th><td>{typeof v === 'boolean' ? (v ? 'Yes' : 'No') : typeof v === 'object' ? `${(v as any).en || ''}${(v as any).ar ? ` · ${(v as any).ar}` : ''}${(v as any).code ? ` (code ${(v as any).code})` : ''}` : String(v)}</td></tr>;
+function Report({ data }: { data: Parameters<typeof showReport>[1] }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = box.current!;
+    showReport(el, data, { lang: 'en', url: BASE.replace(/\/admin$/, '/visa/report') });
+    return () => clearReport(el);
+  }, [data]);
+  return <div ref={box} />;
 }
 
 function StaffCheck({ enabled }: { enabled: boolean }) {
@@ -60,14 +67,13 @@ function StaffCheck({ enabled }: { enabled: boolean }) {
   const run = () => a.run(async () => {
     setRes(null);
     const body = f.kind === 'er' ? { kind: 'er', base: f.base, number: f.number.trim(), crossCheckBy: f.crossCheckBy, crossValue: f.crossValue.trim() } : { kind: 'visit', base: f.base, number: f.number.trim(), birthDate: f.birthDate.trim() };
-    const r = await post('/tamreer/check', body);
-    setRes(r.result);
+    setRes(await post('/tamreer/check', body));
   });
   const r = res;
   return (
     <div class="card stack">
       <h3>Check a visa for a customer</h3>
-      <p class="muted small">Staff checks show the full answer, including name and passport number. Each check is billed by Tamreer and counts towards the daily limit. Use only for customers who asked you to.</p>
+      <p class="muted small">The full answer comes with a report to download (PDF) or print for the customer. Each check is billed by Tamreer and counts towards the daily limit. Use only for customers who asked you to.</p>
       {!enabled && <p class="muted">Switch Tamreer checks on (above) and save first.</p>}
       <div class="grid g3">
         <Field label="Visa"><Select value={f.kind} options={[['er', 'Resident: exit/re-entry'], ['visit', 'Visitor: visit visa']]} onChange={(v) => set({ kind: v, base: v === 'er' ? 'iqamaNumber' : 'visaNumber', crossCheckBy: 'passportNumber' })} /></Field>
@@ -80,20 +86,8 @@ function StaffCheck({ enabled }: { enabled: boolean }) {
       </div>
       <div class="row"><button class="b primary" disabled={a.busy || !enabled || !f.number.trim()} onClick={run}>{a.busy ? 'Checking…' : 'Check'}</button></div>
       <ErrorBox error={a.error} />
-      {r && (
-        <div class="stack">
-          {!r.found ? <p><Badge tone="muted">Not found</Badge> {r.message || 'No matching visa.'}</p>
-            : <p>{r.permittedToEnter ? <Badge tone="ok">Can enter Saudi Arabia</Badge> : <Badge tone="bad">Cannot enter Saudi Arabia</Badge>}</p>}
-          {r.found && <div class="scroll-x"><table class="t facts"><tbody>
-            <Row k="Name" v={r.fullName} /><Row k="Passport" v={r.passportNumber} /><Row k="Iqama" v={r.iqamaNumber} /><Row k="Visa number" v={r.visaNumber} />
-            <Row k="Status" v={r.status} /><Row k="Type" v={r.type} /><Row k="Entries" v={r.entries} />
-            <Row k="Duration (days)" v={r.durationDays} /><Row k="Return before" v={r.returnBefore} /><Row k="Return before (Hijri)" v={r.returnBeforeHijri} />
-            <Row k="Issued" v={r.issueDate} /><Row k="Expires" v={r.expiryDate} /><Row k="Days used" v={r.residentDaysUsed} /><Row k="Days remaining" v={r.remainingDays} />
-            <Row k="Inside the Kingdom" v={r.insideKingdom} /><Row k="Birth date" v={r.birthDate} /><Row k="Iqama expiry" v={r.iqamaExpiry} /><Row k="Premium residency" v={r.premium} />
-          </tbody></table></div>}
-          <p class="muted small">Tamreer: use only "can enter / cannot enter" to decide whether the person may enter Saudi Arabia.</p>
-        </div>
-      )}
+      {r && !r.report && <p><Badge tone="muted">Not found</Badge> {r.result?.message || 'No matching visa.'}</p>}
+      {r?.report && <Report data={r} />}
     </div>
   );
 }
@@ -116,7 +110,7 @@ function CheckLog() {
             <td class="nowrap">{fmtDate(r.created_at)}</td>
             <td>{r.source === 'site' ? 'Website' : 'Staff'}<div class="muted small">{r.environment}</div></td>
             <td>{r.kind === 'er' ? 'Exit/re-entry' : 'Visit'}<div class="muted small">{r.base}{r.cross_check_by ? ` + ${r.cross_check_by}` : ''}</div></td>
-            <td><code>{r.number_masked}</code></td>
+            <td><code>{r.number_masked}</code>{r.found === 1 && <div class="muted small">Report {r.id.toUpperCase()}</div>}</td>
             <td>{r.error ? <span class="small">{r.found === 0 ? <Badge tone="muted">Not found</Badge> : <Badge tone="bad">Error</Badge>} {r.error}{r.transaction_id ? <div class="muted">Tx {r.transaction_id}</div> : null}</span>
               : r.permitted === 1 ? <Badge tone="ok">Can enter</Badge> : <Badge tone="warn">Cannot enter</Badge>}{r.status_en && <div class="muted small">{r.status_en}</div>}</td>
             <td>{r.http_status ?? '—'}</td>
@@ -139,7 +133,8 @@ export function TamreerTab({ manager, setup, services }: { manager: boolean; set
         <p class="muted small">Tamreer is the API of Muqeem's Visa Validity Portal. It answers whether a resident's exit/re-entry visa or a visitor's visit visa lets the person enter Saudi Arabia. It does not issue or extend visas: those requests still go to your team. Fees are charged by Tamreer per check from your prepaid package.</p>
         <Toggle checked={t.enabled} disabled={!manager} label={t.enabled ? 'On: staff can run checks' : 'Off: no checks are sent to Tamreer'} onChange={(v) => change({ enabled: v })} />
         <Toggle checked={t.publicCheck} disabled={!manager} label={t.publicCheck ? 'Website visitors can check a visa on the visa page' : 'Checks only from this admin panel'} onChange={(v) => change({ publicCheck: v })} />
-        {t.publicCheck && <p class="muted small">Visitors see whether the visa lets them enter, its status, type and dates, but not the name, passport number or birth date. Check that your Tamreer terms allow offering checks to the public.</p>}
+        {t.publicCheck && <Toggle checked={t.publicReport} disabled={!manager} label={t.publicReport ? 'Visitors see every detail and can download or print the report' : 'Visitors see only the decision, status, type and dates (no name, passport or birth date, no report)'} onChange={(v) => change({ publicReport: v })} />}
+        {t.publicCheck && <p class="muted small">A visitor has to give two matching details of the visa first. One number can be checked 6 times a day. Check that your Tamreer terms allow offering checks to the public.</p>}
         <div class="grid g3">
           <Field label="Environment" hint="Test uses Tamreer's mocked data (see the guide's test data); live uses real visas."><Select value={t.environment} options={[['test', 'Test'], ['production', 'Live (production)']]} disabled={!manager} onChange={(v) => change({ environment: v })} /></Field>
           <Field label="Daily limit (all checks)" hint="Protects your prepaid balance. Resets at midnight UTC."><Num value={t.dailyLimit} min={1} max={100000} onInput={(v) => change({ dailyLimit: v })} /></Field>

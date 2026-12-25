@@ -1,7 +1,7 @@
 /** The PDFs themselves: what is written on them, in both languages, and what must never be. */
 import { describe, expect, it } from 'vitest';
-import { CompanySchema, type InvoiceDoc } from '@gracelink/core';
-import { accountingPdf, bookingPdf, invoiceListPdf, invoicePdf, journalPdf, salesPdf, type BookingForPdf } from '../src/pdf/documents';
+import { CompanySchema, normalizeTamreer, visaReport, type InvoiceDoc } from '@gracelink/core';
+import { accountingPdf, bookingPdf, invoiceListPdf, invoicePdf, journalPdf, salesPdf, visaReportPdf, type BookingForPdf } from '../src/pdf/documents';
 import { Sheet } from '../src/pdf/sheet';
 import { pdfText } from './pdf-text';
 
@@ -96,5 +96,17 @@ describe('PDF documents', () => {
     expect(r.flat).toContain('<b>x</b>');
     expect(r.text).not.toContain('□');
     await expect(bookingPdf({ ...flight, passengers: [], offer: { ...flight.offer, depart_at: 'soon', arrive_at: undefined } }, company, 'ar')).resolves.toBeInstanceOf(Uint8Array);
+  });
+
+  it('keeps a visa report on one page, also at its longest', async () => {
+    const data = { iqamaNumber: '2000000000', visaNumber: '1000000000', fullName: 'A VERY LONG SAMPLE NAME THAT DOES NOT FIT ON ONE LINE OF THE REPORT AT ALL', passportNumber: 'AA0000001', status: { en: 'Active', ar: 'سارية', code: '2' }, type: { en: 'Multiple', ar: 'متعددة', code: '2' }, duration: 180, returnBeforeGre: '2027-01-05', returnBeforeHij: 14480727, insideKingdom: false, issueDateGre: '2026-12-01', issueDateHij: 14480621, birthDateGre: '1990-01-01', birthDateHij: 14100604, iqamaExpiryGre: '2027-01-01', iqamaExpiryHij: 14480723, premium: false };
+    const offices = ['United Kingdom', 'Saudi Arabia', 'Third office'].map((en) => ({ name: { en, ar: en }, phones: ['+44 7000 000000', '+44 7000 000001', '+44 7000 000002', '+44 7000 000003'] }));
+    const report = visaReport(normalizeTamreer('er', { success: true, permittedToEnter: false, data }), { reference: 'VCSAMPLE0001', at: Date.UTC(2026, 11, 26), test: true, offices, website: 'https://gracelinktravel.com' });
+    expect(report.advice).toHaveLength(3);
+    const r = await words(visaReportPdf(report));
+    expect(r.pages).toHaveLength(1);
+    expect(r.title).toBe('Exit/Re-Entry Visa Report VCSAMPLE0001');
+    for (const t of ['Not Permitted to Enter', 'TEST DATA', 'VCSAMPLE0001', '1448-07-27', 'before the return-before date', 'not a government document', 'Third office']) expect(r.flat).toContain(t);
+    expect(r.text).not.toContain('□');
   });
 });

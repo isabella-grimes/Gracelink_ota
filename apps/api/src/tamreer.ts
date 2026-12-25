@@ -93,14 +93,15 @@ export async function tamreerSignIn(app: AppContext, s: TamreerSettings, fresh =
   return { ok: true, token: t.token, expiresInMs: t.expiresInMs, cached: false };
 }
 
-export type CheckOutcome = { ok: true; result: TamreerResult } | { ok: false; error: TamreerError | { kind: 'limit'; message: string } };
+/** `id`: the check in the log; in capitals it is the reference on the report. */
+export type CheckOutcome = { ok: true; result: TamreerResult; id: string; at: number } | { ok: false; error: TamreerError | { kind: 'limit'; message: string } };
 
 /** Run one check and log it (masked). */
 export async function tamreerCheck(app: AppContext, s: TamreerSettings, input: VisaCheckInput, who: { source: 'site' | 'staff'; userId?: string | null; ipHash?: string | null }): Promise<CheckOutcome> {
-  const started = Date.now();
+  const started = Date.now(), id = shortId('vc');
   const log = async (o: { http?: number; result?: TamreerResult; error?: string; tx?: string }) => {
     await app.db.run('INSERT INTO visa_checks(id,source,user_id,kind,base,number_masked,cross_check_by,environment,http_status,found,permitted,status_code,status_en,error,transaction_id,duration_ms,ip_hash,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-      shortId('vc'), who.source, who.userId ?? null, input.kind, input.base, lastFour(input.number), input.kind === 'er' ? input.crossCheckBy : 'birthDate', s.environment,
+      id, who.source, who.userId ?? null, input.kind, input.base, lastFour(input.number), input.kind === 'er' ? input.crossCheckBy : 'birthDate', s.environment,
       o.http ?? null, o.result ? (o.result.found ? 1 : 0) : null, o.result?.permittedToEnter == null ? null : o.result.permittedToEnter ? 1 : 0,
       o.result?.status?.code || null, o.result?.status?.en?.slice(0, 60) || null, o.error?.slice(0, 300) ?? null, o.tx ?? null, Date.now() - started, who.ipHash ?? null, now());
   };
@@ -128,7 +129,7 @@ export async function tamreerCheck(app: AppContext, s: TamreerSettings, input: V
     }
     const result = normalizeTamreer(input.kind, r.json);
     await log({ http: 200, result, error: result.found ? undefined : result.message ?? 'Not found' });
-    return { ok: true, result };
+    return { ok: true, result, id, at: started };
   } catch (e) {
     const message = `Could not reach Tamreer: ${(e as Error).message}`.slice(0, 200);
     await log({ error: message });

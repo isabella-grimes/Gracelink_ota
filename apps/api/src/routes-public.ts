@@ -1,12 +1,14 @@
 /** Public API: search, autocomplete, content, click redirect, postbacks. */
 import { Hono, type Context } from 'hono';
 import * as z from 'zod';
-import { CATEGORIES, GlobalVisaRequestSchema, PRIVATE_CONTENT_KEYS, PURPOSE_NAMES, ServiceRequestSchema, countryName, globalVisaMessage, offeredTo, publicGeneralServices, publicGlobalVisa, serviceMessage, type VisaSetup, leadDetails, leadReference, maskIqama, publicTamreerResult, publicVisaInfo, VisaCheckSchema, VisaRequestSchema, VisaSetupSchema, visaMessage, whatsappMessage, whatsappUrl, type SearchQuery } from '@gracelink/core';
+import { CATEGORIES, GlobalVisaRequestSchema, PRIVATE_CONTENT_KEYS, PURPOSE_NAMES, ServiceRequestSchema, countryName, globalVisaMessage, offeredTo, publicGeneralServices, publicGlobalVisa, reportHelpMessage, serviceMessage, type VisaSetup, leadDetails, leadReference, maskIqama, publicTamreerResult, publicVisaInfo, VisaCheckSchema, VisaRequestSchema, VisaSetupSchema, visaMessage, whatsappMessage, whatsappUrl, type SearchQuery } from '@gracelink/core';
 import type { AppContext } from './platform';
 import { buildAdapter, getAllContent, getContent, getConnector, getSettings, listConnectors, loadSecrets, now, postbackConfig } from './repo';
 import { loadOwnBooking, loadStoredOffer, makeContext, MAX_SHARED, rateLimitAllow, routeOf, runSearch, sharedSearch, startSearch, writeProviderLogs } from './search';
 import { encryptSecret, hashIp, shortId, timingSafeEqual, visaTravellersAad } from './security';
 import { hasTamreerCredentials, tamreerCheck } from './tamreer';
+import { makeReport, openReport } from './visa-report';
+import { pdfDocs, sendPdf } from './pdf';
 import { currentWeather } from './weather';
 import { getSellSetup, supplierTakesCards } from './selling';
 import { stripeStatus } from './stripe';
@@ -181,9 +183,11 @@ publicRoutes.get('/visa', async (c) => {
 });
 
 /** Instant visa check through Tamreer (Muqeem). Each check is billed, so it is tightly limited. */
+const SAME_NUMBER_PER_DAY = 6;
 const CheckExtras = z.object({
   consent: z.literal(true, 'Please confirm you may check this visa'),
   website: z.string().max(0).optional(),
+  locale: z.enum(['en', 'ar']).default('en'),
 });
 
 publicRoutes.post('/visa/check', async (c) => {
@@ -203,12 +207,28 @@ publicRoutes.post('/visa/check', async (c) => {
   }
   const ipHash = await hashIp(clientIp(c), app.env.IP_HASH_SALT);
   if (!(await rateLimitAllow(app, `pub:visa-check-h:${ipHash}`, t.perVisitorPerHour, 3600))) return c.json({ error: 'You have reached the number of checks allowed per hour. Please try again later or ask our team.' }, 429);
+  // the answer holds personal details: nobody gets to guess the second detail of a number, from however many addresses
+  const numberHash = await hashIp(`${p.data.kind}|${p.data.base}|${p.data.number}`, app.env.IP_HASH_SALT);
+  if (!(await rateLimitAllow(app, `pub:visa-check-n:${numberHash}`, SAME_NUMBER_PER_DAY, 86400))) return c.json({ error: 'This number has been checked too many times today. Please try again tomorrow or ask our team.' }, 429);
   const out = await tamreerCheck(app, t, p.data, { source: 'site', ipHash });
   if (!out.ok) {
     if (out.error.kind === 'invalid') return c.json({ error: 'The details were not accepted. Please check them and try again.' }, 400);
     return c.json({ error: 'Visa checks are not available right now. Please try again later or ask our team.' }, 503);
   }
-  return c.json({ ok: true, result: publicTamreerResult(out.result) });
+  const full = t.publicReport ? await makeReport(app, out, t.environment) : null;
+  const number = full ? await requestNumber(app, cfg) : '';
+  return c.json({ ok: true, result: publicTamreerResult(out.result), ...full, ...(full && number ? { help: whatsappUrl(number, reportHelpMessage(full.report, extras.data.locale)) } : null) });
+});
+
+/** The PDF of a report. The sealed copy comes in the body, so no personal detail ends up in an address or a log. */
+publicRoutes.post('/visa/report', async (c) => {
+  const app = c.get('app');
+  c.header('cache-control', 'no-store');
+  if (!(await limitPublic(app, c, 'visa-report', 10))) return c.json({ error: 'Too many requests, please wait a minute.' }, 429);
+  const p = z.object({ code: z.string().min(1).max(40_000) }).safeParse(await c.req.json().catch(() => undefined));
+  const report = p.success ? await openReport(app, p.data.code) : null;
+  if (!report) return c.json({ error: 'This report has expired. Please check the visa again.' }, 410);
+  return sendPdf(c, await (await pdfDocs()).visaReportPdf(report), `GraceLink-visa-report-${report.reference}`);
 });
 
 publicRoutes.post('/visa/request', async (c) => {
