@@ -767,6 +767,12 @@ describe('Tamreer visa checks (Muqeem Visa Validity Portal)', () => {
     expect(r.json.report.rows.slice(0, 4).map((x: any) => x.value.en)).toEqual(['2000000001', '10002', 'AHMED OMAR', 'AA1234561']);
     expect(r.json.report.offices.map((o: any) => o.name.en)).toEqual(['United Kingdom', 'Saudi Arabia']);
     expect(r.json.code).not.toContain('AHMED');
+    expect(r.json.report.advice[0].text.en).toBe('This visa is active.');
+    // the WhatsApp link carries the reference, no personal detail
+    const help = decodeURIComponent(r.json.help);
+    expect(help).toMatch(/^https:\/\/wa\.me\/\d+\?text=/);
+    expect(help).toContain(r.json.report.reference);
+    for (const x of ['AHMED', 'AA1234561', '2000000001', '10002']) expect(help).not.toContain(x);
     expect(await db.first('SELECT id FROM visa_checks WHERE id=?', r.json.report.reference.toLowerCase())).toBeTruthy();
 
     const pdf = (code: unknown) => app.request('/api/visa/report', { method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.43' }, body: JSON.stringify({ code }) });
@@ -775,7 +781,7 @@ describe('Tamreer visa checks (Muqeem Visa Validity Portal)', () => {
     expect(ok.headers.get('content-disposition')).toBe(`attachment; filename="GraceLink-visa-report-${r.json.report.reference}.pdf"`);
     const read = await pdfText(await ok.arrayBuffer());
     expect(read.pages).toHaveLength(1);
-    for (const t of ['Permitted to Enter', 'AHMED OMAR', 'AA1234561', '1452-03-01', 'not a government document']) expect(read.text.replace(/\s+/g, ' ')).toContain(t);
+    for (const t of ['Permitted to Enter', 'This visa is active.', 'days left until the return-before date', 'AHMED OMAR', 'AA1234561', '1452-03-01', 'not a government document']) expect(read.text.replace(/\s+/g, ' ')).toContain(t);
 
     // changed, made up or too old
     const changed = r.json.code.slice(0, -6) + (r.json.code.endsWith('AAAAAA') ? 'BBBBBB' : 'AAAAAA');

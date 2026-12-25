@@ -9,6 +9,8 @@ import type { TamreerResult } from './tamreer';
 
 export interface Words { en: string; ar: string }
 export interface ReportRow { key: string; label: Words; value: Words }
+/** What the details mean, in plain words. It never decides about entering: only `permitted` does. */
+export interface ReportAdvice { tone: 'ok' | 'warn' | 'bad'; text: Words }
 export interface ReportOffice { name: Words; phones: string[] }
 export interface VisaReport {
   kind: 'er' | 'visit';
@@ -22,6 +24,7 @@ export interface VisaReport {
   checked: Words;
   /** made with Tamreer's test data */
   test: Words | null;
+  advice: ReportAdvice[];
   rows: ReportRow[];
   notes: Words[];
   offices: ReportOffice[];
@@ -31,7 +34,9 @@ export interface VisaReport {
 const same = (v: string): Words => ({ en: v, ar: v });
 const text = (v: string | null | undefined) => (v ? same(v) : null);
 const yesNo = (v: boolean | null | undefined): Words | null => (v == null ? null : v ? { en: 'Yes', ar: 'نعم' } : { en: 'No', ar: 'لا' });
-const days = (n: number | null | undefined): Words | null => (n == null ? null : { en: `${n} ${n === 1 ? 'day' : 'days'}`, ar: `${n} يوم` });
+const daysEn = (n: number) => `${n} ${n === 1 ? 'day' : 'days'}`;
+const daysAr = (n: number) => (n === 1 ? 'يوم واحد' : n === 2 ? 'يومان' : `${n} ${n % 100 >= 3 && n % 100 <= 10 ? 'أيام' : n % 100 >= 11 ? 'يوماً' : 'يوم'}`);
+const days = (n: number | null | undefined): Words | null => (n == null ? null : { en: daysEn(n), ar: daysAr(n) });
 const named = (o: { en: string; ar: string } | null | undefined): Words | null => (o && (o.en || o.ar) ? { en: o.en || o.ar, ar: o.ar || o.en } : null);
 
 /** 14470115 -> 1447-01-15. Anything that is not such a date is shown as it came. */
@@ -67,6 +72,68 @@ function rowsOf(r: TamreerResult): ReportRow[] {
   ];
 }
 
+const isDate = (d: string | null | undefined): d is string => !!d && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d));
+
+const ASK: Words = { en: 'Ask our team before you book or travel.', ar: 'اسأل فريقنا قبل الحجز أو السفر.' };
+/** Tamreer's status codes (guide v1.2, VV_ER_VISA_STATUS_CODE and VV_VISIT_VISA_STATUS_CODE). `open`: the visa can still be used. */
+const STATUS: Record<'er' | 'visit', Record<string, ReportAdvice & { open?: boolean }>> = {
+  er: {
+    0: { tone: 'warn', text: { en: 'This visa has already been used. A new one may be needed for another trip.', ar: 'استُخدمت هذه التأشيرة من قبل. قد تلزم تأشيرة جديدة لرحلة أخرى.' } },
+    1: { tone: 'bad', text: { en: 'This visa has expired. Ask the employer or sponsor, or our team, what can be done.', ar: 'انتهت هذه التأشيرة. اسأل صاحب العمل أو الكفيل أو فريقنا عما يمكن فعله.' } },
+    2: { tone: 'ok', open: true, text: { en: 'This visa is active.', ar: 'هذه التأشيرة سارية.' } },
+    3: { tone: 'bad', text: { en: 'This visa was cancelled and cannot be used.', ar: 'أُلغيت هذه التأشيرة ولا يمكن استخدامها.' } },
+  },
+  visit: {
+    1: { tone: 'warn', text: { en: 'This visa has already been used. A new one may be needed for another visit.', ar: 'استُخدمت هذه التأشيرة من قبل. قد تلزم تأشيرة جديدة لزيارة أخرى.' } },
+    2: { tone: 'ok', open: true, text: { en: 'This visa has been issued.', ar: 'صدرت هذه التأشيرة.' } },
+    3: { tone: 'bad', text: { en: 'This visa was cancelled and cannot be used.', ar: 'أُلغيت هذه التأشيرة ولا يمكن استخدامها.' } },
+    4: { tone: 'bad', text: { en: 'This visa was rejected and cannot be used.', ar: 'رُفضت هذه التأشيرة ولا يمكن استخدامها.' } },
+  },
+};
+/** Fewer days than this are shown as a warning. */
+const SOON = 14;
+
+/** Keeps a date in its written order inside an Arabic sentence. */
+const ltr = (d: string) => `\u2066${d}\u2069`;
+
+function adviceOf(r: TamreerResult, at: number): ReportAdvice[] {
+  const today = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'Asia/Riyadh' }).format(at);
+  const until = (d: string) => Math.round((Date.parse(d) - Date.parse(today)) / 86400_000);
+  const out: ReportAdvice[] = [], allowed = r.permittedToEnter === true;
+  /** facts that look bad are only a warning when Tamreer permits entry all the same */
+  const bad = allowed ? 'warn' : 'bad';
+  const status = STATUS[r.kind][r.status?.code ?? ''];
+  if (status) {
+    // the decision comes first: an active visa with a refusal must not read as good news
+    const no = r.permittedToEnter === false ? { en: 'entry is not permitted', ar: 'الدخول غير مسموح' } : { en: 'entry is not confirmed', ar: 'الدخول غير مؤكد' };
+    if (status.open && !allowed) out.push({ tone: 'bad', text: { en: `${status.text.en.slice(0, -1)}, but ${no.en}. ${ASK.en}`, ar: `${status.text.ar.slice(0, -1)}، لكن ${no.ar}. ${ASK.ar}` } });
+    else if (!status.open && allowed) out.push({ tone: 'warn', text: { en: `The visa status is "${r.status!.en || r.status!.ar}", but Tamreer permits entry. Check again shortly before travel.`, ar: `حالة التأشيرة "${r.status!.ar || r.status!.en}"، لكن خدمة تمرير تسمح بالدخول. تحقق مرة أخرى قبل السفر بوقت قصير.` } });
+    else out.push({ tone: status.tone, text: status.text });
+  }
+  const end = r.kind === 'er' ? r.returnBefore : r.expiryDate;
+  const lapsed = r.kind === 'er' && r.status?.code === '1';
+  if (isDate(end) && (status?.open || lapsed)) {
+    const n = until(end), er = r.kind === 'er';
+    out.push(n > 0
+      ? { tone: lapsed ? bad : n <= SOON ? 'warn' : 'ok', text: er ? { en: `${daysEn(n)} left until the return-before date (${end}).`, ar: `باقي ${daysAr(n)} على تاريخ العودة (${ltr(end)}).` } : { en: `${daysEn(n)} left until the visa expires (${end}).`, ar: `باقي ${daysAr(n)} على انتهاء التأشيرة (${ltr(end)}).` } }
+      : n === 0
+        ? { tone: 'warn', text: er ? { en: 'The return-before date is today.', ar: 'تاريخ العودة هو اليوم.' } : { en: 'The visa expires today.', ar: 'تنتهي التأشيرة اليوم.' } }
+        : { tone: bad, text: er ? { en: `The return-before date was ${daysEn(-n)} ago (${end}).`, ar: `مضى على تاريخ العودة ${daysAr(-n)} (${ltr(end)}).` } : { en: `The visa expired ${daysEn(-n)} ago (${end}).`, ar: `مضى على انتهاء التأشيرة ${daysAr(-n)} (${ltr(end)}).` } });
+  }
+  if (r.kind === 'er' && isDate(r.iqamaExpiry)) {
+    // premium residents have no sponsor
+    const renew = r.premium ? { en: 'Renew it', ar: 'جدّدها' } : { en: 'Ask the employer or sponsor to renew it', ar: 'اطلب من صاحب العمل أو الكفيل تجديدها' };
+    if (until(r.iqamaExpiry) < 0) out.push({ tone: bad, text: { en: `The iqama expired on ${r.iqamaExpiry}. ${renew.en}.`, ar: `انتهت الإقامة في ${ltr(r.iqamaExpiry)}. ${renew.ar}.` } });
+    else if (status?.open && isDate(r.returnBefore) && r.iqamaExpiry < r.returnBefore) out.push({ tone: 'warn', text: { en: `The iqama ends on ${r.iqamaExpiry}, before the return-before date. ${renew.en} in time.`, ar: `تنتهي الإقامة في ${ltr(r.iqamaExpiry)}، قبل تاريخ العودة. ${renew.ar} في الوقت المناسب.` } });
+  }
+  return out;
+}
+
+/** What the customer sends the team on WhatsApp: the reference and the decision, no personal details. */
+export function reportHelpMessage(r: VisaReport, lang: 'en' | 'ar'): string {
+  return lang === 'ar' ? `مرحباً جريس لينك للسفر، أحتاج إلى مساعدة بخصوص التحقق من تأشيرتي.\nالنتيجة: ${r.verdict.ar}\nالمرجع: ${r.reference}` : `Hello GraceLink Travel, I need help with my visa check.\nResult: ${r.verdict.en}\nReference: ${r.reference}`;
+}
+
 function riyadhTime(at: number): Words {
   const f = (locale: string) => new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Riyadh' }).format(at);
   return { en: `${f('en-GB')} (Riyadh time)`, ar: `${f('ar-u-ca-gregory-nu-latn')} (بتوقيت الرياض)` };
@@ -79,6 +146,7 @@ export function visaReport(r: TamreerResult, o: { reference: string; at: number;
     verdict: r.permittedToEnter === true ? { en: 'Permitted to Enter', ar: 'مسموح بالدخول' } : r.permittedToEnter === false ? { en: 'Not Permitted to Enter', ar: 'غير مسموح بالدخول' } : { en: 'Entry permission not stated', ar: 'لم يُذكر إذن الدخول' },
     checked: riyadhTime(o.at),
     test: o.test ? { en: 'TEST DATA: not a real visa', ar: 'بيانات تجريبية: ليست تأشيرة حقيقية' } : null,
+    advice: adviceOf(r, o.at),
     rows: rowsOf(r),
     notes: [
       { en: 'Details from Tamreer, the visa check service of Muqeem, at the time shown above. They can change: check again before travel.', ar: 'البيانات من خدمة تمرير للتحقق من التأشيرات في مقيم، في الوقت المبين أعلاه. قد تتغير، فتحقق منها مرة أخرى قبل السفر.' },

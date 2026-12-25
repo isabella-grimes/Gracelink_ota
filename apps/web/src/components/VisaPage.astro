@@ -103,6 +103,7 @@ const minDate = new Date().toISOString().slice(0, 10);
         <dl data-vc-details></dl>
         <p class="muted-note">{t('vc.source')}</p>
         <div class="vc-actions">
+          <a class="btn btn-wa" href="#" target="_blank" rel="noopener" data-vc-whatsapp hidden>{t('vc.whatsapp')}</a>
           <a class="btn btn-gold" href="#" data-vc-help hidden>{t('vc.help')}</a>
           <button class="btn btn-ghost" type="button" data-vc-again>{t('vc.again')}</button>
         </div>
@@ -233,7 +234,7 @@ const minDate = new Date().toISOString().slice(0, 10);
     function row(label: string, value: string | null | undefined) { return value ? `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>` : ''; }
     const reportBox = document.querySelector<HTMLElement>('[data-vc-report]')!;
     const section = document.querySelector<HTMLElement>('[data-vcheck]')!;
-    function showResult(r: CheckResult, full: Parameters<typeof showReport>[1] | null) {
+    function showResult(r: CheckResult, full: (Parameters<typeof showReport>[1] & { help?: string }) | null) {
       const v = document.querySelector<HTMLElement>('[data-vc-verdict]')!;
       const details = document.querySelector<HTMLElement>('[data-vc-details]')!;
       if (full) showReport(reportBox, full, { lang: loc, url: api('/visa/report') }); else clearReport(reportBox);
@@ -256,6 +257,11 @@ const minDate = new Date().toISOString().slice(0, 10);
       ].join('');
       const help = document.querySelector<HTMLAnchorElement>('[data-vc-help]')!;
       help.hidden = !followUp || !r.found;
+      // next to the WhatsApp button the other one says which request it opens
+      const whatsapp = document.querySelector<HTMLAnchorElement>('[data-vc-whatsapp]')!, service = services.find((s) => s.id === followUp);
+      whatsapp.hidden = !full?.help;
+      if (full?.help) whatsapp.href = full.help;
+      help.textContent = full?.help && service ? pick(service.name) : t('vc.help');
       if (followUp) help.href = `?service=${encodeURIComponent(followUp)}`;
       vc.hidden = true;
       vcResult.hidden = false;
@@ -281,6 +287,7 @@ const minDate = new Date().toISOString().slice(0, 10);
         : { kind: k, base: baseSel.value, number, birthDate: String(fd.get('birthDate') || '') };
       body.consent = fd.get('consent') === 'on';
       body.website = String(fd.get('website') || '');
+      body.locale = loc;
       const visible = [...vc.querySelectorAll<HTMLInputElement>('input[required]')].filter((i) => !i.closest('[hidden]'));
       const bad = visible.find((i) => !i.checkValidity());
       if (bad) { bad.reportValidity(); return; }
@@ -291,7 +298,7 @@ const minDate = new Date().toISOString().slice(0, 10);
         const r = await fetch(api('/visa/check'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
         const j = await r.json().catch(() => ({}));
         if (!r.ok) { vcErr.textContent = j.issues?.[0]?.message || j.error || t('visa.error'); vcErr.hidden = false; return; }
-        showResult(j.result as CheckResult, j.report && j.code ? { report: j.report, code: j.code } : null);
+        showResult(j.result as CheckResult, j.report && j.code ? { report: j.report, code: j.code, help: j.help } : null);
       } catch {
         vcErr.textContent = t('visa.error');
         vcErr.hidden = false;

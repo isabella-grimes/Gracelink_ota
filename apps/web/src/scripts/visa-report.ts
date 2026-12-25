@@ -21,6 +21,11 @@ const tone = (r: VisaReport) => (r.permitted === true ? 'yes' : r.permitted === 
 const ar = (s: string, tag = 'span') => `<${tag} dir="rtl" lang="ar">${esc(s)}</${tag}>`;
 const both = (w: { en: string; ar: string }) => (w.en === w.ar ? `<bdi>${esc(w.en)}</bdi>` : `${esc(w.en)} / <bdi lang="ar">${esc(w.ar)}</bdi>`);
 
+/** Keeps a date, with the brackets around it, on one line. */
+const dates = (html: string) => html.replace(/\(?\u2066?\d{4}-\d{2}-\d{2}\u2069?\)?/g, '<span class="nb">$&</span>');
+/** What the details mean: a coloured dot and a sentence. */
+const advice = (r: VisaReport, line: (w: { en: string; ar: string }) => string) => (r.advice.length ? `<ul class="advice">${r.advice.map((a) => `<li class="${a.tone}">${dates(line(a.text))}</li>`).join('')}</ul>` : '');
+
 /** One A4 sheet, English and Arabic side by side, whatever the language of the page. */
 export function sheet(r: VisaReport): string {
   return `<div class="sheet" lang="en"><div class="sheet-frame">
@@ -29,8 +34,9 @@ export function sheet(r: VisaReport): string {
     <div class="sheet-when"><p>Reference: ${esc(r.reference)}</p><div><p>${esc(r.checked.en)}</p>${ar(r.checked.ar, 'p')}</div></div>
     ${r.test ? `<p class="sheet-test">${both(r.test)}</p>` : ''}
     <div class="sheet-verdict ${tone(r)}">${SIGNS[tone(r)]}<span>${esc(r.verdict.en)}</span>${ar(r.verdict.ar)}</div>
+    ${advice(r, (w) => `<span>${esc(w.en)}</span>${ar(w.ar)}`)}
     <div class="sheet-rows">${r.rows.map((x) => `<div><span>${esc(x.label.en)}</span><strong>${both(x.value)}</strong>${ar(x.label.ar)}</div>`).join('')}</div>
-    <div class="sheet-notes">${r.notes.map((n) => `<p>${esc(n.en)}</p>${ar(n.ar, 'p')}`).join('')}</div>
+    <div class="sheet-notes">${r.notes.map((n) => `<div><p>${esc(n.en)}</p>${ar(n.ar, 'p')}</div>`).join('')}</div>
     <div class="sheet-foot"><p><span>GraceLink Travel &amp; Tourism</span><span>${esc(r.website)}</span></p>${r.offices.map((o) => `<p>${esc(o.name.en)}: ${esc(o.phones.join(', '))}</p>`).join('')}</div>
   </div></div>`;
 }
@@ -49,6 +55,7 @@ export function showReport(el: HTMLElement, { report: r, code }: { report: VisaR
       <div class="vr-btns"><button type="button" data-download>${DOWNLOAD}<span>${w.download}</span></button><button type="button" data-print>${PRINT}<span>${w.print}</span></button></div></div>
     <p class="vr-error no" role="alert" hidden></p>
     ${r.test ? `<p class="vr-test no">${esc(r.test[o.lang])}</p>` : ''}
+    ${advice(r, (w) => esc(w[o.lang]))}
     <dl class="vr-rows">${r.rows.map((x) => `<div><dt>${esc(x.label[o.lang])}</dt> <dd><bdi>${esc(x.value[o.lang])}</bdi></dd></div>`).join('')}</dl>
     <div class="vr-doc"><h3>${w.doc}</h3><div class="sheet-box" role="img" aria-label="${esc(`${r.title[o.lang]}: ${r.verdict[o.lang]}`)}">${sheet(r)}</div></div>
   </div>`;
