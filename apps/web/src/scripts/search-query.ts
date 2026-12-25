@@ -14,12 +14,21 @@ export function buildQuery(p: URLSearchParams) {
       if (trip === 'round' && p.get('return')) q.returnDate = p.get('return');
     }
     q.adults = Number(p.get('adults') || 1); q.children = Number(p.get('children') || 0); q.infants = Number(p.get('infants') || 0);
+    for (const k of ['childAges', 'infantAges']) if (p.get(k)) q[k] = p.get(k)!.split(',').map(Number);
     q.cabin = p.get('cabin') || 'economy';
   } else {
     q.location = p.get('location'); q.destination = p.get('dest') || p.get('location');
     q.departDate = p.get('checkin'); q.returnDate = p.get('checkout');
     const [a, r] = (p.get('guests') || '2:1').split(':');
     q.adults = Number(a) || 2; q.rooms = Number(r) || 1; q.children = 0; q.infants = 0;
+  }
+  if (category === 'hotels' && p.get('roomGuests')) {
+    const rooms = p.get('roomGuests')!.split('|').map(room => {
+      const [adults, ...children] = room.split(':').map(Number);
+      return { adults, children };
+    });
+    q.roomGuests = rooms;
+    q.children = rooms.reduce((sum, room) => sum + room.children.length, 0);
   }
   for (const k of Object.keys(q)) if (q[k] === null || q[k] === '') delete q[k];
   return q;

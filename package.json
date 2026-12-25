@@ -9,6 +9,7 @@
   ],
   "scripts": {
     "test": "vitest run",
+    "sandbox:check": "node --experimental-sqlite --import tsx apps/api/dev/sandbox-check.ts",
     "typecheck": "tsc -p packages/core && tsc -p apps/api && npm run typecheck --workspace apps/web",
     "dev:api": "npm run dev --workspace apps/api",
     "dev:web": "npm run dev --workspace apps/web",

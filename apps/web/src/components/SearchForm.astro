@@ -56,10 +56,11 @@ const rooms = (n: number) => locale === 'ar' ? (n === 1 ? 'غرفة واحدة' 
       <div class="field" data-pax>
         <span class="lbl" id="pax-lbl">{t('form.travellers')}</span>
         <button type="button" class="val" data-pax-toggle aria-haspopup="dialog" aria-expanded="false" aria-labelledby="pax-lbl"></button>
-        <div class="popover" role="dialog" aria-label={t('form.travellers')} hidden data-pax-pop>
+        <div class="popover" role="dialog" aria-label={t('form.travellers')} hidden data-pax-pop style="max-height:60dvh;overflow:auto">
           <div class="stepper"><span>{t('form.adults')}</span><span class="ctrl"><button type="button" data-step="adults:-1" aria-label="−">−</button><output data-count="adults">1</output><button type="button" data-step="adults:1" aria-label="+">+</button></span></div>
           <div class="stepper"><span>{t('form.children')}</span><span class="ctrl"><button type="button" data-step="children:-1" aria-label="−">−</button><output data-count="children">0</output><button type="button" data-step="children:1" aria-label="+">+</button></span></div>
           <div class="stepper"><span>{t('form.infants')}</span><span class="ctrl"><button type="button" data-step="infants:-1" aria-label="−">−</button><output data-count="infants">0</output><button type="button" data-step="infants:1" aria-label="+">+</button></span></div>
+          <div data-flight-ages></div>
           <div class="field" style="margin-top:.5rem"><label for="f-cabin">{t('form.cabin')}</label>
             <select id="f-cabin" name="cabin">
               <option value="economy">{t('cabin.economy')}</option><option value="premium">{t('cabin.premium')}</option>
@@ -109,7 +110,13 @@ const rooms = (n: number) => locale === 'ar' ? (n === 1 ? 'غرفة واحدة' 
         <label for="s-guests">{t('form.adults')} · {t('form.rooms')}</label>
         <select id="s-guests" name="guests">
           {[1, 2, 3, 4, 5, 6].map((a) => [1, 2, 3].map((r) => r <= a && <option value={`${a}:${r}`} selected={a === 2 && r === 1}>{adults(a)} · {rooms(r)}</option>))}
+          <option value="family">{locale === 'ar' ? 'توزيع الغرف والأطفال' : 'Custom rooms & children'}</option>
         </select>
+        <div class="popover" data-family-pop hidden role="dialog" aria-label={t('form.rooms')} style="max-height:60dvh;overflow:auto">
+          <div data-allocation></div>
+          <div role="alert" data-family-error></div>
+          <button type="button" class="btn btn-navy" data-family-done>{t('form.done')}</button>
+        </div>
       </div>
       <div class="field" data-tour-pax hidden>
         <label for="s-pax">{t('form.travellers')}</label>

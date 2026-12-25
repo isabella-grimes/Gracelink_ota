@@ -6,6 +6,7 @@ import type { AppContext } from './platform';
 import { publicRoutes } from './routes-public';
 import { adminRoutes, runHealthCheck } from './routes-admin';
 import { checkoutRoutes } from './routes-checkout';
+import { refreshRates } from './exchange';
 import { checkOperations } from './operations';
 import { bookingHousekeeping, retryMail } from './booking';
 import { syncCrm } from './crm';
@@ -86,6 +87,7 @@ export function createApp(getApp: (c: any) => AppContext) {
 export async function scheduled(app: AppContext) {
   await ensureSeed(app);
   const settings = await getSettings(app.db);
+  try { await refreshRates(app.db, settings); } catch { console.error('Exchange rate refresh failed. Check Settings for the active rates.'); }
   try { await bookingHousekeeping(app); } catch (e) { console.error('booking housekeeping failed', e); }
   try { await retryMail(app); } catch { console.error('Mail retries failed'); }
   try { await checkOperations(app); } catch { console.error('Operations check failed'); }

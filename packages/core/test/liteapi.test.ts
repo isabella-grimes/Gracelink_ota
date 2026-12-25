@@ -70,9 +70,9 @@ describe('LiteAPI flights', () => {
       legDurations: [{ direction: 'OUTBOUND', duration: { minutes: 610 } }], segments: [seg({}), seg({ originCode: 'IST', destinationCode: 'JED', stopCount: 1, departureTime: '2027-03-01T16:00:00', arrivalTime: '2027-03-01T19:10:00' })],
       offers: [{ offerId: 'abc=', pricing: { display: { total: 420.5, currency: 'GBP' } }, terms: { refundable: true, changeable: false }, segmentFares: [{ cabin: 'Premium Economy' }] }],
     }, { segments: [], offers: [{ offerId: 'bad', pricing: { display: { total: 1, currency: 'GBP' } } }] }] }] } } });
-    const a = flights(), query = q({ origin: 'LHR', destination: 'JED', departDate: '2027-03-01', children: 1 });
+    const a = flights(), query = q({ origin: 'LHR', destination: 'JED', departDate: '2027-03-01', children: 1, childAges: [9] });
     const { offers } = a.normalize(await a.search(query, ctx), query);
-    expect(calls[0].body).toMatchObject({ margin: { rateSearch: 0 }, childrenAges: [7], legs: [{ origin: 'LHR', destination: 'JED', direction: 'OUTBOUND' }] });
+    expect(calls[0].body).toMatchObject({ margin: { rateSearch: 0 }, childrenAges: [9], legs: [{ origin: 'LHR', destination: 'JED', direction: 'OUTBOUND' }] });
     expect(calls[0].url).toBe('https://api.liteapi.travel/v3.0/flights/rates');
     expect(offers).toHaveLength(1);
     expect(offers[0]).toMatchObject({ price: 420.5, origin: 'LHR', destination: 'JED', stops: 2, duration: 610, cabin: 'premium', direct: { refundable: true, test_mode: false, passenger_types: ['adult', 'child'] }, _supplier: { supplier_amount_minor: 42050 } });
@@ -157,7 +157,14 @@ describe('LiteAPI hotels', () => {
       expect(f.calls[0].body).toMatchObject({ guestNationality: want, cityName: 'Dubai', countryCode: 'AE', margin: 0, occupancies: [{ adults: 2 }] });
     }
   });
-  it('is skipped for children, whose ages are not asked, and for impossible dates', () => {
+  it('preserves the chosen room for each child', async () => {
+    const f = fake({ '/hotels/rates': { body: { data: [] } } });
+    const query = { ...hq, rooms: 2, children: 2, roomGuests: [{ adults: 1, children: [0, 4] }, { adults: 1, children: [] }] };
+    expect(hotels().supports(query)).toBe(true);
+    await hotels().search(query, f.ctx);
+    expect(f.calls[0].body.occupancies).toEqual([{ adults: 1, children: [0, 4] }, { adults: 1 }]);
+  });
+  it('is skipped for missing ages and for impossible dates', () => {
     expect(hotels().supports(hq)).toBe(true);
     expect(hotels().supports({ ...hq, children: 1 } as SearchQuery)).toBe(false);
     expect(hotels().supports({ ...hq, returnDate: '2027-03-01' } as SearchQuery)).toBe(false);

@@ -336,6 +336,7 @@ button, input, select { font: inherit; color: inherit; }
 .ac-list li[aria-selected="true"], .ac-list li:hover { background: var(--hover-bg); }
 .ac-list .code { font-weight: 700; font-size: .85rem; color: var(--accent); min-width: 2.6rem; }
 .ac-list .sub { color: var(--muted); font-size: .82rem; }
+main:has(.search-card .popover:not([hidden])) { position: relative; z-index: 3; }
 .popover { position: absolute; z-index: 30; inset-inline-end: -1px; top: calc(100% + 6px); width: min(20rem, 90vw); background: var(--raised); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); padding: 1rem; }
 .stepper { display: flex; align-items: center; justify-content: space-between; padding: .4rem 0; gap: 1rem; }
 .stepper .ctrl { display: flex; align-items: center; gap: .6rem; }

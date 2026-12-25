@@ -56,6 +56,12 @@ describe('Duffel adapter', () => {
     expect(isoMinutes('garbage')).toBeUndefined();
   });
 
+  it('sends the selected child age and preserves infant age zero', async () => {
+    const { ctx, calls } = fakeCtx(req => req.method === 'POST' ? { status: 201, body: { data: { id: 'orq_123' } } } : { status: 200, body: { data: [] } });
+    await a.search({ ...q, childAges: [10], infants: 1, infantAges: [0] }, ctx);
+    expect(JSON.parse(calls[0].body!).data.passengers).toEqual([{ type: 'adult' }, { age: 10 }, { age: 0 }]);
+  });
+
   it('searches with an offer request, then lists the cheapest offers', async () => {
     const { ctx, calls } = fakeCtx((req) => req.method === 'POST' ? { status: 201, body: { data: { id: 'orq_123' } } } : { status: 200, body: { data: [duffelOffer()] } });
     const raw = await a.search(q, ctx);
