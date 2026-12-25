@@ -219,6 +219,41 @@ describe('LiteAPI hotels', () => {
   });
 });
 
+describe('family checkout', () => {
+  it('includes children in guest counts across rooms', async () => {
+    const s = await hotelSearch({ rooms: 2, adults: 3, children: 1, roomGuests: [{ adults: 2, children: [] }, { adults: 1, children: [5] }] });
+    expect(s.json.offers[0]).toMatchObject({ guests: 4, rooms: 2 });
+    const quote = await call('GET', `/api/checkout/quote?s=${s.json.search_id}&o=${s.json.offers[0].id}`, undefined, true);
+    expect(quote.status, quote.text).toBe(200);
+    expect(quote.json.quote.passenger_types).toEqual(['guest', 'guest']);
+    // the supplier may list the rooms in another order: the room numbers count, not the order
+    const answered = lite.offers.get(lite.calls.filter(c => c.path === '/rates/prebook').at(-1)!.body.offerId)!;
+    answered.rt.rates.reverse();
+    expect((await call('GET', `/api/checkout/quote?s=${s.json.search_id}&o=${s.json.offers[0].id}`, undefined, true)).status).toBe(200);
+    answered.rt.rates.reverse();
+    // Same total guests, but the supplier has moved the child to the other room.
+    const offer = lite.offers.get(lite.calls.filter(c => c.path === '/rates/prebook').at(-1)!.body.offerId)!;
+    offer.rt.rates[0].childCount = 1;
+    offer.rt.rates[1].childCount = 0;
+    const changed = await call('GET', `/api/checkout/quote?s=${s.json.search_id}&o=${s.json.offers[0].id}`, undefined, true);
+    expect(changed.status).toBe(409);
+  });
+  it('rejects a different child age before starting payment', async () => {
+    const s = await call('POST', '/api/search', { category: 'flights', tripType: 'round', origin: 'LHR', destination: 'JED',
+      departDate: IN, returnDate: OUT, adults: 1, children: 1, childAges: [8], currency: 'GBP' }, true);
+    const o = s.json.offers[0];
+    const q = await call('GET', `/api/checkout/quote?s=${s.json.search_id}&o=${o.id}`, undefined, true);
+    expect(q.json.quote.childAges).toEqual([8]);
+    const before = mock.state.intents.size;
+    const child = adult({ type: 'child', given_name: 'Amin', born_on: (Number(IN.slice(0, 4)) - 6) + IN.slice(4) });
+    const r = await call('POST', '/api/checkout/book', { s: s.json.search_id, o: o.id,
+      expected: { amount_minor: q.json.quote.sell_minor, currency: 'GBP' }, passengers: [adult(), child], contact, accept_terms: true }, true);
+    expect(r.status, r.text).toBe(422);
+    expect(r.text).toContain('age priced');
+    expect(mock.state.intents.size).toBe(before);
+  });
+});
+
 describe('LiteAPI flights', () => {
   it('sells, tickets and records a flight', async () => {
     const s = await flightSearch();

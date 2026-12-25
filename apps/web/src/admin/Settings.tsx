@@ -5,6 +5,7 @@ import { ErrorBox, Field, Num, Select, Text, Toggle, useAsync } from './ui';
 
 export default function Settings({ user }: { user: User }) {
   const [s, setS] = useState<any>(null);
+  const [fx, setFx] = useState<any>(null);
   const [hookSet, setHookSet] = useState(false);
   const [serverRebuild, setServerRebuild] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -13,7 +14,7 @@ export default function Settings({ user }: { user: User }) {
   const a = useAsync<void>();
   const h = useAsync<void>();
   const manager = can(user, 'manager');
-  useEffect(() => { a.run(async () => { const r = await get('/settings'); setS(r.settings); setHookSet(r.deployHookConfigured); setServerRebuild(!!r.serverRebuild); }); }, []);
+  useEffect(() => { a.run(async () => { const r = await get('/settings'); setS(r.settings); setFx(r.exchange); setHookSet(r.deployHookConfigured); setServerRebuild(!!r.serverRebuild); }); }, []);
   const set = (patch: any) => { setS({ ...s, ...patch }); setDirty(true); setMsg(''); };
   if (!s) return <div><header class="ph"><h1>Settings</h1></header><ErrorBox error={a.error} /><p class="muted">Loading…</p></div>;
   const currencies: string[] = s.currencies;
@@ -30,7 +31,11 @@ export default function Settings({ user }: { user: User }) {
           <Field label="Default origin airport"><Text value={s.defaultOrigin} onInput={(v) => set({ defaultOrigin: v.toUpperCase().slice(0, 3) })} mono /></Field>
         </div>
         <h3>Exchange rates (units per 1 USD)</h3>
-        <p class="muted small">Used only to show converted prices; the partner always charges its own price. SAR is pegged at 3.75. <strong>The other default rates are placeholders. Update them, or connect a rates feed.</strong></p>
+        <Field label="Automatic display rates" hint="Refresh Frankfurter reference rates every 12 hours. Payment stays in the fare currency."><Toggle checked={s.autoRates} onChange={(v) => set({ autoRates: v })} /></Field>
+        {s.autoRates && <p class="muted small">{dirty ? 'Save to apply the settings.' : fx?.active ?
+          `Updated ${new Date(fx.last.fetched).toLocaleString()} · ${Object.entries(fx.rates).map(([code, rate]) => code + ' ' + rate).join(' · ')}`
+          : 'No current complete feed. Manual fallback rates are in use.'}</p>}
+        <p class="muted small">Manual display rates also serve as fallback. Replace placeholder values before selling.</p>
         <div class="grid g6">
           {[...new Set([...currencies, ...Object.keys(s.rates)])].map((c) => (
             <Field label={c}><input type="number" step="0.0001" min="0" value={s.rates[c] ?? ''} onInput={(e) => { const v = Number((e.target as HTMLInputElement).value); set({ rates: { ...s.rates, [c]: v } }); }} disabled={c === 'USD'} /></Field>
@@ -53,7 +58,7 @@ export default function Settings({ user }: { user: User }) {
         {manager && (
           <div class="savebar inline"><div class="row">
             <span class={dirty ? 'dirty' : 'muted'}>{dirty ? 'Unsaved changes' : msg || 'Saved'}</span>
-            <button class="b primary" disabled={!dirty || a.busy} onClick={() => a.run(async () => { const r = await put('/settings', s); setS(r.settings); setDirty(false); setMsg('Saved'); })}>Save settings</button>
+            <button class="b primary" disabled={!dirty || a.busy} onClick={() => a.run(async () => { const r = await put('/settings', s); setS(r.settings); setFx(r.exchange); setDirty(false); setMsg('Saved'); })}>Save settings</button>
           </div></div>
         )}
       </div>

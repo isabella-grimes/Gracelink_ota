@@ -366,6 +366,13 @@ export async function initResults() {
     current?.abort(); // e.g. the currency was changed while searching
     updates.stop();
     const mine = (current = new AbortController()), query = buildQuery(p);
+    const given = (k: string) => (p.get(k) || '').split(',').filter(Boolean).length;
+    if (query.category === 'flights' && (given('childAges') !== query.children || given('infantAges') !== query.infants)) {
+      // a link from before ages were asked: open the form instead of showing an error
+      $<HTMLDetailsElement>('[data-edit-search]').open = true;
+      $('[data-list]').innerHTML = `<p class="notice">${esc(t('results.ages'))}</p>`;
+      return busy(false);
+    }
     let shown = false;
     const show = (r: SearchResponse, last = false) => {
       if (current !== mine) return;

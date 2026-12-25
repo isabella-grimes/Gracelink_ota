@@ -17,6 +17,7 @@ import {
 import { allowPrivate, makeContext, rateLimitAllow, writeProviderLogs } from './search';
 import { decryptSecret, encryptSecret, hashIp, hashPassword, randomToken, sha256Hex, shortId, timingSafeEqual, verifyPassword, visaTravellersAad } from './security';
 import { SearchInput } from './routes-public';
+import { exchangeStatus, refreshRates } from './exchange';
 import { salesRoutes } from './routes-sales';
 import { crmRoutes } from './routes-crm';
 import { twoStepRoutes } from './routes-two-step';
@@ -763,7 +764,8 @@ adminRoutes.put('/content/:key', role('manager'), async (c) => {
 
 adminRoutes.get('/settings', async (c) => {
   const app = c.get('app');
-  return c.json({ settings: await getSettings(app.db), deployHookConfigured: !!(await getPrivateSetting(app.db, 'deploy_hook')), serverRebuild: !!app.rebuildSite });
+  const settings = await getSettings(app.db);
+  return c.json({ settings, exchange: await exchangeStatus(app.db, settings), deployHookConfigured: !!(await getPrivateSetting(app.db, 'deploy_hook')), serverRebuild: !!app.rebuildSite });
 });
 
 adminRoutes.put('/settings', role('manager'), async (c) => {
@@ -773,7 +775,10 @@ adminRoutes.put('/settings', role('manager'), async (c) => {
   if (p.data.currencies && p.data.rates) for (const cur of p.data.currencies) if (!p.data.rates[cur]) return c.json({ error: `Missing exchange rate for ${cur}` }, 400);
   const s = await saveSettings(app.db, p.data);
   await audit(app.db, c.get('user'), 'settings.updated', 'settings', null, p.data);
-  return c.json({ settings: s });
+  if (s.autoRates) {
+    try { await refreshRates(app.db, s); } catch { console.error('Exchange rate refresh failed'); }
+  }
+  return c.json({ settings: s, exchange: await exchangeStatus(app.db, s) });
 });
 
 /** Cloudflare Pages deploy hook (rebuild pre-rendered pages after content changes). Stored encrypted. */

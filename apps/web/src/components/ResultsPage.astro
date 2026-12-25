@@ -18,7 +18,7 @@ const t = makeT(locale, content.translations?.[locale] || {});
     </div>
   </div>
   <div class="container" style="margin-top:1rem">
-    <details>
+    <details data-edit-search>
       <summary class="link-btn" style="list-style:none">{t('form.search')} ✎</summary>
       <div style="margin-top:.75rem"><SearchForm locale={locale} compact /></div>
     </details>

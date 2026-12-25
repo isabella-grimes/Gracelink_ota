@@ -21,7 +21,7 @@
  * hands over a payment token that is passed on once, in memory: a tour booking without it is never sent.
  */
 import {
-  airlineLooks, assertBalanced, canMove, commissionEntry, checkInvoice, checkPassengers, costEntry, exponent, feeEntry, fromMinor, isBookingSupplier, isGuest, isPrepaidSupplier, ContactInputSchema, TravellerInputSchema,
+  ageOn, airlineLooks, assertBalanced, canMove, commissionEntry, checkInvoice, checkPassengers, costEntry, exponent, feeEntry, fromMinor, isBookingSupplier, isGuest, isPrepaidSupplier, ContactInputSchema, TravellerInputSchema,
   priceOffer, publicOffer, refundEntry, saleEntry, SupplierRefusedError, supplierRefundEntry, UnknownOutcomeError, sha256Hex,
   type AdapterContext, type AirlineLook, type BookableAdapter, type BookingStatus, type CancelQuote, type HostedPayment, type InvoiceDoc, type InvoiceLine, type JournalEntry, type NormalizedOffer,
   type SellSetup, type SupplierOffer, type SupplierOrder, type SupplierVoucher, type TourAnswer, type TourLanguage, type TourPax, type TravellerInput,
@@ -163,6 +163,8 @@ export interface Quote {
   currency: string;
   price_changed: boolean;
   passenger_types: string[];
+  childAges?: number[];
+  infantAges?: number[];
   documents_required: boolean;
   nationality_required: boolean;
   /** the only nationalities the airline accepts on this fare, when it limits them */
@@ -203,6 +205,20 @@ async function quoteInternal(app: AppContext, searchId: string, offerId: string,
   } finally { flush(); }
   if (!setup.checkout.chargeCurrencies.includes(so.currency) || exponent(so.currency) !== 2) throw new CheckoutError('This fare cannot be paid online.', 409, 'currency');
   const offer = stored.offer;
+  // A refreshed supplier quote must still cover the family that searched.
+  const q = stored.query;
+  if (offer.category === 'flights' && (q.children || q.infants)) {
+    const count = (type: string) => so.passenger_types.filter(t => t === type).length;
+    if (count('adult') !== q.adults || count('child') !== q.children || count('infant_without_seat') !== q.infants ||
+        (q.childAges?.length ?? 0) !== q.children || (q.infantAges?.length ?? 0) !== q.infants) {
+      throw new CheckoutError('The passenger list has changed. Please search again.', 409, 'offer_gone');
+    }
+  }
+  if (offer.category === 'hotels' && q.roomGuests && (so.passenger_types.length !== q.roomGuests.length ||
+      q.roomGuests.some((room, i) => room.adults !== so.room_counts?.[i]?.adults ||
+        room.children.length !== so.room_counts?.[i]?.children))) {
+    throw new CheckoutError('The room occupancy could not be confirmed. Please search again.', 409, 'offer_gone');
+  }
   const p = so.hosted ? { sell_minor: so.amount_minor, currency: so.currency, markup_minor: 0, vat_minor: 0, rule_id: undefined } : priceOffer(setup, so.amount_minor, so.currency, {
     supplier: adapter.supplier, airline: so.offer.airline, origin: so.offer.origin, destination: so.offer.destination, cabin: so.offer.cabin ?? stored.query.cabin, passengers: so.passenger_ids.length, minSellMinor: so.min_sell_minor,
   });
@@ -212,6 +228,7 @@ async function quoteInternal(app: AppContext, searchId: string, offerId: string,
     offer: publicOffer({ ...mergeOffer(offer, so.offer), id: offer.id, price: Number(fromMinor(p.sell_minor, p.currency)), currency: p.currency, provider_name: offer.provider_name }),
     ...(offer.category === 'flights' ? { airlines: airlineLooks([offer]) } : {}),
     sell_minor: p.sell_minor, currency: p.currency, price_changed: shown !== p.sell_minor || offer.currency !== p.currency,
+    childAges: stored.query.childAges, infantAges: stored.query.infantAges,
     passenger_types: so.passenger_types, documents_required: so.documents_required, nationality_required: !!so.nationality_required, nationalities: so.nationalities, conditions: so.conditions, expires_at: so.expires_at,
     first_departure: so.first_departure, last_departure: so.last_departure, test_mode: so.test_mode, terms_url: setup.checkout.termsUrl,
     ...(so.hosted ? { paid_to_supplier: true } : {}),
@@ -254,7 +271,12 @@ function checkTravellers(ps: TravellerInput[], quote: Quote, today: string): str
   if (quote.category === 'hotels') return ps.length === quote.passenger_types.length && ps.every(isGuest) ? [] : [`Enter one lead guest for each room (${quote.passenger_types.length})`];
   const flyers = ps.filter((p): p is Exclude<TravellerInput, { type: 'guest' }> => !isGuest(p));
   const problems = checkPassengers(flyers, quote.passenger_types, quote.first_departure, quote.last_departure, quote.documents_required, today);
+  let child = 0, infant = 0;
   flyers.forEach((p, i) => {
+    const priced = p.type === 'child' ? quote.childAges?.[child++] : p.type === 'infant_without_seat' ? quote.infantAges?.[infant++] : undefined;
+    if (priced !== undefined && ageOn(p.born_on, quote.first_departure) !== priced) {
+      problems.push(`Passenger ${i + 1}: the date of birth does not match the age priced (${priced} on departure). Check the order of the children, or search again with the right age.`);
+    }
     if (quote.nationality_required && !p.nationality) problems.push(`Passenger ${i + 1}: nationality is required for this flight`);
     else if (quote.nationalities?.length && p.nationality && !quote.nationalities.includes(p.nationality)) problems.push(`Passenger ${i + 1}: the airline does not sell this fare to passengers with this nationality`);
   });

@@ -70,7 +70,7 @@ export default function LiteApiForm({ conn, user, onSaved }: { conn: any; meta: 
           {hosted
             ? <li>Prices are final: your markup under Selling setup is not added to them. You earn the commission set below; LiteAPI pays it out {hotels ? 'after the guest has checked out' : 'on its own schedule'}.</li>
             : <li>LiteAPI prices are requested without LiteAPI's margin. Your markup, fees and VAT are set under <a href="#/selling/pricing">Selling setup → Pricing</a>, not here.</li>}
-          {hotels && <li>Searches with children are skipped for now: hotels price children by age, which the search form does not ask for.</li>}
+          {hotels && <li>The hotel search sends each child’s age at check-in and the selected room.</li>}
         </ul>
       </div>
 
@@ -101,8 +101,8 @@ export default function LiteApiForm({ conn, user, onSaved }: { conn: any; meta: 
             <Field label="Most stops"><Select value={String(cfg.maxStops)} options={[['0', 'Direct only'], ['1', 'Up to 1 stop'], ['2', 'Up to 2 stops']]} onChange={(v) => set({ maxStops: Number(v) })} /></Field>
             <Field label="Results per search"><Num value={cfg.offerLimit} min={1} max={200} onInput={(v) => set({ offerLimit: v })} /></Field>
             <Field label="Country of sale" hint="2 letters"><Text mono value={cfg.pointOfSale} onInput={(v) => set({ pointOfSale: v.toUpperCase().slice(0, 2) })} /></Field>
-            <Field label="Child age sent to LiteAPI" hint="Children are priced at this age (2–11)"><Num value={cfg.childAge} min={2} max={11} onInput={(v) => set({ childAge: v })} /></Field>
-            <Field label="Infant age sent to LiteAPI" hint="0 or 1"><Num value={cfg.infantAge} min={0} max={1} onInput={(v) => set({ infantAge: v })} /></Field>
+            <Field label="Fallback child age" hint="Internal searches without ages only (2–11)"><Num value={cfg.childAge} min={2} max={11} onInput={(v) => set({ childAge: v })} /></Field>
+            <Field label="Fallback infant age" hint="Internal searches without ages only (0 or 1)"><Num value={cfg.infantAge} min={0} max={1} onInput={(v) => set({ infantAge: v })} /></Field>
             {!hosted && <Field label="Flight payment mode" hint="Leave on automatic unless LiteAPI support tells you which one your account needs"><Select value={cfg.prebookMode} options={[['auto', 'Automatic'], ['sdk', 'usePaymentSdk = true'], ['bypass', 'usePaymentSdk = false']]} onChange={(v) => set({ prebookMode: v })} /></Field>}
           </>}
         </div>

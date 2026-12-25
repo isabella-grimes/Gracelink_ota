@@ -42,7 +42,7 @@ export interface DuffelConfig {
   cacheSeconds: number;
   priority: number;
   rateLimit: { requests: number; perSeconds: number };
-  /** representative ages sent for children and infants (Duffel prices under-18s by age) */
+  /** fallback ages for internal searches without selections */
   childAge: number;
   infantAge: number;
 }
@@ -153,8 +153,8 @@ export class DuffelAdapter implements ProviderAdapter, BookingSupplier {
     if (q.returnDate) slices.push({ origin: q.destination, destination: q.origin, departure_date: q.returnDate });
     const passengers = [
       ...Array.from({ length: q.adults }, () => ({ type: 'adult' })),
-      ...Array.from({ length: q.children }, () => ({ age: this.cfg.childAge })),
-      ...Array.from({ length: q.infants }, () => ({ age: this.cfg.infantAge })),
+      ...Array.from({ length: q.children }, (_, i) => ({ age: q.childAges?.[i] ?? this.cfg.childAge })),
+      ...Array.from({ length: q.infants }, (_, i) => ({ age: q.infantAges?.[i] ?? this.cfg.infantAge })),
     ];
     const body: Record<string, unknown> = { slices, passengers, max_connections: this.cfg.maxConnections };
     if (q.cabin) body.cabin_class = CABIN_TO_DUFFEL[q.cabin] ?? 'economy';

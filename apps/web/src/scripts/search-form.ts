@@ -1,6 +1,7 @@
 /** Search form: category tabs, visa and general services, autocomplete combobox, travellers popover, multi-city legs, validation. */
 import { exactCountry, findCountries } from '@gracelink/core/countries';
 import { addDays, esc, getJson, isoDate, locale, localeHref, t } from './common';
+import { familyForm } from './family';
 import { startSearch } from './search-query';
 import { serviceHref, type VisaInfo } from './services';
 
@@ -193,7 +194,9 @@ export function initSearchForm() {
   const paxBtn = $<HTMLButtonElement>('[data-pax-toggle]');
   const pop = $('[data-pax-pop]');
   const cabin = $<HTMLSelectElement>('select[name="cabin"]');
+  const family = familyForm(form, params, locale() === 'ar');
   const renderPax = () => {
+    family.flight(counts.children, counts.infants);
     for (const k of Object.keys(counts)) {
       $(`[data-count="${k}"]`).textContent = String(counts[k]);
       $<HTMLInputElement>(`input[name="${k}"]`).value = String(counts[k]);
@@ -202,7 +205,7 @@ export function initSearchForm() {
       const [k, d] = b.dataset.step!.split(':');
       const total = counts.adults + counts.children + counts.infants;
       const next = counts[k] + Number(d);
-      b.disabled = next < (k === 'adults' ? 1 : 0) || (Number(d) > 0 && total >= 9) || (k === 'infants' && next > counts.adults);
+      b.disabled = next < (k === 'adults' ? 1 : 0) || (Number(d) > 0 && total >= 9) || (k === 'infants' && next > Math.min(4, counts.adults));
     }
     const n = counts.adults + counts.children + counts.infants;
     paxBtn.textContent = `${n} · ${cabin.options[cabin.selectedIndex].text}`;
@@ -242,7 +245,7 @@ export function initSearchForm() {
   for (const k of Object.keys(counts)) if (p(k)) counts[k] = Math.max(k === 'adults' ? 1 : 0, Math.min(9, Number(p(k)) || 0));
   if (p('cabin')) cabin.value = p('cabin');
   if (p('location')) { $<HTMLInputElement>('#s-loc').value = p('location'); $<HTMLInputElement>('input[name="dest"]').value = p('dest'); }
-  if (p('guests')) {
+  if (p('guests') && !p('roomGuests')) {
     $<HTMLSelectElement>('select[name="guests"]').value = p('guests');
     $<HTMLSelectElement>('select[name="pax"]').value = p('guests').split(':')[0];
   }
@@ -289,6 +292,8 @@ export function initSearchForm() {
         if (trip === 'round') out.set('return', ret.value);
       }
       for (const k of Object.keys(counts)) out.set(k, String(counts[k]));
+      const ageError = family.saveFlight(out);
+      if (ageError) { togglePop(true); return fail(ageError); }
       out.set('cabin', cabin.value);
       if ($<HTMLInputElement>('input[name="flex"]').checked) out.set('flex', '1');
     } else {
@@ -299,7 +304,10 @@ export function initSearchForm() {
       const dest = $<HTMLInputElement>('input[name="dest"]').value;
       if (dest) out.set('dest', dest);
       out.set('checkin', cin.value); out.set('checkout', cout.value);
-      if (cat === 'hotels') out.set('guests', $<HTMLSelectElement>('select[name="guests"]').value);
+      if (cat === 'hotels') {
+        const issue = family.saveHotel(out);
+        if (issue) return fail(issue);
+      }
       else if (cat === 'tours') out.set('guests', `${$<HTMLSelectElement>('select[name="pax"]').value}:1`);
     }
     startSearch(out);

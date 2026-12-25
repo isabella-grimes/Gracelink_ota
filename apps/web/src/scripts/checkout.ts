@@ -11,7 +11,7 @@ import { bookedTourHtml } from './tour-view';
 
 interface Quote {
   search_id: string; offer_id: string; category: string; offer: NormalizedOffer; airlines?: SearchResponse['airlines']; sell_minor: number; currency: string; price_changed: boolean;
-  passenger_types: string[]; documents_required: boolean; nationality_required?: boolean; nationalities?: string[]; conditions: string[]; expires_at?: string;
+  passenger_types: string[]; childAges?: number[]; infantAges?: number[]; documents_required: boolean; nationality_required?: boolean; nationalities?: string[]; conditions: string[]; expires_at?: string;
   first_departure: string; last_departure: string; test_mode: boolean; terms_url: string; paid_to_supplier?: boolean;
 }
 
@@ -117,13 +117,20 @@ function guestHtml(i: number) {
   </fieldset>`;
 }
 
-function passengerHtml(i: number, type: string, docsRequired: boolean, countries: string, nationalities: string | null) {
+/** The age each child and infant was priced at, in passenger order. */
+function pricedAges(q: Quote): (number | undefined)[] {
+  let child = 0, infant = 0;
+  return q.passenger_types.map((type) => (type === 'child' ? q.childAges?.[child++] : type === 'infant_without_seat' ? q.infantAges?.[infant++] : undefined));
+}
+const ageOn = (born: string, on: string) => Number(on.slice(0, 4)) - Number(born.slice(0, 4)) - (on.slice(5) < born.slice(5) ? 1 : 0);
+
+function passengerHtml(i: number, type: string, age: number | undefined, docsRequired: boolean, countries: string, nationalities: string | null) {
   if (type === 'guest') return guestHtml(i);
   const p = `p${i}`;
   const today = new Date().toISOString().slice(0, 10);
   const titles = ['mr', 'ms', 'mrs', 'miss', ...(type === 'adult' ? ['dr'] : [])].map((v) => `<option value="${v}">${esc(t(`co.title.${v}`))}</option>`).join('');
   return `<fieldset class="co-pax" data-pax="${i}" data-type="${esc(type)}">
-    <legend>${esc(t('co.passengerN', { n: i + 1 }))} · ${esc(t(`co.type.${type}`))}</legend>
+    <legend>${esc(t('co.passengerN', { n: i + 1 }))} · ${esc(t(`co.type.${type}`))}${age === undefined ? '' : ` · ${esc(t('co.agePriced', { n: age }))}`}</legend>
     <div class="fields co-grid">
       ${field(`${p}-title`, t('co.title.label'), `<select id="${p}-title" name="title" required>${titles}</select>`)}
       ${field(`${p}-given`, t('co.given'), `<input id="${p}-given" name="given_name" required maxlength="50" autocomplete="${i === 0 ? 'given-name' : 'off'}" dir="ltr" spellcheck="false" autocapitalize="characters">`)}
@@ -178,6 +185,7 @@ export function initCheckout() {
   if (!/^[a-z0-9]{4,40}$/i.test(s) || !/^[a-z0-9]{4,60}$/i.test(o)) { show('[data-loading]', false); show('[data-gone]'); return; }
 
   let quote: Quote;
+  let ages: (number | undefined)[] = [];
 
   const renderQuote = (q: Quote) => {
     quote = q;
@@ -201,7 +209,8 @@ export function initCheckout() {
   };
 
   const renderForm = (q: Quote) => {
-    $('[data-pax-list]', root)!.innerHTML = q.passenger_types.map((type, i) => passengerHtml(i, type, q.documents_required, countryOptions(), q.nationality_required ? countryOptions(q.nationalities) : null)).join('');
+    ages = pricedAges(q);
+    $('[data-pax-list]', root)!.innerHTML = q.passenger_types.map((type, i) => passengerHtml(i, type, ages[i], q.documents_required, countryOptions(), q.nationality_required ? countryOptions(q.nationalities) : null)).join('');
     show('[data-form]');
   };
 
@@ -237,7 +246,7 @@ export function initCheckout() {
       const nationality = read(fs, 'nationality');
       if (quote.nationality_required && !nationality) bad(`${p}-nat`, t('co.err.required'));
       const gender = read(fs, 'gender'); if (!gender) bad(`${p}-gender`, t('co.err.required'));
-      const born = read(fs, 'born_on'); if (!born) bad(`${p}-born`, t('co.err.required'));
+      const born = read(fs, 'born_on'); if (!born) bad(`${p}-born`, t('co.err.required')); else if (ages[i] !== undefined && ageOn(born, quote.first_departure) !== ages[i]) bad(`${p}-born`, t('co.err.age', { n: ages[i]! }));
       const number = read(fs, 'doc_number').toUpperCase().replace(/\s+/g, ''), country = read(fs, 'doc_country'), expires = read(fs, 'doc_expires');
       const anyDoc = !!(number || country || expires);
       if (quote.documents_required || anyDoc) {

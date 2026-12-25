@@ -284,7 +284,7 @@ Optional extra lock on the admin panel: Cloudflare Zero Trust → Access → add
 Open `https://gracelinktravel.com/admin/`, enter `SETUP_TOKEN` and create the super admin. Then:
 
 1. **Partner APIs**: connect the referral partners you have a key for. See [Partner APIs](#partner-apis). Travelpayouts widgets go in **Content → Official partners** instead: see [Our official partners](#our-official-partners).
-2. **Settings**: check currencies and replace the placeholder exchange rates (only SAR/USD is a real peg).
+2. In **Settings**, review manual fallback rates and optionally enable automatic display rates. See the [Phase 2 checks](PHASE2.md) before enabling sales.
 3. **Content**: review contacts, popular routes (shown as related routes on route pages) and destinations (their own pages), add your partner widgets under **Official partners**, then **Rebuild site**. The home page does not list popular routes or destinations.
 4. **My account** (bottom of the menu): set up your authenticator app. Then **Users & audit**: add managers (manage connectors, content, settings, bookings) and viewers (read-only), and switch on **Everyone must use an authenticator app**. See [Two-step login](#two-step-login-authenticator-app).
 5. **Direct selling** (to sell tickets and rooms yourself): Duffel and/or LiteAPI, Stripe, company and VAT details, pricing, then switch on online booking. See [Direct selling](#direct-selling-own-ota).
@@ -389,7 +389,7 @@ Good to know:
 - **Fees at the hotel:** taxes the guest pays on arrival are shown in results, at checkout and on the booking.
 - **Live results:** flights and hotels appear on the page while LiteAPI is still searching. See [How fast a search is](#how-fast-a-search-is).
 - **Flight payment mode:** leave it on *Automatic* unless LiteAPI support says your account needs another setting.
-- **Not covered yet:** hotel searches with children (LiteAPI needs their ages) and multi-city flights. LiteAPI does not list e-ticket numbers, so the airline reference is shown instead.
+- **Families** can enter each child's age and select rooms. Multi-city flights still use separate searches. LiteAPI does not list e-ticket numbers, so the airline reference is shown instead.
 - This is separate from the [LiteAPI hotels](#liteapi-hotels) partner connection, which sends travellers to LiteAPI's own booking site. Switch on one of the two for hotels, otherwise the same hotel can appear twice.
 
 ### Viator as a booking supplier
@@ -696,7 +696,7 @@ Check in the sandbox before going live:
 Not automatic yet:
 
 - **Bookings and commission:** LiteAPI's docs show no webhook, so they don't arrive as postbacks. You can list bookings in LiteAPI filtered by the `CLICK_ID` tag; a scheduled import is a possible next step.
-- **Children:** the hotel search form doesn't ask for children's ages, which LiteAPI needs, so children are not sent.
+- **Families** can use Custom rooms & children. The occupancies template variable includes the child ages in each room. A hotel connection whose request uses none of `{occupancies}`, `{children}` and `{passengers}` is skipped for searches with children, because its price would leave them out.
 
 ## Adding a new API from the admin panel (no code, no redeploy)
 

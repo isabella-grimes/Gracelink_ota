@@ -423,8 +423,8 @@ export class LiteApiFlightsAdapter extends LiteApiBase implements ProviderAdapte
     if (q.returnDate) legs.push({ origin: q.destination, destination: q.origin, date: q.returnDate, direction: 'INBOUND' });
     const body = {
       legs, adults: q.adults, children: q.children, infants: q.infants,
-      ...(q.children ? { childrenAges: Array(q.children).fill(this.cfg.childAge) } : {}),
-      ...(q.infants ? { infantAges: Array(q.infants).fill(this.cfg.infantAge) } : {}),
+      ...(q.children ? { childrenAges: q.childAges ?? Array(q.children).fill(this.cfg.childAge) } : {}),
+      ...(q.infants ? { infantAges: q.infantAges ?? Array(q.infants).fill(this.cfg.infantAge) } : {}),
       ...(q.cabin ? { cabinClass: CABIN_TO[q.cabin] ?? 'ECONOMY' } : {}),
       currency: this.currencyFor(q), country: this.cfg.pointOfSale,
       ...(!this.hosted ? { margin: { rateSearch: 0, seats: 0, bags: 0, penalties: 0 } } : this.cfg.marginPercent != null ? { margin: { rateSearch: this.cfg.marginPercent } } : {}),
@@ -728,8 +728,9 @@ export class LiteApiHotelsAdapter extends LiteApiBase implements ProviderAdapter
   constructor(id: string, readonly cfg: LiteApiHotelsConfig, apiBase = LITEAPI_API, bookBase = LITEAPI_BOOK) { super(id, cfg, apiBase, bookBase); }
 
   supports(q: SearchQuery): boolean {
-    // children need their ages, which the hotel search form does not ask for
-    return q.category === 'hotels' && !!q.departDate && !!q.returnDate && q.returnDate > q.departDate && q.adults >= 1 && !q.children && !q.infants && !!hotelPlace(q);
+    // Never silently search adults-only when the request includes children.
+    return q.category === 'hotels' && !!q.departDate && !!q.returnDate && q.returnDate > q.departDate && q.adults >= 1 && !q.infants && !!hotelPlace(q)
+      && (!q.children || q.roomGuests?.reduce((n, room) => n + room.children.length, 0) === q.children);
   }
 
   healthCheck(ctx: AdapterContext): Promise<HealthResult> { return this.health(ctx, '/data/currencies'); }
@@ -892,7 +893,8 @@ export class LiteApiHotelsAdapter extends LiteApiBase implements ProviderAdapter
     const date = (s: unknown) => (/^\d{4}-\d{2}-\d{2}/.test(String(s)) ? String(s).slice(0, 10) : '');
     const checkin = date(d?.checkin), checkout = date(d?.checkout);
     if (typeof d?.prebookId !== 'string' || !BOOKING_ID.test(d.prebookId) || !checkin || !checkout) throw gone();
-    const rates = rts.flatMap((r) => list(r.rates));
+    // in the order the rooms were asked for: checkout compares them with the search and names a lead guest for each
+    const rates = rts.flatMap((r) => list(r.rates)).sort((a, b) => (Number(a.occupancyNumber) || 0) - (Number(b.occupancyNumber) || 0));
     const rt = { ...rts[0], rates, suggestedSellingPrice: d.suggestedSellingPrice ?? rts[0]?.suggestedSellingPrice };
     const n = this.toOffer(rt, supplierOfferId, { checkin, checkout, sandbox: this.sandbox(ctx) || this.json(res)?.sandbox === true, price: { amount: d.price, currency: d.currency } });
     if (!n?._supplier || !n.direct) throw gone();
@@ -901,6 +903,7 @@ export class LiteApiHotelsAdapter extends LiteApiBase implements ProviderAdapter
     return {
       supplier_offer_id: supplierOfferId, amount_minor: n._supplier.supplier_amount_minor, currency: n.currency,
       min_sell_minor: n._supplier.min_sell_minor, session_id: d.prebookId,
+      room_counts: rates.map(r => ({ adults: Number(r.adultCount), children: Number(r.childCount ?? 0) })),
       passenger_ids: n._supplier.supplier_passenger_ids, passenger_types: n.direct.passenger_types, documents_required: false,
       refundable: n.direct.refundable,
       conditions: [
