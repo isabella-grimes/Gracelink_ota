@@ -1,22 +1,27 @@
 /** Admin API. Session cookie + CSRF header + role checks on every route. */
+import { fitPreview } from './preview';
 import { Hono, type Context, type Next } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
-import { z } from 'zod';
+import * as z from 'zod';
 import {
   blankDefinition, isBookingSupplier, maskText, CATEGORIES, NORMALIZED_FIELDS, TRANSFORMS, REQUEST_VARS, GenericConnector, sampleQuery,
-  OwnBookingSchema, OwnFaresSchema, OWN_PROVIDER_ID, OWN_PROVIDER_NAME, VisaSetupSchema, VisaCheckSchema, tamreerUrls,
+  OwnBookingSchema, OwnFaresSchema, PartnerWidgetsSchema, OWN_PROVIDER_ID, OWN_PROVIDER_NAME, VisaSetupSchema, VisaCheckSchema, tamreerUrls,
   type ParsedResponse, type SearchQuery,
 } from '@gracelink/core';
 import type { AppContext } from './platform';
 import {
-  audit, buildAdapter, BuiltinDuffelSchema, BuiltinTravelpayoutsSchema, BUILTINS, CONTENT_KEYS, createConnector, definitionSecrets, getAllContent, getConnector, getContent,
+  audit, buildAdapter, BuiltinDuffelSchema, builtinCategory, BUILTIN_INFO, BUILTINS, CONTENT_KEYS, createConnector, definitionSecrets, getAllContent, getConnector, getContent,
   getPrivateSetting, getSettings, listConnectors, listSecretHints, loadSecrets, now, saveSettings, setContent, setPrivateSetting,
-  setSecret, SettingsSchema, updateConnectorDefinition, validateConnectorInput, type ConnectorRow, type ContentKey,
+  setSecret, SettingsChange, updateConnectorDefinition, validateConnectorInput, type ConnectorRow, type ContentKey,
 } from './repo';
 import { allowPrivate, makeContext, rateLimitAllow, writeProviderLogs } from './search';
 import { decryptSecret, encryptSecret, hashIp, hashPassword, randomToken, sha256Hex, shortId, timingSafeEqual, verifyPassword, visaTravellersAad } from './security';
 import { SearchInput } from './routes-public';
 import { salesRoutes } from './routes-sales';
+import { crmRoutes } from './routes-crm';
+import { twoStepRoutes } from './routes-two-step';
+import { CHALLENGE_SECONDS, isRequired, openChallenge, takeTry, turnOff, twoStepState, useCode } from './two-step';
+import { maskIp } from './visitor';
 import { deleteAppSecret, setAppSecret, TAMREER_SECRETS, tamreerCheck, tamreerHints, tamreerSignIn } from './tamreer';
 
 type Role = 'super_admin' | 'manager' | 'viewer';
@@ -28,6 +33,8 @@ export const adminRoutes = new Hono<HEnv>();
 const SESSION_TTL = 8 * 3600_000;
 const IDLE_TTL = 2 * 3600_000;
 const cookieName = (app: AppContext) => (app.isDev ? 'gl_admin' : '__Host-gl_admin');
+/** password accepted, code still to come */
+const stepCookie = (app: AppContext) => (app.isDev ? 'gl_step' : '__Host-gl_step');
 const ip = (c: Context) => c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for')?.split(',')[0].trim() || '0.0.0.0';
 const RANK: Record<Role, number> = { viewer: 1, manager: 2, super_admin: 3 };
 
@@ -40,8 +47,8 @@ async function requireSession(c: Context<HEnv>, next: Next) {
   const token = getCookie(c, cookieName(app));
   if (!token) return c.json({ error: 'Not signed in' }, 401);
   const h = await sha256Hex(token);
-  const row = await app.db.first<{ user_id: string; csrf_token: string; expires_at: number; last_seen_at: number; email: string; name: string | null; role: Role; disabled: number }>(
-    'SELECT s.user_id, s.csrf_token, s.expires_at, s.last_seen_at, u.email, u.name, u.role, u.disabled FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id_hash=?', h);
+  const row = await app.db.first<{ user_id: string; csrf_token: string; expires_at: number; last_seen_at: number; email: string; name: string | null; role: Role; disabled: number; two_step: number }>(
+    'SELECT s.user_id, s.csrf_token, s.expires_at, s.last_seen_at, u.email, u.name, u.role, u.disabled, u.totp_enc IS NOT NULL AS two_step FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id_hash=?', h);
   const t = now();
   if (!row || row.disabled || row.expires_at < t || row.last_seen_at + IDLE_TTL < t) {
     if (row) await app.db.run('DELETE FROM sessions WHERE id_hash=?', h);
@@ -51,6 +58,10 @@ async function requireSession(c: Context<HEnv>, next: Next) {
   if (c.req.method !== 'GET' && c.req.method !== 'HEAD') {
     const sent = c.req.header('x-csrf-token') || '';
     if (!timingSafeEqual(sent, row.csrf_token)) return c.json({ error: 'CSRF token missing or invalid' }, 403);
+  }
+  // two-step login is required and this person has none yet: only setting it up (and signing out) works
+  if (!row.two_step && !/^\/api\/admin\/(me|logout|me\/two-step(\/[a-z-]+)?)$/.test(new URL(c.req.url).pathname) && (await isRequired(app.db))) {
+    return c.json({ error: 'Set up your authenticator app first', code: 'two_step_setup' }, 403);
   }
   if (t - row.last_seen_at > 60_000) app.defer(app.db.run('UPDATE sessions SET last_seen_at=? WHERE id_hash=?', t, h));
   c.set('user', { id: row.user_id, email: row.email, name: row.name, role: row.role, csrf: row.csrf_token, sessionHash: h });
@@ -115,7 +126,7 @@ adminRoutes.post('/login', async (c) => {
   if (!(await rateLimitAllow(app, `login:${ipHash}`, 10, 900))) return c.json({ error: 'Too many login attempts. Try again in 15 minutes.' }, 429);
   const p = z.object({ email: z.string().email().max(200), password: z.string().min(1).max(200) }).safeParse(await c.req.json().catch(() => ({})));
   if (!p.success) return c.json({ error: 'Email and password are required' }, 400);
-  const u = await app.db.first<{ id: string; email: string; name: string | null; password_hash: string; role: Role; disabled: number; failed_logins: number; locked_until: number | null }>('SELECT * FROM users WHERE email=?', p.data.email.toLowerCase());
+  const u = await app.db.first<{ id: string; email: string; name: string | null; password_hash: string; role: Role; disabled: number; failed_logins: number; locked_until: number | null; totp_enc: string | null }>('SELECT * FROM users WHERE email=?', p.data.email.toLowerCase());
   const t = now();
   if (u?.locked_until && u.locked_until > t) return c.json({ error: 'Account temporarily locked after failed attempts. Try again later.' }, 423);
   const ok = u ? await verifyPassword(p.data.password, u.password_hash) : await verifyPassword(p.data.password, 'pbkdf2$100000$AAAAAAAAAAAAAAAAAAAAAA==$AAAA'); // equalize timing
@@ -127,15 +138,53 @@ adminRoutes.post('/login', async (c) => {
     }
     return c.json({ error: 'Invalid email or password' }, 401);
   }
-  await app.db.run('UPDATE users SET failed_logins=0, locked_until=NULL, last_login_at=? WHERE id=?', t, u.id);
+  if (u.totp_enc) {
+    // the count of failed tries stays: it is cleared once the code was right too
+    const token = randomToken(32);
+    await openChallenge(app.db, u.id, token);
+    setCookie(c, stepCookie(app), token, { httpOnly: true, secure: !app.isDev, sameSite: 'Strict', path: '/', maxAge: CHALLENGE_SECONDS });
+    return c.json({ twoStep: true });
+  }
+  return welcome(c, u, null);
+});
+
+/** Both steps are done (or the person has only a password): the session starts here. */
+async function welcome(c: Context<HEnv>, u: { id: string; email: string; name: string | null; role: Role }, second: 'app' | 'recovery' | null) {
+  const app = c.get('app');
+  await app.db.run('UPDATE users SET failed_logins=0, locked_until=NULL, last_login_at=? WHERE id=?', now(), u.id);
   const csrf = await createSession(c, u.id);
-  await audit(app.db, { id: u.id, email: u.email }, 'auth.login', 'user', u.id, null, ipHash);
-  return c.json({ user: { id: u.id, email: u.email, name: u.name, role: u.role }, csrfToken: csrf });
+  await audit(app.db, { id: u.id, email: u.email }, 'auth.login', 'user', u.id, second ? { second_step: second } : null, await hashIp(ip(c), app.env.IP_HASH_SALT));
+  return c.json({ user: { id: u.id, email: u.email, name: u.name, role: u.role }, csrfToken: csrf, twoStep: await twoStepState(app.db, u.id) });
+}
+
+/** The second step: a code from the authenticator app, or a recovery code. */
+adminRoutes.post('/login/code', async (c) => {
+  const app = c.get('app');
+  const ipHash = await hashIp(ip(c), app.env.IP_HASH_SALT);
+  if (!(await rateLimitAllow(app, `login2:${ipHash}`, 20, 900))) return c.json({ error: 'Too many login attempts. Try again in 15 minutes.' }, 429);
+  const p = z.object({ code: z.string().min(6).max(20) }).safeParse(await c.req.json().catch(() => ({})));
+  const token = getCookie(c, stepCookie(app));
+  const over = () => { deleteCookie(c, stepCookie(app), { path: '/', secure: !app.isDev }); return c.json({ error: 'This took too long. Sign in again.', code: 'start_again' }, 401); };
+  if (!token) return over();
+  const h = await sha256Hex(token);
+  const u = await app.db.first<{ id: string; email: string; name: string | null; role: Role; disabled: number; totp_enc: string | null }>(
+    'SELECT u.id, u.email, u.name, u.role, u.disabled, u.totp_enc FROM login_challenges l JOIN users u ON u.id=l.user_id WHERE l.id_hash=? AND l.expires_at>?', h, now());
+  if (!u || u.disabled || !u.totp_enc) return over();
+  if (!p.success) return c.json({ error: 'Enter the 6-digit code from your app' }, 400);
+  if (!(await takeTry(app.db, u.id))) return c.json({ error: 'Account temporarily locked after failed attempts. Try again later.' }, 423);
+  const how = await useCode(app, u, p.data.code);
+  if (!how) {
+    await audit(app.db, { id: u.id, email: u.email }, 'auth.code_failed', 'user', u.id, null, ipHash);
+    return c.json({ error: 'The code is wrong or was already used. Wait for the next one.' }, 401);
+  }
+  await app.db.run('DELETE FROM login_challenges WHERE id_hash=?', h);
+  deleteCookie(c, stepCookie(app), { path: '/', secure: !app.isDev });
+  return welcome(c, u, how);
 });
 
 adminRoutes.use('/*', async (c, next) => {
   const p = new URL(c.req.url).pathname;
-  if (/\/admin\/(login|setup)$/.test(p)) return next();
+  if (/^\/api\/admin\/(login|login\/code|setup)$/.test(p)) return next();
   return requireSession(c, next);
 });
 
@@ -146,9 +195,9 @@ adminRoutes.post('/logout', async (c) => {
   return c.json({ ok: true });
 });
 
-adminRoutes.get('/me', (c) => {
+adminRoutes.get('/me', async (c) => {
   const u = c.get('user');
-  return c.json({ user: { id: u.id, email: u.email, name: u.name, role: u.role }, csrfToken: u.csrf });
+  return c.json({ user: { id: u.id, email: u.email, name: u.name, role: u.role }, csrfToken: u.csrf, twoStep: await twoStepState(c.get('app').db, u.id) });
 });
 
 adminRoutes.post('/me/password', async (c) => {
@@ -160,6 +209,7 @@ adminRoutes.post('/me/password', async (c) => {
   if (!row || !(await verifyPassword(p.data.current, row.password_hash))) return c.json({ error: 'Current password is wrong' }, 400);
   await app.db.run('UPDATE users SET password_hash=? WHERE id=?', await hashPassword(p.data.next), u.id);
   await app.db.run('DELETE FROM sessions WHERE user_id=? AND id_hash<>?', u.id, u.sessionHash);
+  await app.db.run('DELETE FROM login_challenges WHERE user_id=?', u.id);
   await audit(app.db, u, 'auth.password_changed', 'user', u.id, null);
   return c.json({ ok: true });
 });
@@ -174,7 +224,6 @@ adminRoutes.get('/meta', (c) => c.json({
   deeplinkVariables: ['deeplink', 'provider_offer_id', 'sub_id', 'click_id', 'marker', 'affiliate_id', 'price', 'currency', 'airline', 'flight_number', 'depart_at', 'hotel_name', 'title', 'origin', 'destination', 'depart_date', 'return_date', 'adults', 'locale'],
   blank: blankDefinition('flights'),
   blankHotels: blankDefinition('hotels'),
-  travelpayoutsDefaults: BuiltinTravelpayoutsSchema.parse({}),
   duffelDefaults: BuiltinDuffelSchema.parse({}),
 }));
 
@@ -223,7 +272,7 @@ adminRoutes.post('/connectors', role('manager'), async (c) => {
   if (!p.success) return c.json({ error: 'Invalid input', issues: issues(p.error) }, 400);
   const v = validateConnectorInput(p.data.kind, p.data.builtin ?? null, p.data.definition, allowPrivate(app));
   if (!v.ok) return c.json({ error: 'Connector definition is invalid', issues: v.errors }, 400);
-  const id = shortId(p.data.kind === 'builtin' ? (p.data.builtin === 'duffel' ? 'df' : 'tp') : 'cn');
+  const id = shortId(p.data.kind === 'builtin' ? BUILTIN_INFO[p.data.builtin!].prefix : 'cn');
   const row = await createConnector(app.db, { id, kind: p.data.kind, builtin: p.data.builtin ?? null, definition: v.definition, userId: c.get('user').id, note: p.data.note });
   await audit(app.db, c.get('user'), 'connector.created', 'connector', id, { name: row.name, kind: row.kind }, null);
   return c.json({ connector: publicConnector(row, []) }, 201);
@@ -342,7 +391,7 @@ adminRoutes.post('/connectors/import', role('manager'), async (c) => {
   if (!p.success) return c.json({ error: 'Not a GraceLink connector export file', issues: issues(p.error) }, 400);
   const v = validateConnectorInput(p.data.kind, p.data.builtin ?? null, p.data.definition, allowPrivate(app));
   if (!v.ok) return c.json({ error: 'Imported definition is invalid', issues: v.errors }, 400);
-  const id = shortId(p.data.kind === 'builtin' ? (p.data.builtin === 'duffel' ? 'df' : 'tp') : 'cn');
+  const id = shortId(p.data.kind === 'builtin' ? BUILTIN_INFO[p.data.builtin!].prefix : 'cn');
   const row = await createConnector(app.db, { id, kind: p.data.kind, builtin: p.data.builtin ?? null, definition: v.definition, userId: c.get('user').id, note: 'imported' });
   await audit(app.db, c.get('user'), 'connector.imported', 'connector', id, { name: row.name }, null);
   return c.json({ connector: publicConnector(row, []) }, 201);
@@ -374,7 +423,7 @@ adminRoutes.post('/connectors/test', role('manager'), async (c) => {
   const saved = p.data.connectorId ? await loadSecrets(app, p.data.connectorId) : {};
   const secrets = { ...saved, ...Object.fromEntries(Object.entries(p.data.secretOverrides).filter(([, val]) => val !== '')) };
   const ctx = makeContext(app, adapter, secrets, { captureBodies: true });
-  const category = p.data.kind === 'builtin' ? 'flights' : (v.definition as any).category;
+  const category = p.data.kind === 'builtin' ? builtinCategory(p.data.builtin ?? null) : (v.definition as any).category;
   let q: SearchQuery = sampleQuery(category);
   if (p.data.query) {
     const qp = SearchInput.safeParse({ ...(p.data.query as object), category });
@@ -391,8 +440,10 @@ adminRoutes.post('/connectors/test', role('manager'), async (c) => {
       const raw = await adapter.search(q, ctx);
       const n = adapter.normalize(raw, q);
       const previews = adapter instanceof GenericConnector ? (raw.payloads as ParsedResponse[]).map((pp) => ({ format: pp.format, data: pp.preview })) : raw.payloads.map((pp) => ({ format: 'json', data: pp }));
-      result = { ok: true, offers: n.offers.slice(0, 50), offerCount: n.offers.length, warnings: n.warnings, providerError: n.providerError, previews: JSON.parse(maskText(JSON.stringify(previews).slice(0, 600_000), secrets) || '[]') };
-      // booking suppliers (Duffel) sell on GraceLink checkout, so there is no partner link to build
+      const fitted = previews.map((pp) => fitPreview(pp.data, Math.floor(600_000 / previews.length)));
+      const small = previews.map((pp, i) => ({ format: pp.format, data: fitted[i].data }));
+      result = { ok: true, offers: n.offers.slice(0, 50), offerCount: n.offers.length, warnings: n.warnings, providerError: n.providerError, previews: JSON.parse(maskText(JSON.stringify(small), secrets) || '[]'), previewCut: fitted.some((f) => f.cut) };
+      // booking suppliers (Duffel, LiteAPI) sell on GraceLink checkout, so there is no partner link to build
       if (isBookingSupplier(adapter)) result.bookedOnCheckout = true;
       else if (n.offers[0]) {
         try { result.sampleDeepLink = maskText(await adapter.buildDeepLink(n.offers[0], { subId: 'gl_test_subid', clickId: 'c_test', query: q }, ctx), secrets); }
@@ -471,7 +522,7 @@ adminRoutes.get('/analytics', async (c) => {
     app.db.first<{ n: number }>('SELECT COUNT(*) AS n FROM visa_requests WHERE created_at BETWEEN ? AND ?', from, to),
     app.db.first<{ n: number }>('SELECT COUNT(*) AS n FROM visa_checks WHERE http_status IS NOT NULL AND created_at BETWEEN ? AND ?', from, to),
   ]);
-  const names: Record<string, string> = { [OWN_PROVIDER_ID]: `${OWN_PROVIDER_NAME} (own fares)`, ...Object.fromEntries((await listConnectors(app.db)).map((r) => [r.id, r.name])) };
+  const names: Record<string, string> = { [OWN_PROVIDER_ID]: `${OWN_PROVIDER_NAME} (own fares)`, ...Object.fromEntries((await app.db.all<{ id: string; name: string }>('SELECT id,name FROM connectors')).map((r) => [r.id, r.name])) };
   const ids = new Set([...byConnector.map((x) => x.connector_id), ...convByConnector.map((x) => x.connector_id), ...perf.map((x) => x.connector_id), ...waByConnector.map((x) => x.connector_id)]);
   const connectors = [...ids].map((id) => {
     const k = byConnector.find((x) => x.connector_id === id)?.clicks ?? 0;
@@ -516,8 +567,8 @@ adminRoutes.get('/clicks', async (c) => {
   if (p.data.status) { where.push('status=?'); args.push(p.data.status); }
   if (p.data.channel) { where.push('channel=?'); args.push(p.data.channel); }
   if (p.data.lead) { where.push('lead_status=?'); args.push(p.data.lead); }
-  const rows = await c.get('app').db.all<Record<string, unknown>>(`SELECT id, sub_id, search_id, connector_id, category, route, price, currency, display_price, display_currency, target_host, status, error, country, locale, created_at, channel, details, lead_status, lead_note, lead_updated_at FROM clicks ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY created_at DESC LIMIT 200`, ...args);
-  return c.json({ clicks: rows.map((r) => ({ ...r, details: r.details ? safeJson(String(r.details)) : null, reference: r.channel === 'whatsapp' ? String(r.sub_id).toUpperCase() : null })) });
+  const rows = await c.get('app').db.all<Record<string, unknown>>(`SELECT id, sub_id, search_id, connector_id, category, route, price, currency, display_price, display_currency, target_host, status, error, country, locale, created_at, channel, details, lead_status, lead_note, lead_updated_at, ip, region, city FROM clicks ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY created_at DESC LIMIT 200`, ...args);
+  return c.json({ clicks: rows.map((r) => ({ ...r, ip: c.get('user').role === 'viewer' ? maskIp(r.ip as string | null) : r.ip, details: r.details ? safeJson(String(r.details)) : null, reference: r.channel === 'whatsapp' ? String(r.sub_id).toUpperCase() : null })) });
 });
 
 function safeJson(s: string): unknown {
@@ -665,17 +716,12 @@ adminRoutes.get('/audit', role('manager'), async (c) => {
 
 const ContentValidators: Partial<Record<ContentKey, z.ZodTypeAny>> = {
   popular_routes: z.array(z.object({ origin: z.string().regex(/^[A-Z]{3}$/), destination: z.string().regex(/^[A-Z]{3}$/) })).max(60),
-  widgets: z.array(z.object({
-    id: z.string().max(40), placement: z.enum(['home', 'results', 'route']), title: z.string().max(100).optional(), active: z.boolean().default(true),
-    // only script URLs from Travelpayouts widget hosts are rendered by the site
-    scriptUrl: z.string().url().refine((u) => /^https:\/\/(tp\.media|tpwgt\.com|tpembd\.com|tpemd\.com|www\.travelpayouts\.com)\//.test(u), 'Widget script must be a Travelpayouts widget URL (tp.media, tpwgt.com, tpembd.com, tpemd.com)'),
-  })).max(20),
+  widgets: PartnerWidgetsSchema,
 };
 
 const localized = z.object({ en: z.string().max(2000).default(''), ar: z.string().max(2000).default('') });
-ContentValidators.banners = z.array(z.object({ id: z.string().max(40), title: localized, subtitle: localized, image: z.string().max(500).default(''), link: z.string().max(500).default(''), active: z.boolean().default(true) })).max(20);
-ContentValidators.deals = z.array(z.object({ id: z.string().max(40), origin: z.string().regex(/^[A-Z]{3}$/), destination: z.string().regex(/^[A-Z]{3}$/), title: localized, fromPrice: z.number().nullable().default(null), currency: z.string().regex(/^[A-Z]{3}$/).default('GBP'), image: z.string().max(500).default(''), active: z.boolean().default(true) })).max(40);
-ContentValidators.destinations = z.array(z.object({ code: z.string().regex(/^[A-Z]{3}$/), name: localized, country: z.string().max(2), intro: localized, image: z.string().max(500).optional() })).max(200);
+ContentValidators.banners = z.array(z.object({ id: z.string().max(40), title: localized, subtitle: localized, active: z.boolean().default(true) })).max(20);
+ContentValidators.destinations = z.array(z.object({ code: z.string().regex(/^[A-Z]{3}$/), name: localized, country: z.string().max(2), intro: localized })).max(200);
 ContentValidators.landing_pages = z.array(z.object({ origin: z.string().regex(/^[A-Z]{3}$/), destination: z.string().regex(/^[A-Z]{3}$/), title: localized, description: localized, body: localized.optional() })).max(500);
 ContentValidators.translations = z.object({ en: z.record(z.string().max(100), z.string().max(2000)).default({}), ar: z.record(z.string().max(100), z.string().max(2000)).default({}) });
 ContentValidators.contacts = z.object({ brand: z.string().max(100), whatsapp: z.string().max(30).optional(), offices: z.array(z.object({ id: z.string().max(20), name: localized, company: z.string().max(150), phones: z.array(z.string().regex(/^\+?[0-9 ()-]{6,24}$/)).max(6), email: z.string().max(200).default(''), address: z.string().max(400).default('') })).max(10) });
@@ -721,7 +767,7 @@ adminRoutes.get('/settings', async (c) => {
 
 adminRoutes.put('/settings', role('manager'), async (c) => {
   const app = c.get('app');
-  const p = SettingsSchema.partial().safeParse(await c.req.json().catch(() => ({})));
+  const p = SettingsChange.safeParse(await c.req.json().catch(() => ({})));
   if (!p.success) return c.json({ error: 'Invalid settings', issues: issues(p.error) }, 400);
   if (p.data.currencies && p.data.rates) for (const cur of p.data.currencies) if (!p.data.rates[cur]) return c.json({ error: `Missing exchange rate for ${cur}` }, 400);
   const s = await saveSettings(app.db, p.data);
@@ -758,8 +804,8 @@ adminRoutes.post('/settings/rebuild-site', role('manager'), async (c) => {
 // ---------------- users ----------------
 
 adminRoutes.get('/users', role('super_admin'), async (c) => {
-  const rows = await c.get('app').db.all('SELECT id, email, name, role, disabled, created_at, last_login_at, locked_until FROM users ORDER BY created_at');
-  return c.json({ users: rows });
+  const rows = await c.get('app').db.all('SELECT id, email, name, role, disabled, created_at, last_login_at, locked_until, totp_enc IS NOT NULL AS two_step FROM users ORDER BY created_at');
+  return c.json({ users: rows, two_step_required: await isRequired(c.get('app').db) });
 });
 
 adminRoutes.post('/users', role('super_admin'), async (c) => {
@@ -776,8 +822,10 @@ adminRoutes.post('/users', role('super_admin'), async (c) => {
 adminRoutes.put('/users/:id', role('super_admin'), async (c) => {
   const app = c.get('app');
   const id = c.req.param('id')!;
-  const p = z.object({ role: z.enum(['super_admin', 'manager', 'viewer']).optional(), disabled: z.boolean().optional(), password: passwordSchema.optional(), name: z.string().max(100).optional() }).safeParse(await c.req.json().catch(() => ({})));
+  const p = z.object({ role: z.enum(['super_admin', 'manager', 'viewer']).optional(), disabled: z.boolean().optional(), password: passwordSchema.optional(), name: z.string().max(100).optional(), reset_two_step: z.literal(true).optional() }).safeParse(await c.req.json().catch(() => ({})));
   if (!p.success) return c.json({ error: 'Invalid input', issues: issues(p.error) }, 400);
+  // your own login changes only with your password (and code): a session left open is not enough
+  if (id === c.get('user').id && (p.data.password || p.data.reset_two_step)) return c.json({ error: 'Change your own password and authenticator app under My account' }, 400);
   if (id === c.get('user').id && (p.data.role && p.data.role !== 'super_admin' || p.data.disabled)) return c.json({ error: 'You cannot demote or disable yourself' }, 400);
   const sets: string[] = [];
   const args: unknown[] = [];
@@ -785,12 +833,18 @@ adminRoutes.put('/users/:id', role('super_admin'), async (c) => {
   if (p.data.disabled !== undefined) { sets.push('disabled=?'); args.push(p.data.disabled ? 1 : 0); }
   if (p.data.name !== undefined) { sets.push('name=?'); args.push(p.data.name); }
   if (p.data.password) { sets.push('password_hash=?', 'failed_logins=0', 'locked_until=NULL'); args.push(await hashPassword(p.data.password)); }
-  if (!sets.length) return c.json({ ok: true });
-  await app.db.run(`UPDATE users SET ${sets.join(', ')} WHERE id=?`, ...args, id);
-  if (p.data.disabled || p.data.password || p.data.role) await app.db.run('DELETE FROM sessions WHERE user_id=?', id);
-  await audit(app.db, c.get('user'), 'user.updated', 'user', id, { role: p.data.role, disabled: p.data.disabled, passwordReset: !!p.data.password });
+  if (!sets.length && !p.data.reset_two_step) return c.json({ ok: true });
+  if (sets.length) await app.db.run(`UPDATE users SET ${sets.join(', ')} WHERE id=?`, ...args, id);
+  if (p.data.reset_two_step) await turnOff(app.db, id);
+  if (p.data.disabled || p.data.password || p.data.role || p.data.reset_two_step) {
+    await app.db.run('DELETE FROM sessions WHERE user_id=?', id);
+    await app.db.run('DELETE FROM login_challenges WHERE user_id=?', id);
+  }
+  await audit(app.db, c.get('user'), 'user.updated', 'user', id, { role: p.data.role, disabled: p.data.disabled, passwordReset: !!p.data.password, ...(p.data.reset_two_step ? { twoStepReset: true } : {}) });
   return c.json({ ok: true });
 });
 
 // ---------------- direct selling (bookings, payments, invoices, accounting) ----------------
+adminRoutes.route('/', twoStepRoutes);
 adminRoutes.route('/', salesRoutes);
+adminRoutes.route('/', crmRoutes);

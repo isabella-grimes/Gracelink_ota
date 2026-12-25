@@ -6,7 +6,8 @@ import type { AdapterContext, ClickContext, HealthResult, NormalizeResult, Provi
 import { offerId } from './adapter';
 import type { ConnectorDefinition, EndpointDef } from './connector-def';
 import { applyAuth, type PendingRequest } from './auth';
-import { parseResponse, mapResponse, type ParsedResponse, type ResponseMapping } from './mapping';
+import { mapResponse, type ParsedResponse, type ResponseMapping } from './mapping';
+import { parseResponse } from './parse-response';
 import { queryToVars, render, renderJson, runtimeVars, type TemplateVars } from './template';
 import { HttpError } from './http';
 import * as jp from './jsonpath';

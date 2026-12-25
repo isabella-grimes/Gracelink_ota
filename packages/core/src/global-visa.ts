@@ -10,8 +10,9 @@
  *
  * General services: a list the team keeps; each opens the KSA residents' page, a request form or a link.
  */
-import { z } from 'zod';
+import * as z from 'zod';
 import { countryName, isCountry } from './countries';
+import { PURPOSE_NAMES, VISA_PURPOSES } from './visa-purposes';
 
 const localized = (max = 300) => z.object({ en: z.string().max(max).default(''), ar: z.string().max(max).default('') });
 const none = { en: '', ar: '' };
@@ -20,8 +21,6 @@ const Country = z.string().trim().toUpperCase().refine(isCountry, 'Use a two-let
 const isDate = (s: string) => { const d = new Date(s + 'T00:00:00Z'); return /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s; };
 const Day = z.string().refine(isDate, 'Enter a date');
 
-export const VISA_PURPOSES = ['tourist', 'business', 'family', 'transit', 'umrah', 'study', 'other'] as const;
-export type VisaPurpose = (typeof VISA_PURPOSES)[number];
 export const MAX_VISA_TRAVELLERS = 9;
 
 export const GlobalVisaProductSchema = z.object({
@@ -81,7 +80,7 @@ const Contact = {
   phone: z.string().trim().regex(/^\+?[0-9 ()-]{7,20}$/, 'Enter a phone number'),
   notes: z.string().trim().max(500).default(''),
   locale: z.enum(['en', 'ar']).default('en'),
-  consent: z.literal(true, { errorMap: () => ({ message: 'Please agree so our team can contact you' }) }),
+  consent: z.literal(true, 'Please agree so our team can contact you'),
   /** honeypot: real people leave it empty */
   website: z.string().max(0).optional(),
 };
@@ -92,7 +91,6 @@ export const VisaTravellerSchema = z.object({
   born_on: Day,
   passport_expiry: Day,
 });
-export type VisaTraveller = z.infer<typeof VisaTravellerSchema>;
 
 export const GlobalVisaRequestSchema = z.object({
   ...Contact,
@@ -117,11 +115,6 @@ export type GlobalVisaRequest = z.infer<typeof GlobalVisaRequestSchema>;
 
 export const ServiceRequestSchema = z.object({ ...Contact, service: Id });
 export type ServiceRequest = z.infer<typeof ServiceRequestSchema>;
-
-export const PURPOSE_NAMES: Record<VisaPurpose, { en: string; ar: string }> = {
-  tourist: { en: 'Tourism', ar: 'سياحة' }, business: { en: 'Business', ar: 'أعمال' }, family: { en: 'Visiting family or friends', ar: 'زيارة الأهل أو الأصدقاء' },
-  transit: { en: 'Transit', ar: 'عبور' }, umrah: { en: 'Umrah', ar: 'عمرة' }, study: { en: 'Study', ar: 'دراسة' }, other: { en: 'Something else', ar: 'غرض آخر' },
-};
 
 const L = {
   en: { visa: 'Hello GraceLink Travel, I would like to apply for a visa:', service: 'Hello GraceLink Travel, I would like help with a service:', what: 'Service', to: 'Destination', passport: 'Passport', type: 'Visa', dates: 'Dates', people: 'Travellers', name: 'Name', phone: 'Phone', email: 'Email', notes: 'Notes', ref: 'Reference' },

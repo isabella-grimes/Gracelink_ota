@@ -8,7 +8,7 @@
  * Portal (see tamreer.ts). Issuing, extending or cancelling visas stays with the team: those are
  * Muqeem operations for the sponsoring establishment, not part of Tamreer.
  */
-import { z } from 'zod';
+import * as z from 'zod';
 import { TamreerSettingsSchema } from './tamreer';
 import { DEFAULT_GENERAL_SERVICES, GeneralServiceSchema, GlobalVisaSetupSchema } from './global-visa';
 
@@ -34,10 +34,10 @@ export const VisaSetupSchema = z.object({
   officialCheckUrl: z.union([z.string().url().max(300).refine((u) => u.startsWith('https://'), 'Must be an https link'), z.literal('')]).default('https://vv.muqeem.sa/'),
   services: z.array(VisaServiceSchema).max(30).default([]),
   /** instant checks through Tamreer (Muqeem's Visa Validity Portal API); see tamreer.ts */
-  tamreer: TamreerSettingsSchema.default({}),
+  tamreer: TamreerSettingsSchema.prefault({}),
   /** visas for any country, and the services behind the General services button (global-visa.ts) */
-  global: GlobalVisaSetupSchema.default({}),
-  general: z.array(GeneralServiceSchema).max(30).default(DEFAULT_GENERAL_SERVICES),
+  global: GlobalVisaSetupSchema.prefault({}),
+  general: z.array(GeneralServiceSchema).max(30).prefault(DEFAULT_GENERAL_SERVICES),
 });
 export type VisaSetup = z.infer<typeof VisaSetupSchema>;
 
@@ -75,7 +75,7 @@ export const VisaRequestSchema = z.object({
   travel_date: z.union([z.string().regex(/^\d{4}-\d{2}-\d{2}$/), z.literal('')]).default(''),
   notes: z.string().trim().max(500).default(''),
   locale: z.enum(['en', 'ar']).default('en'),
-  consent: z.literal(true, { errorMap: () => ({ message: 'Please agree so our team can contact you' }) }),
+  consent: z.literal(true, 'Please agree so our team can contact you'),
   /** honeypot: real people leave it empty */
   website: z.string().max(0).optional(),
 });

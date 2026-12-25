@@ -3,6 +3,7 @@ import Base from '../layouts/Base.astro';
 import SearchForm from './SearchForm.astro';
 import Journey from './Journey.astro';
 import Coast from './Coast.astro';
+import PartnersTrain from './PartnersTrain.astro';
 import { makeT, type Locale } from '../lib/i18n';
 import { getContent } from '../lib/build-data';
 
@@ -11,39 +12,19 @@ const { locale } = Astro.props;
 const content = await getContent();
 const t = makeT(locale, content.translations?.[locale] || {});
 const banner = (content.banners || []).find((b: any) => b.active !== false);
-const widgets = (content.widgets || []).filter((w: any) => w.active !== false && w.placement === 'home');
 ---
 <Base locale={locale} path="/" shore>
   <Journey locale={locale} t={t} kicker={t('hero.kicker')} title={banner?.title?.[locale] || t('hero.title')} subtitle={banner?.subtitle?.[locale] || t('hero.subtitle')} />
   <!-- the rest of the page rises over the opening's last picture (see Journey.astro) -->
-  <div class="journey-landing" data-header-until>
-  <div class="container search-wrap" id="search">
+  <div class="journey-landing">
+  <div class="container search-wrap" id="search" data-header-until>
     <SearchForm locale={locale} />
   </div>
   </div>
 
   <!-- the sea; the footer is its shore -->
   <Coast>
-  {widgets.map((w: any) => (
-    <section class="block container">
-      {w.title && <div class="section-head"><h2>{w.title}</h2></div>}
-      <div data-widget-src={w.scriptUrl}></div>
-    </section>
-  ))}
+    <PartnersTrain items={content.widgets || []} t={t} />
   </Coast>
 
-  <script>
-    // Lazy-load partner widgets (allow-listed Travelpayouts hosts only) when they scroll into view
-    const allowed = /^https:\/\/(tp\.media|tpwgt\.com|tpembd\.com|tpemd\.com|www\.travelpayouts\.com)\//;
-    const io = new IntersectionObserver((entries) => entries.forEach((e) => {
-      if (!e.isIntersecting) return;
-      const el = e.target as HTMLElement;
-      io.unobserve(el);
-      if (!allowed.test(el.dataset.widgetSrc || '')) return;
-      const s = document.createElement('script');
-      s.async = true; s.charset = 'utf-8'; s.src = el.dataset.widgetSrc!;
-      el.appendChild(s);
-    }), { rootMargin: '200px' });
-    document.querySelectorAll('[data-widget-src]').forEach((el) => io.observe(el));
-  </script>
 </Base>

@@ -6,23 +6,29 @@ import type { AppContext } from './platform';
 import { publicRoutes } from './routes-public';
 import { adminRoutes, runHealthCheck } from './routes-admin';
 import { checkoutRoutes } from './routes-checkout';
-import { bookingHousekeeping } from './booking';
+import { checkOperations } from './operations';
+import { bookingHousekeeping, retryMail } from './booking';
+import { syncCrm } from './crm';
+import { pruneVisits } from './visitor';
 import { VisaSetupSchema } from '@gracelink/core';
-import { BuiltinDuffelSchema, BuiltinTravelpayoutsSchema, createConnector, getContent, getSettings, listConnectors, now } from './repo';
+import { BuiltinDuffelSchema, BuiltinLiteApiFlightsSchema, BuiltinLiteApiHotelsSchema, BuiltinViatorSchema, createConnector, getContent, getSettings, listConnectors, now } from './repo';
 
 type HEnv = { Variables: { app: AppContext } };
 
 let seeded = false;
-/** Make sure the built-in Travelpayouts connector exists (disabled until a token + marker are saved). */
+/** Make sure the built-in booking suppliers exist (switched off until their key is saved). */
 export async function ensureSeed(app: AppContext) {
   if (seeded) return;
   const rows = await listConnectors(app.db);
-  if (!rows.some((r) => r.kind === 'builtin' && r.builtin === 'travelpayouts')) {
-    await createConnector(app.db, { id: 'tp_main', kind: 'builtin', builtin: 'travelpayouts', definition: BuiltinTravelpayoutsSchema.parse({}), enabled: false, note: 'seeded built-in adapter' });
-  }
   // Duffel (direct booking): seeded switched off until an access token is saved
   if (!rows.some((r) => r.kind === 'builtin' && r.builtin === 'duffel')) {
     await createConnector(app.db, { id: 'duffel_main', kind: 'builtin', builtin: 'duffel', definition: BuiltinDuffelSchema.parse({}), enabled: false, note: 'seeded built-in adapter' });
+  }
+  // LiteAPI (direct booking, flights and hotels) and Viator (tours): the same, until an API key is saved
+  for (const [builtin, id, schema] of [['liteapi_flights', 'liteapi_flights_main', BuiltinLiteApiFlightsSchema], ['liteapi_hotels', 'liteapi_hotels_main', BuiltinLiteApiHotelsSchema], ['viator', 'viator_main', BuiltinViatorSchema]] as const) {
+    if (!rows.some((r) => r.kind === 'builtin' && r.builtin === builtin)) {
+      await createConnector(app.db, { id, kind: 'builtin', builtin, definition: schema.parse({}), enabled: false, note: 'seeded built-in adapter' });
+    }
   }
   seeded = true;
 }
@@ -48,7 +54,7 @@ export function createApp(getApp: (c: any) => AppContext) {
     const env = c.get('app').env;
     const origins = (env.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean);
     if (!origins.length) return next();
-    return cors({ origin: origins, credentials: true, allowHeaders: ['content-type', 'x-csrf-token'], allowMethods: ['GET', 'POST', 'PUT', 'DELETE'], maxAge: 600 })(c, next);
+    return cors({ origin: origins, credentials: true, allowHeaders: ['content-type', 'x-csrf-token', 'idempotency-key'], allowMethods: ['GET', 'POST', 'PUT', 'DELETE'], maxAge: 600 })(c, next);
   });
 
   // Request size limits (also bounds the work zod does on untrusted input)
@@ -81,6 +87,8 @@ export async function scheduled(app: AppContext) {
   await ensureSeed(app);
   const settings = await getSettings(app.db);
   try { await bookingHousekeeping(app); } catch (e) { console.error('booking housekeeping failed', e); }
+  try { await retryMail(app); } catch { console.error('Mail retries failed'); }
+  try { await checkOperations(app); } catch { console.error('Operations check failed'); }
   const since = now() - 30 * 60_000;
   const stats = await app.db.all<{ connector_id: string; calls: number; errors: number; avg_ms: number }>(
     'SELECT connector_id, COUNT(*) AS calls, SUM(CASE WHEN error IS NOT NULL OR status>=400 THEN 1 ELSE 0 END) AS errors, AVG(duration_ms) AS avg_ms FROM provider_logs WHERE created_at>? GROUP BY connector_id', since);
@@ -99,11 +107,15 @@ export async function scheduled(app: AppContext) {
   const visa = VisaSetupSchema.safeParse(await getContent(app.db, 'visa_setup'));
   const tripBefore = new Date(now() - (visa.success ? visa.data.global.retentionDays : 60) * 86400_000).toISOString().slice(0, 10);
   await app.db.run('UPDATE visa_requests SET travellers_enc=NULL WHERE travellers_enc IS NOT NULL AND COALESCE(departure_date, travel_date)<?', tripBefore);
+  await pruneVisits(app);
+  try { await syncCrm(app); } catch (e) { console.error('CRM update failed', e); }
   const cutoff = now() - settings.logRetentionDays * 86400_000;
   await app.db.batch([
+    { sql: 'DELETE FROM checkout_attempts WHERE expires_at<?', params: [now()] },
     { sql: 'DELETE FROM provider_logs WHERE created_at<?', params: [cutoff] },
     { sql: 'DELETE FROM search_results WHERE expires_at<?', params: [now()] },
     { sql: 'DELETE FROM rate_counters WHERE expires_at<?', params: [now()] },
     { sql: 'DELETE FROM sessions WHERE expires_at<?', params: [now()] },
+    { sql: 'DELETE FROM login_challenges WHERE expires_at<?', params: [now()] },
   ]);
 }

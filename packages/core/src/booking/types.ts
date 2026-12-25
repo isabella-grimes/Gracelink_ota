@@ -2,7 +2,7 @@
  * Direct selling: what GraceLink sells itself (tickets issued through a booking supplier such as
  * Duffel, paid on gracelinktravel.com), as opposed to affiliate offers that redirect to a partner.
  */
-import { z } from 'zod';
+import * as z from 'zod';
 import { exponent } from './money';
 
 // ---------------- the offer, as the server keeps it ----------------
@@ -15,9 +15,13 @@ export interface DirectOfferPublic {
   documents_required: boolean;
   refundable?: boolean;
   changeable?: boolean;
-  /** passenger types the supplier priced, in order: adult | child | infant_without_seat */
+  /** hotels: cancelling is free until then (ISO time) */
+  free_cancel_until?: string;
+  /** passenger types the supplier priced, in order: adult | child | infant_without_seat; for hotels one "guest" per room */
   passenger_types: string[];
   test_mode: boolean;
+  /** the supplier takes the card payment itself (it is the seller on the card statement) */
+  paid_to_supplier?: boolean;
 }
 
 /** Server-only part: never leaves the backend (supplier cost, supplier ids). */
@@ -30,6 +34,10 @@ export interface DirectOfferPrivate {
   supplier_passenger_ids: string[];
   markup_minor: number;
   rule_id?: string;
+  /** the supplier's lowest allowed public selling price */
+  min_sell_minor?: number;
+  /** the supplier takes the customer's card itself: this amount is the final price, commission included */
+  hosted?: boolean;
 }
 
 // ---------------- traveller input ----------------
@@ -44,6 +52,8 @@ export const PassengerInputSchema = z.object({
   family_name: z.string().trim().regex(NAME, 'Use the Latin letters exactly as in the passport'),
   gender: z.enum(['m', 'f']),
   born_on: isoDate,
+  /** ISO 3166-1 alpha-2, when the supplier needs it */
+  nationality: z.string().regex(/^[A-Z]{2}$/, 'Two-letter country code').optional(),
   document: z.object({
     type: z.literal('passport').default('passport'),
     number: z.string().trim().regex(/^[A-Z0-9]{5,20}$/i, 'Passport number: 5–20 letters or digits').transform((s) => s.toUpperCase()),
@@ -52,6 +62,15 @@ export const PassengerInputSchema = z.object({
   }).optional(),
 });
 export type PassengerInput = z.infer<typeof PassengerInputSchema>;
+
+/** Hotels: the lead guest of one room. */
+export const GuestInputSchema = PassengerInputSchema.pick({ title: true, given_name: true, family_name: true }).extend({ type: z.literal('guest') });
+export type GuestInput = z.infer<typeof GuestInputSchema>;
+
+/** Who travels: passengers on a flight, or one lead guest per hotel room. */
+export const TravellerInputSchema = z.discriminatedUnion('type', [PassengerInputSchema.extend({ type: z.literal('adult') }), PassengerInputSchema.extend({ type: z.literal('child') }), PassengerInputSchema.extend({ type: z.literal('infant_without_seat') }), GuestInputSchema]);
+export type TravellerInput = z.infer<typeof TravellerInputSchema>;
+export const isGuest = <T extends { type: string }>(p: T): p is Extract<T, { type: 'guest' }> => p.type === 'guest';
 
 export const ContactInputSchema = z.object({
   email: z.string().trim().toLowerCase().email().max(200),
@@ -136,10 +155,10 @@ export function isSafeLink(u: string): boolean {
 export const SellSetupSchema = z.object({
   /** master switch: show "Book now" on directly bookable offers */
   enabled: z.boolean().default(false),
-  company: CompanySchema.default({}),
+  company: CompanySchema.prefault({}),
   markupRules: z.array(MarkupRuleSchema).max(200).default([]),
   /** used when no rule matches */
-  defaultMarkup: MarkupRuleSchema.omit({ id: true, active: true, label: true, suppliers: true, airlines: true, origins: true, destinations: true, cabins: true }).default({}),
+  defaultMarkup: MarkupRuleSchema.omit({ id: true, active: true, label: true, suppliers: true, airlines: true, origins: true, destinations: true, cabins: true }).prefault({}),
   /** round the selling price up to whole units (e.g. £412.37 → £413) */
   roundUp: z.boolean().default(true),
   vat: z.object({
@@ -158,13 +177,13 @@ export const SellSetupSchema = z.object({
      * where VAT is usually not shown to the customer (ask your accountant).
      */
     showOnInvoice: z.boolean().default(false),
-  }).default({}),
+  }).prefault({}),
   invoices: z.object({
     prefix: z.string().regex(/^[A-Z0-9]{1,8}$/).default('GLT'),
     creditPrefix: z.string().regex(/^[A-Z0-9]{1,8}$/).default('GLTCN'),
     footer: z.string().max(600).default('Thank you for booking with GraceLink Travel.'),
     terms: z.string().max(2000).default(''),
-  }).default({}),
+  }).prefault({}),
   checkout: z.object({
     /** where the "Terms and conditions" checkbox links to */
     termsUrl: z.string().trim().max(300).refine(isSafeLink, 'Use a page on this site (e.g. /terms/) or an https:// link').default('/terms/'),
@@ -172,7 +191,7 @@ export const SellSetupSchema = z.object({
     passportRetentionDays: z.number().int().min(1).max(3650).default(90),
     /** currencies customers may be charged in (the offer's currency must be one of them) */
     chargeCurrencies: z.array(z.string().regex(/^[A-Z]{3}$/).refine((c) => exponent(c) === 2, 'Only currencies with 2 decimals can be charged')).min(1).default(['GBP', 'USD', 'EUR', 'SAR']),
-  }).default({}),
+  }).prefault({}),
   /** base currency of the books (reports are also shown per transaction currency) */
   baseCurrency: z.string().regex(/^[A-Z]{3}$/).default('GBP'),
 });

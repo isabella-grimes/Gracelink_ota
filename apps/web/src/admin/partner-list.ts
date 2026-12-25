@@ -20,8 +20,8 @@ export interface Partner {
   key: string;
   name: string;
   categories: string[];
-  /** ready: connect here with a key. approval: they must accept you first, then the connection is built. via: through another partner. */
-  status: 'ready' | 'approval' | 'via';
+  /** ready: connect here with a key. approval: they must accept you first, then the connection is built. */
+  status: 'ready' | 'approval';
   about: string;
   access: string;
   notes?: string[];
@@ -30,8 +30,6 @@ export interface Partner {
   fields?: ConnectField[];
   /** the connector file to create */
   file?: any;
-  /** or a connector that is always there */
-  builtin?: string;
   /** puts the filled-in fields into the connector's definition (the ready-made one, or the saved one with its edits) */
   apply?: (definition: any, values: Record<string, string>) => any;
   /** reads the fields that are not secret back from a saved connector */
@@ -48,18 +46,6 @@ const readEnvironment = (d: any) => ({ environment: d.environment });
 const setEnvironment = (d: any, v: Record<string, string>) => ({ ...d, environment: v.environment === 'sandbox' ? 'sandbox' : 'live' });
 
 export const PARTNERS: Partner[] = [
-  {
-    key: 'travelpayouts', name: 'Travelpayouts', categories: ['flights'], status: 'ready', builtin: 'travelpayouts',
-    about: 'Flight prices from Aviasales, the price calendar and popular routes, with your marker on every booking link.',
-    access: 'A free account is enough for these prices (recently seen, not live). Live flight search needs their approval: at least 50,000 monthly users.',
-    fields: [
-      { key: 'marker', label: 'Partner ID (marker)', hint: 'Travelpayouts → Profile. A number.', kind: 'text' },
-      { key: 'api_token', label: 'API token', hint: 'Travelpayouts → Profile → API token.', kind: 'secret' },
-    ],
-    apply: (d, v) => ({ ...d, marker: v.marker }),
-    current: (d) => ({ marker: d.marker || '' }),
-    links: [['Get an account', 'https://www.travelpayouts.com/'], ['Your dashboard', 'https://app.travelpayouts.com/']],
-  },
   {
     key: 'liteapi', name: 'LiteAPI', categories: ['hotels'], status: 'ready', file: liteapi, host: 'api.liteapi.travel',
     about: 'Live hotel rates (by Nuitee). Travellers book on your own LiteAPI white-label site.',
@@ -80,7 +66,7 @@ export const PARTNERS: Partner[] = [
     key: 'viator', name: 'Viator', categories: ['tours'], status: 'ready', file: viator, host: 'api.viator.com',
     about: 'Tours, activities and attraction tickets (a Tripadvisor company). Travellers book on viator.com.',
     access: 'Basic Access comes with a normal affiliate account, without approval: Tools → Affiliate API, then confirm your email.',
-    notes: ['Viator only pays for its links left unchanged, so bookings show in your Viator account (campaign "gracelink"), not matched to single clicks here.', 'Affiliate accounts get no Arabic texts: titles are in English.'],
+    notes: ['Viator only pays for its links left unchanged, so bookings show in your Viator account (campaign "gracelink"), not matched to single clicks here.', 'Affiliate accounts get no Arabic texts: titles are in English.', 'With Viator\'s "Full Access + Booking Affiliate", customers can book on your own site instead: set that up under Booking suppliers → Viator.'],
     fields: [{ key: 'api_key', label: 'API key', hint: 'Viator partner account → Tools → Affiliate API.', kind: 'secret' }, environment],
     apply: setEnvironment, current: readEnvironment,
     links: [['Get an account', 'https://partnerresources.viator.com/travel-commerce/affiliate/'], ['Documentation', 'https://docs.viator.com/partner-api/technical/']],
@@ -118,19 +104,7 @@ export const PARTNERS: Partner[] = [
   {
     key: 'kiwi', name: 'Kiwi.com', categories: ['flights'], status: 'approval',
     about: 'Flights, including combinations of airlines that do not work together.',
-    access: 'API access is on request. We could not confirm the current conditions: ask Kiwi.com, or check the Kiwi.com offer in Travelpayouts.',
+    access: 'API access is on request. We could not confirm the current conditions: ask Kiwi.com.',
     links: [['Partner site', 'https://tequila.kiwi.com/']],
-  },
-  {
-    key: 'airalo', name: 'Airalo', categories: ['esim'], status: 'via',
-    about: 'eSIMs for travellers.',
-    access: 'As a referral partner: join the Airalo offer inside Travelpayouts and use its links or widget. Airalo\'s own API is for reselling eSIMs yourself, not for referrals.',
-    links: [['Airalo in Travelpayouts', 'https://www.travelpayouts.com/en/offers/airalo-partner-program/']],
-  },
-  {
-    key: 'tp-brands', name: 'More brands in Travelpayouts', categories: ['cars', 'transfers', 'insurance', 'tours', 'esim', 'other'], status: 'via',
-    about: 'One Travelpayouts account also covers car hire, transfers, insurance, tours and eSIM brands. Join each brand there, then add its widget to the site under Content → Widgets.',
-    access: 'Each brand accepts partners by its own rules. Some also give Travelpayouts partners an API: connect it with the wizard below.',
-    links: [['Travelpayouts', 'https://app.travelpayouts.com/']],
   },
 ];

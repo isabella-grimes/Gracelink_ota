@@ -67,12 +67,16 @@ export interface Env {
   DEV_TAMREER_BASE?: string;
   /** local development only: send Duffel calls to a mock server */
   DEV_DUFFEL_BASE?: string;
+  /** local development only: send LiteAPI calls (both hosts) to a mock server */
+  DEV_LITEAPI_BASE?: string;
+  DEV_VIATOR_BASE?: string;
   /** local development only: send Stripe calls to a mock server */
   DEV_STRIPE_BASE?: string;
   /** optional Cloudflare Email Service binding for booking confirmations (send_email) */
   EMAIL?: { send(message: unknown): Promise<unknown> };
   /** sender address for booking emails, on a domain set up for Cloudflare Email Service */
   EMAIL_FROM?: string;
+  OPS_EMAIL?: string;
 }
 
 /** Everything a request handler needs, independent of the runtime. */
@@ -83,6 +87,16 @@ export interface AppContext {
   /** run work after the response (ctx.waitUntil on Workers) */
   defer(p: Promise<unknown>): void;
   isDev: boolean;
+  /**
+   * Self-hosted server only: searches under way, so that equal ones are shared (search.ts). Absent on
+   * Cloudflare, where one request cannot wait for the work of another.
+   */
+  searches?: Map<string, import('./search').SharedSearch>;
+  /**
+   * Self-hosted server only (server/geo-ip.ts): approximate place of an IP address, from a database
+   * file on this server. Absent on Cloudflare, where the request already carries it.
+   */
+  geo?: (ip: string) => import('./visitor').Place | null;
   /**
    * Self-hosted server only (server/node.ts): rebuild the public site from the CMS on this server.
    * Resolves when the build has finished. Absent on Cloudflare, where a Pages deploy hook is used.

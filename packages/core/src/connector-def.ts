@@ -2,7 +2,7 @@
  * Connector definition: the JSON document an admin builds in the wizard (and can import/export).
  * It contains NO secret values, only secret *names*; values live encrypted in the database.
  */
-import { z } from 'zod';
+import * as z from 'zod';
 import { CATEGORIES } from './schema';
 import { QUERY_VARIABLES, RUNTIME_VARIABLES, validateTemplate } from './template';
 import { validateMapping, type ResponseMapping } from './mapping';
@@ -73,8 +73,8 @@ export const EndpointSchema = z.object({
   bodyType: z.enum(['none', 'json', 'form', 'xml', 'graphql']).default('none'),
   body: tmpl.optional(),
   graphqlQuery: z.string().max(20000).optional(),
-  pagination: PaginationSchema.default({}),
-  polling: PollingSchema.default({}),
+  pagination: PaginationSchema.prefault({}),
+  polling: PollingSchema.prefault({}),
 });
 export type EndpointDef = z.infer<typeof EndpointSchema>;
 
@@ -128,7 +128,7 @@ export const PostbackSchema = z.object({
     commission: z.string().max(64).default('commission'),
     currency: z.string().max(64).default('currency'),
     status: z.string().max(64).default('status'),
-  }).default({}),
+  }).prefault({}),
   /** map partner status values onto pending|confirmed|cancelled, e.g. {"paid":"confirmed"} */
   statusMap: z.record(z.string(), z.enum(['pending', 'confirmed', 'cancelled'])).default({}),
 });
@@ -148,8 +148,8 @@ export const ConnectorDefinitionSchema = z.object({
   health: EndpointSchema.optional(),
   mapping: MappingSchema,
   deeplink: DeeplinkSchema,
-  limits: LimitsSchema.default({}),
-  postback: PostbackSchema.default({}),
+  limits: LimitsSchema.prefault({}),
+  postback: PostbackSchema.prefault({}),
   /** search multi-city by running each leg as a one-way search */
   multiCity: z.enum(['per_leg', 'unsupported']).default('per_leg'),
 });

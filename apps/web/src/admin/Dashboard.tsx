@@ -1,54 +1,12 @@
 /** Revenue & analytics: KPI tiles, per-day bar charts (one series each, one axis), per-connector and per-route tables. */
 import { useEffect, useState } from 'preact/hooks';
 import { get } from './api';
+import { DailyBars } from './DailyBars';
 import { ErrorBox, pct, useAsync } from './ui';
 
 interface Day { date: string; searches: number; clicks: number; conversions: number; commission: number }
 
-/** Single-series daily bar chart with hover tooltip. Thin bars, 2px gaps, 4px rounded tops anchored to the baseline. */
-function DayBars({ days, field, label, format = (v: number) => v.toLocaleString('en-GB') }: { days: Day[]; field: keyof Omit<Day, 'date'>; label: string; format?: (v: number) => string }) {
-  const [hover, setHover] = useState<number | null>(null);
-  const W = 380, H = 150, padL = 34, padB = 20, padT = 10;
-  const vals = days.map((d) => d[field] as number);
-  const max = Math.max(1, ...vals);
-  const nice = (() => { const p = 10 ** Math.floor(Math.log10(max)); const m = max / p; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p; })();
-  const bw = (W - padL) / Math.max(1, days.length);
-  const barW = Math.max(2, Math.min(18, bw - 2));
-  const y = (v: number) => padT + (H - padT - padB) * (1 - v / nice);
-  const h = hover !== null ? days[hover] : null;
-  return (
-    <figure class="chart">
-      <figcaption>{label} <span class="muted">· total {format(vals.reduce((a, b) => a + b, 0))}</span></figcaption>
-      <div class="chart-wrap">
-        <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${label} per day`} onMouseLeave={() => setHover(null)}>
-          {[0, 0.5, 1].map((f) => (
-            <g>
-              <line x1={padL} x2={W} y1={y(nice * f)} y2={y(nice * f)} class="gridline" />
-              <text x={padL - 6} y={y(nice * f) + 4} class="axis" text-anchor="end">{format(nice * f)}</text>
-            </g>
-          ))}
-          {days.map((d, i) => {
-            const v = d[field] as number;
-            const x = padL + i * bw + (bw - barW) / 2;
-            const top = y(v), base = H - padB;
-            const r = Math.min(4, barW / 2, base - top);
-            const path = v > 0 ? `M${x},${base} V${top + r} Q${x},${top} ${x + r},${top} H${x + barW - r} Q${x + barW},${top} ${x + barW},${top + r} V${base} Z` : '';
-            return (
-              <g onMouseEnter={() => setHover(i)}>
-                <rect x={padL + i * bw} y={padT} width={bw} height={H - padT - padB} fill="transparent" />
-                {path && <path d={path} class={'bar' + (hover === i ? ' hot' : '')} />}
-              </g>
-            );
-          })}
-          <line x1={padL} x2={W} y1={H - padB} y2={H - padB} class="base" />
-          {days.length > 0 && <text x={padL} y={H - 4} class="axis">{days[0].date.slice(5)}</text>}
-          {days.length > 1 && <text x={W} y={H - 4} class="axis" text-anchor="end">{days[days.length - 1].date.slice(5)}</text>}
-        </svg>
-        {h && (() => { const pos = ((padL + hover! * bw + bw / 2) / W) * 100; return <div class="tip" style={{ left: `${pos}%`, transform: `translate(${pos > 75 ? -100 : pos < 25 ? 0 : -50}%, -100%)` }}><strong>{h.date}</strong><br />{label}: {format(h[field] as number)}</div>; })()}
-      </div>
-    </figure>
-  );
-}
+const count = (v: number) => v.toLocaleString('en-GB');
 
 export default function Dashboard() {
   const today = new Date().toISOString().slice(0, 10);
@@ -94,9 +52,9 @@ export default function Dashboard() {
           </div>
           <p class="muted small">{data.note}</p>
           <div class="charts">
-            <DayBars days={data.days} field="searches" label="Searches" />
-            <DayBars days={data.days} field="clicks" label="Clicks out" />
-            <DayBars days={data.days} field="commission" label="Commission" format={money} />
+            <DailyBars label="Searches" format={count} total={count(data.days.reduce((n: number, d: Day) => n + d.searches, 0))} rows={data.days.map((d: Day) => ({ day: d.date, value: d.searches }))} />
+            <DailyBars label="Clicks out" format={count} total={count(data.days.reduce((n: number, d: Day) => n + d.clicks, 0))} rows={data.days.map((d: Day) => ({ day: d.date, value: d.clicks }))} />
+            <DailyBars label="Commission" format={money} total={money(data.days.reduce((n: number, d: Day) => n + d.commission, 0))} rows={data.days.map((d: Day) => ({ day: d.date, value: d.commission }))} />
           </div>
           <details class="card">
             <summary>Daily table</summary>

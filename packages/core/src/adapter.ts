@@ -1,5 +1,5 @@
 /**
- * The single internal interface every provider implements: built-in adapters (Travelpayouts)
+ * The single internal interface every provider implements: built-in adapters (Duffel, LiteAPI)
  * and admin-created universal connectors alike.
  */
 import type { Category, NormalizedOffer, SearchQuery } from './schema';
@@ -19,6 +19,10 @@ export interface ExchangeLog {
   requestBody?: string;
   status?: number;
   ms: number;
+  /** shown behind the label in the log, e.g. "first results after 2.1 s" */
+  note?: string;
+  /** still open when the search was over, because its answer was not needed any more: no error */
+  unneeded?: boolean;
   bytes?: number;
   responseHeaders?: Record<string, string>;
   responseText?: string;
@@ -31,13 +35,15 @@ export interface AdapterContext {
   /** SSRF-protected, size/time limited fetch; the orchestrator wraps it with logging + masking */
   fetch(req: SafeRequest, label?: string): Promise<SafeResponse>;
   cache: KvLike;
-  /** collected exchanges (masked) */
+  /** collected exchanges (masked); each is added when its request starts */
   exchanges: ExchangeLog[];
   signal?: AbortSignal;
 }
 
 export interface RawResult<T = unknown> {
   payloads: T[];
+  /** the answer broke off: these are the results that had arrived, there may have been more */
+  incomplete?: boolean;
 }
 
 export interface NormalizeResult {
@@ -61,6 +67,8 @@ export interface HealthResult {
 export interface ProviderAdapter {
   readonly id: string;
   readonly name: string;
+  /** what travellers see instead of `name`, for suppliers that do not want to be named; their error texts stay private too */
+  readonly publicName?: string;
   readonly category: Category;
   readonly priority: number;
   readonly timeoutMs: number;
@@ -68,7 +76,11 @@ export interface ProviderAdapter {
   readonly rateLimit: { requests: number; perSeconds: number };
   /** whether this provider serves the traveler's market / currency / trip type */
   supports(q: SearchQuery): boolean;
-  search(q: SearchQuery, ctx: AdapterContext): Promise<RawResult>;
+  /**
+   * `onBatch`, when given, may be called with everything found so far while the provider is still
+   * sending. Providers that answer in one go ignore it.
+   */
+  search(q: SearchQuery, ctx: AdapterContext, onBatch?: (soFar: RawResult) => void): Promise<RawResult>;
   normalize(raw: RawResult, q: SearchQuery): NormalizeResult;
   buildDeepLink(offer: NormalizedOffer, click: ClickContext, ctx: AdapterContext): Promise<string>;
   healthCheck(ctx: AdapterContext): Promise<HealthResult>;

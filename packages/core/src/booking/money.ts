@@ -39,10 +39,8 @@ export function fromMinor(minor: number, currency: string): string {
   return `${sign}${s.slice(0, -e)}.${s.slice(-e)}`;
 }
 
-/** Minor units as a number of major units (for display and FX estimates only). */
-export function toMajor(minor: number, currency: string): number {
-  return minor / 10 ** exponent(currency);
-}
+/** Minor units as a number of major units (for display only). */
+const toMajor = (minor: number, currency: string) => minor / 10 ** exponent(currency);
 
 /** Display a minor-unit amount, e.g. "£1,234.50". */
 export function formatMoney(minor: number, currency: string, locale = 'en-GB'): string {

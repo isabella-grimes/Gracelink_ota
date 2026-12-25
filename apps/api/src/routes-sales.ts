@@ -4,21 +4,25 @@
  * Mounted inside adminRoutes, so the session, CSRF and origin checks already ran.
  */
 import { Hono, type Context, type Next } from 'hono';
-import { z } from 'zod';
+import * as z from 'zod';
 import {
-  fromMinor, journalCsv, profitAndLoss, renderInvoiceHtml, SellSetupSchema, SUPPLIER_CATALOG, toMinor, trialBalance, vatReport,
+  fromMinor, isPrivateAnswer, journalCsv, profitAndLoss, renderInvoiceHtml, SellSetupSchema, SUPPLIER_CATALOG, toMinor, trialBalance, vatReport,
   type Account, type JournalEntry, type LedgerLine,
 } from '@gracelink/core';
 import type { AppContext } from './platform';
 import { deleteAppSecret, setAppSecret } from './app-secrets';
 import {
-  advanceBooking, attachOrderAndCapture, bookingEvent, CheckoutError, confirmSupplierCancel, getBooking, loadInvoiceDoc, postJournal, quoteSupplierCancel,
-  refundCustomer, refundedSoFar, releaseAuthorization, sendBookingEmail, syncSupplierOrder, type BookingRow,
+  advanceBooking, attachOrderAndCapture, bookingEvent, CheckoutError, completeHosted, confirmSupplierCancel, getBooking, hasConfirmation, loadInvoiceDoc, postJournal, publicBooking, quoteSupplierCancel,
+  refundCustomer, resolveWithSupplier, refundedSoFar, releaseAuthorization, sendBookingEmail, syncSupplierOrder, type BookingRow, type StoredTour,
 } from './booking';
+import { loadOwnBooking } from './search';
+import { bookingDisputes, moneyAlerts } from './disputes';
 import { audit, listConnectors, now, setPrivateSetting } from './repo';
+import type { InvoiceRow, SalesSummary } from './pdf/documents';
 import { decryptSecret } from './security';
-import { getSellSetup, saveSellSetup } from './selling';
-import { stripe, STRIPE_SECRETS, stripeKeyMode, stripeStatus } from './stripe';
+import { pdfDocs, sendPdf } from './pdf';
+import { getSellSetup, saveSellSetup, supplierTakesCards } from './selling';
+import { STRIPE_PERMISSIONS, STRIPE_SECRETS, stripeKeyMode, stripeStatus, testStripeKey } from './stripe';
 
 type Role = 'super_admin' | 'manager' | 'viewer';
 interface SessionUser { id: string; email: string; role: Role }
@@ -48,13 +52,18 @@ function range(c: Context, days = 30) {
 
 // ---------------- payments (Stripe) ----------------
 
+const STRIPE_EVENTS = [
+  'checkout.session.completed', 'checkout.session.expired', 'checkout.session.async_payment_succeeded',
+  'refund.created', 'refund.updated', 'refund.failed', 'charge.dispute.created', 'charge.dispute.updated', 'charge.dispute.closed',
+];
+
 function webhookUrl(app: AppContext, c: Context) {
   return `${(app.env.PUBLIC_SITE_URL || new URL(c.req.url).origin).replace(/\/$/, '')}/api/payments/stripe/webhook`;
 }
 
 salesRoutes.get('/payments', async (c) => {
   const app = c.get('app');
-  return c.json({ stripe: await stripeStatus(app), webhookUrl: webhookUrl(app, c), events: ['checkout.session.completed', 'checkout.session.expired', 'checkout.session.async_payment_succeeded', 'refund.updated'] });
+  return c.json({ stripe: await stripeStatus(app), webhookUrl: webhookUrl(app, c), permissions: STRIPE_PERMISSIONS, events: STRIPE_EVENTS });
 });
 
 salesRoutes.put('/payments/stripe', role('super_admin'), async (c) => {
@@ -64,9 +73,10 @@ salesRoutes.put('/payments/stripe', role('super_admin'), async (c) => {
   const user = c.get('user');
   if (p.data.secretKey) {
     const mode = stripeKeyMode(p.data.secretKey);
-    if (!mode) return c.json({ error: 'That does not look like a Stripe secret key (sk_test_… or sk_live_…, or a restricted rk_… key)' }, 400);
+    if (!mode) return c.json({ error: 'That does not look like a Stripe secret key (rk_test_… or rk_live_…, or a full-access sk_… key)' }, 400);
     await setAppSecret(app, STRIPE_SECRETS.secretKey, p.data.secretKey, user.id);
     await setPrivateSetting(app.db, 'stripe_mode', mode);
+    await setPrivateSetting(app.db, 'stripe_key_kind', p.data.secretKey.startsWith('sk_') ? 'full' : 'limited');
     await audit(app.db, user, 'payments.stripe_key_set', 'payments', 'stripe', { mode }, null);
   }
   if (p.data.webhookSecret) {
@@ -89,8 +99,8 @@ salesRoutes.delete('/payments/stripe/:name', role('super_admin'), async (c) => {
 salesRoutes.post('/payments/stripe/test', role('manager'), async (c) => {
   const app = c.get('app');
   try {
-    const bal = await stripe<{ available?: { amount: number; currency: string }[]; livemode?: boolean }>(app, 'GET', '/v1/balance');
-    return c.json({ ok: true, livemode: !!bal.livemode, currencies: (bal.available || []).map((a) => a.currency.toUpperCase()) });
+    const t = await testStripeKey(app);
+    return c.json({ ok: !t.missing.length, ...t, ...(t.missing.length ? { error: `The key works, but it is missing these permissions: ${t.missing.join(', ')}. Edit the key in Stripe, then test again.` } : {}) });
   } catch (e) { return c.json({ ok: false, error: (e as Error).message }); }
 });
 
@@ -98,11 +108,11 @@ salesRoutes.post('/payments/stripe/test', role('manager'), async (c) => {
 
 salesRoutes.get('/selling', async (c) => {
   const app = c.get('app');
-  const connectors = (await listConnectors(app.db)).filter((r) => r.kind === 'builtin' && r.builtin === 'duffel');
+  const connectors = (await listConnectors(app.db)).filter((r) => r.kind === 'builtin');
   return c.json({
     setup: await getSellSetup(app.db),
-    suppliers: SUPPLIER_CATALOG.map((s) => ({ ...s, connectors: connectors.filter((r) => r.builtin === s.id).map((r) => ({ id: r.id, name: r.name, enabled: !!r.enabled, health: r.health_status, health_message: r.health_message })) })),
-    stripe: await stripeStatus(app),
+    suppliers: SUPPLIER_CATALOG.map((s) => ({ ...s, connectors: connectors.filter((r) => (s.builtins ?? [s.id]).includes(r.builtin ?? '')).map((r) => ({ id: r.id, name: r.name, category: r.category, enabled: !!r.enabled, health: r.health_status, health_message: r.health_message })) })),
+    stripe: await stripeStatus(app), supplierPay: await supplierTakesCards(app), whatsapp: !!(await loadOwnBooking(app)).whatsapp,
   });
 });
 
@@ -113,7 +123,7 @@ salesRoutes.put('/selling', role('manager'), async (c) => {
   const ids = p.data.markupRules.map((r) => r.id);
   if (new Set(ids).size !== ids.length) return c.json({ error: 'Pricing rule ids must be unique' }, 400);
   if (p.data.vat.treatment !== 'none' && p.data.vat.showOnInvoice && !p.data.company.vatNumber.trim()) return c.json({ error: 'Add the company VAT registration number before showing VAT on invoices' }, 400);
-  if (p.data.enabled && !(await stripeStatus(app)).ready) return c.json({ error: 'Set up card payments (Admin → Payments) before switching online booking on' }, 400);
+  if (p.data.enabled && !(await stripeStatus(app)).ready && !(await supplierTakesCards(app))) return c.json({ error: 'Set up card payments (Admin → Payments), or let customers pay the supplier (Booking suppliers → LiteAPI or Viator), before switching online booking on' }, 400);
   await saveSellSetup(app.db, p.data);
   await audit(app.db, c.get('user'), 'selling.updated', 'settings', 'selling', { enabled: p.data.enabled, rules: p.data.markupRules.length, vat: p.data.vat.treatment }, null);
   return c.json({ setup: p.data });
@@ -121,45 +131,54 @@ salesRoutes.put('/selling', role('manager'), async (c) => {
 
 // ---------------- bookings ----------------
 
-const BOOKING_LIST_COLS = 'id, ref, status, supplier, test_mode, summary, lead_name, email, currency, sell_minor, supplier_minor, markup_minor, fee_minor, supplier_ref, error, created_at, confirmed_at';
+const BOOKING_LIST_COLS = 'pay_mode, id, ref, status, category, supplier, test_mode, summary, lead_name, email, currency, sell_minor, supplier_minor, markup_minor, fee_minor, supplier_ref, error, created_at, confirmed_at';
 
 salesRoutes.get('/bookings', async (c) => {
   const app = c.get('app');
   const r = range(c, 90);
-  const where: string[] = ['created_at>=?', 'created_at<?'];
-  const params: unknown[] = [r.fromMs, r.toMs];
+  const where: string[] = ['created_at>=?', 'created_at<?', 'test_mode=?'];
+  const params: unknown[] = [r.fromMs, r.toMs, reportMode(c)];
   const status = c.req.query('status');
   if (status && /^[a-z_]{3,30}$/.test(status)) { where.push('status=?'); params.push(status); }
   const q = (c.req.query('q') || '').trim().slice(0, 80);
   if (q) { where.push('(ref LIKE ? OR email LIKE ? OR lead_name LIKE ? OR supplier_ref LIKE ?)'); const like = `%${q.replace(/[%_]/g, '')}%`; params.push(like, like, like, like); }
   const page = Math.max(1, Math.min(1000, Number(c.req.query('page')) || 1));
   const rows = await app.db.all(`SELECT ${BOOKING_LIST_COLS} FROM bookings WHERE ${where.join(' AND ')} ORDER BY created_at DESC LIMIT 51 OFFSET ?`, ...params, (page - 1) * 50);
-  const counts = await app.db.all<{ status: string; n: number }>("SELECT status, COUNT(*) AS n FROM bookings GROUP BY status");
-  return c.json({ bookings: rows.slice(0, 50), more: rows.length > 50, page, counts: Object.fromEntries(counts.map((x) => [x.status, x.n])), range: { from: r.from, to: r.to } });
+  const counts = await app.db.all<{ status: string; n: number }>("SELECT status, COUNT(*) AS n FROM bookings WHERE test_mode=? GROUP BY status", reportMode(c));
+  return c.json({ bookings: rows.slice(0, 50), more: rows.length > 50, page, counts: Object.fromEntries(counts.map((x) => [x.status, x.n])), alerts: await moneyAlerts(app, reportMode(c)), range: { from: r.from, to: r.to } });
 });
 
 async function bookingDetail(app: AppContext, b: BookingRow, role: Role) {
-  const [events, payments, invoices, journal] = await Promise.all([
+  const [events, payments, invoices, journal, disputes] = await Promise.all([
     app.db.all('SELECT at, actor, type, message FROM booking_events WHERE booking_id=? ORDER BY id', b.id),
-    app.db.all('SELECT id, kind, status, amount_minor, currency, provider_ref, fee_minor, reason, created_by, created_at FROM payments WHERE booking_id=? ORDER BY created_at', b.id),
-    app.db.all('SELECT id, number, kind, issued_on, total_minor, vat_minor, currency FROM invoices WHERE booking_id=? ORDER BY created_at', b.id),
+    app.db.all('SELECT id, kind, status, amount_minor, currency, provider_ref, fee_minor, reason, created_by, handled_at, created_at FROM payments WHERE booking_id=? ORDER BY created_at', b.id),
+    app.db.all('SELECT id, number, kind, issued_on, total_minor, vat_minor, currency, voided_at FROM invoices WHERE booking_id=? ORDER BY created_at', b.id),
     app.db.all(`SELECT e.id, e.date, e.kind, e.memo, l.account, a.name AS account_name, l.debit, l.credit, l.currency FROM journal_entries e JOIN journal_lines l ON l.entry_id=e.id LEFT JOIN accounts a ON a.code=l.account WHERE e.booking_id=? ORDER BY e.created_at, l.line`, b.id),
+    bookingDisputes(app, b.id),
   ]);
   let passengers: unknown[] = [];
+  let tour: unknown = null;
   if (b.passengers_enc) {
     try {
-      const list = JSON.parse(await decryptSecret(b.passengers_enc, app.env.ENCRYPTION_KEY, `booking:${b.id}`)) as any[];
+      const stored = JSON.parse(await decryptSecret(b.passengers_enc, app.env.ENCRYPTION_KEY, `booking:${b.id}`)) as any[] | StoredTour;
+      const list = Array.isArray(stored) ? stored : [];
+      if (!Array.isArray(stored)) {
+        passengers = [{ type: 'booker', name: `${stored.booker.given_name} ${stored.booker.family_name}` }];
+        // passport, birth date, height and weight went to the tour operator; nobody here needs to read them
+        const readable = (stored.answers ?? []).filter((a) => !isPrivateAnswer(a.question) && a.question !== 'AGEBAND');
+        tour = { pax: stored.pax, language: stored.language ?? null, pickup: stored.pickup ?? null, ...(RANK[role] >= RANK.manager ? { answers: readable, hidden_answers: (stored.answers ?? []).filter((a) => isPrivateAnswer(a.question)).length } : {}) };
+      } else
       // passport numbers are only ever shown masked; viewers see names only
       passengers = list.map((p) => ({
         type: p.type, name: `${String(p.title || '').toUpperCase()} ${p.given_name} ${p.family_name}`,
-        ...(RANK[role] >= RANK.manager ? { born_on: p.born_on || null, gender: p.gender, passport: p.document ? { number: '••••' + String(p.document.number).slice(-4), country: p.document.issuing_country, expires_on: p.document.expires_on } : null } : {}),
+        ...(RANK[role] >= RANK.manager ? { born_on: p.born_on || null, gender: p.gender ?? null, nationality: p.nationality ?? null, passport: p.document ? { number: '••••' + String(p.document.number).slice(-4), country: p.document.issuing_country, expires_on: p.document.expires_on } : null } : {}),
       }));
     } catch { passengers = []; }
   }
-  const { passengers_enc: _p, access_hash: _a, ...rest } = b;
+  const { passengers_enc: _p, access_hash: _a, pay_session: _s, ...rest } = b;
   return {
     ...rest, offer: JSON.parse(b.offer), tickets: b.tickets ? JSON.parse(b.tickets) : [], conditions: b.conditions ? JSON.parse(b.conditions) : [],
-    passengers, pii_erased: !!b.pii_purged_at, events, payments, invoices, journal, refunded_minor: await refundedSoFar(app, b.id),
+    voucher: b.voucher ? JSON.parse(b.voucher) : null, passengers, tour, pii_erased: !!b.pii_purged_at, events, payments, invoices, journal, disputes, refunded_minor: await refundedSoFar(app, b.id),
   };
 }
 
@@ -181,19 +200,19 @@ salesRoutes.post('/bookings/:id/:action', role('manager'), async (c) => {
   try {
     let result: unknown = null;
     switch (action) {
-      case 'advance': result = (await advanceBooking(app, b.id, user.email))?.status; break;
+      case 'advance': result = (b.pay_mode === 'supplier' ? await completeHosted(app, b, user.email) : await advanceBooking(app, b.id, user.email))?.status; break;
       case 'sync': result = await syncSupplierOrder(app, b, user); break;
       case 'cancel-quote': result = await quoteSupplierCancel(app, b); break;
       case 'cancel-confirm': {
-        const p = z.object({ quote_id: z.string().regex(/^[A-Za-z0-9_]{1,80}$/) }).safeParse(input);
+        const p = z.object({ quote_id: z.string().regex(/^[A-Za-z0-9_.-]{1,100}$/) }).safeParse(input);
         if (!p.success) return c.json({ error: 'quote_id is required' }, 400);
         result = await confirmSupplierCancel(app, b, p.data.quote_id, user);
         break;
       }
       case 'refund': {
-        const p = z.object({ amount: z.string().regex(/^\d{1,9}(\.\d{1,2})?$/), reason: z.string().trim().min(3).max(200) }).safeParse(input);
+        const p = z.object({ amount: z.string().regex(/^\d{1,9}(\.\d{1,2})?$/), reason: z.string().trim().min(3).max(200), seen: z.number().int().min(0).optional() }).safeParse(input);
         if (!p.success) return c.json({ error: 'Enter an amount (e.g. 120.50) and a reason' }, 400);
-        result = await refundCustomer(app, b, toMinor(p.data.amount, b.currency), p.data.reason, user);
+        result = await refundCustomer(app, b, toMinor(p.data.amount, b.currency), p.data.reason, user, p.data.seen);
         break;
       }
       case 'attach-order': {
@@ -202,7 +221,13 @@ salesRoutes.post('/bookings/:id/:action', role('manager'), async (c) => {
         result = await attachOrderAndCapture(app, b, p.data.order_id, user);
         break;
       }
+      case 'resolve': result = { message: await resolveWithSupplier(app, b, user) }; break;
       case 'release': await releaseAuthorization(app, b, user); break;
+      case 'refund-handled': {
+        const r = await app.db.run("UPDATE payments SET handled_at=? WHERE booking_id=? AND kind='refund' AND status='failed' AND handled_at IS NULL", now(), b.id);
+        if (r.changes) await bookingEvent(app, b.id, user.email, 'payment', 'Failed refund marked as dealt with');
+        break;
+      }
       case 'resend-email':
         if (b.status !== 'confirmed' && b.status !== 'failed') return c.json({ error: 'Only confirmed or failed bookings have an email to resend' }, 400);
         await sendBookingEmail(app, b, b.status === 'confirmed' ? 'confirmed' : 'failed');
@@ -221,23 +246,44 @@ salesRoutes.post('/bookings/:id/:action', role('manager'), async (c) => {
   } catch (e) { return fail(c, e); }
 });
 
+/** The same paper the customer can download. */
+salesRoutes.get('/bookings/:id/pdf', async (c) => {
+  const app = c.get('app');
+  const b = await getBooking(app, param(c, 'id'));
+  if (!b) return c.json({ error: 'Not found' }, 404);
+  if (!hasConfirmation(b)) return c.json({ error: 'There is a confirmation once the booking is confirmed' }, 409);
+  const lang = c.req.query('lang') === 'ar' ? 'ar' : 'en';
+  return sendPdf(c, await (await pdfDocs()).bookingPdf(await publicBooking(app, b), (await getSellSetup(app.db)).company, lang), `GraceLink-booking-${b.ref}${lang === 'ar' ? '-ar' : ''}`);
+});
+
 // ---------------- invoices ----------------
+
+// Reports default to real money. Sandbox reports require an explicit selection.
+const reportMode = (c: Context) => c.req.query('mode') === 'test' ? 1 : 0;
+const INVOICE_LIMIT = 1000, JOURNAL_LIMIT = 5000;
 
 salesRoutes.get('/invoices', async (c) => {
   const app = c.get('app');
   const r = range(c, 90);
   const kind = c.req.query('kind');
-  const rows = await app.db.all(`SELECT i.id, i.number, i.kind, i.issued_on, i.currency, i.total_minor, i.vat_minor, i.customer_name, i.customer_email, b.ref AS booking_ref, b.id AS booking_id
-    FROM invoices i LEFT JOIN bookings b ON b.id=i.booking_id WHERE i.issued_on>=? AND i.issued_on<=? ${kind === 'invoice' || kind === 'credit_note' ? 'AND i.kind=?' : ''} ORDER BY i.issued_on DESC, i.number DESC LIMIT 1000`,
-  ...[r.from, r.to, ...(kind === 'invoice' || kind === 'credit_note' ? [kind] : [])]);
+  const rows = await app.db.all(`SELECT i.id, i.number, i.kind, i.issued_on, i.currency, i.total_minor, i.vat_minor, i.voided_at, i.customer_name, i.customer_email, b.ref AS booking_ref, b.id AS booking_id
+    FROM invoices i LEFT JOIN bookings b ON b.id=i.booking_id WHERE COALESCE(b.test_mode,0)=? AND i.issued_on>=? AND i.issued_on<=? ${kind === 'invoice' || kind === 'credit_note' ? 'AND i.kind=?' : ''} ORDER BY i.issued_on DESC, i.number DESC LIMIT ${INVOICE_LIMIT}`,
+  ...[reportMode(c), r.from, r.to, ...(kind === 'invoice' || kind === 'credit_note' ? [kind] : [])]);
   if (c.req.query('format') === 'csv') {
     const esc = (v: unknown) => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-    const csv = ['Number,Type,Issued,Customer,Email,Booking,Currency,Total,VAT', ...rows.map((x: any) => [x.number, x.kind, x.issued_on, x.customer_name, x.customer_email, x.booking_ref, x.currency, fromMinor(x.total_minor, x.currency), fromMinor(x.vat_minor, x.currency)].map(esc).join(','))].join('\r\n') + '\r\n';
+    const csv = ['Number,Type,Issued,Customer,Email,Booking,Currency,Total,VAT,Status', ...rows.map((x: any) => [x.number, x.kind, x.issued_on, x.customer_name, x.customer_email, x.booking_ref, x.currency, fromMinor(x.total_minor, x.currency), fromMinor(x.vat_minor, x.currency), x.voided_at ? 'void' : ''].map(esc).join(','))].join('\r\n') + '\r\n';
     c.header('content-type', 'text/csv; charset=utf-8');
     c.header('content-disposition', `attachment; filename="gracelink-invoices-${r.from}-to-${r.to}.csv"`);
     return c.body(csv);
   }
+  if (c.req.query('format') === 'pdf') return sendPdf(c, await (await pdfDocs()).invoiceListPdf(rows as unknown as InvoiceRow[], r, (await getSellSetup(app.db)).company, INVOICE_LIMIT), `gracelink-invoices-${r.from}-to-${r.to}`);
   return c.json({ invoices: rows, range: { from: r.from, to: r.to } });
+});
+
+salesRoutes.get('/invoices/:id/pdf', async (c) => {
+  const doc = await loadInvoiceDoc(c.get('app'), param(c, 'id'));
+  if (!doc) return c.text('Not found', 404);
+  return sendPdf(c, await (await pdfDocs()).invoicePdf(doc), doc.number);
 });
 
 salesRoutes.get('/invoices/:id/html', async (c) => {
@@ -278,8 +324,10 @@ salesRoutes.put('/accounting/accounts/:code', role('manager'), async (c) => {
   return c.json({ accounts: await accounts(app) });
 });
 
-async function ledger(app: AppContext, from: string, to: string): Promise<LedgerLine[]> {
-  return app.db.all<LedgerLine>('SELECT account, debit, credit, currency, date FROM journal_lines WHERE date>=? AND date<=?', from, to);
+async function ledger(app: AppContext, mode: number, from: string, to: string): Promise<LedgerLine[]> {
+  return app.db.all<LedgerLine>(`SELECT l.account, l.debit, l.credit, l.currency, l.date FROM journal_lines l
+    JOIN journal_entries e ON e.id=l.entry_id LEFT JOIN bookings b ON b.id=e.booking_id
+    WHERE COALESCE(b.test_mode,0)=? AND l.date>=? AND l.date<=?`, mode, from, to);
 }
 
 salesRoutes.get('/accounting/journal', async (c) => {
@@ -288,13 +336,14 @@ salesRoutes.get('/accounting/journal', async (c) => {
   const account = c.req.query('account');
   const rows = await app.db.all<any>(`SELECT e.id AS entry_id, e.date, e.kind, e.memo, e.booking_id, e.reverses, e.created_by, l.line, l.account, a.name AS account_name, l.debit, l.credit, l.currency, l.memo AS line_memo, b.ref AS booking_ref
     FROM journal_entries e JOIN journal_lines l ON l.entry_id=e.id LEFT JOIN accounts a ON a.code=l.account LEFT JOIN bookings b ON b.id=e.booking_id
-    WHERE e.date>=? AND e.date<=? ${account && /^\d{4}$/.test(account) ? 'AND e.id IN (SELECT entry_id FROM journal_lines WHERE account=?)' : ''} ORDER BY e.date DESC, e.created_at DESC, l.line LIMIT 5000`,
-  ...[r.from, r.to, ...(account && /^\d{4}$/.test(account) ? [account] : [])]);
+    WHERE COALESCE(b.test_mode,0)=? AND e.date>=? AND e.date<=? ${account && /^\d{4}$/.test(account) ? 'AND e.id IN (SELECT entry_id FROM journal_lines WHERE account=?)' : ''} ORDER BY e.date DESC, e.created_at DESC, e.id, l.line LIMIT ${JOURNAL_LIMIT}`,
+  ...[reportMode(c), r.from, r.to, ...(account && /^\d{4}$/.test(account) ? [account] : [])]);
   if (c.req.query('format') === 'csv') {
     c.header('content-type', 'text/csv; charset=utf-8');
     c.header('content-disposition', `attachment; filename="gracelink-journal-${r.from}-to-${r.to}.csv"`);
     return c.body(journalCsv(rows.map((x) => ({ entry_id: x.entry_id, date: x.date, kind: x.kind, memo: x.line_memo ? `${x.memo} – ${x.line_memo}` : x.memo, account: x.account, account_name: x.account_name, debit: x.debit, credit: x.credit, currency: x.currency, reference: x.booking_ref || '' })), fromMinor));
   }
+  if (c.req.query('format') === 'pdf') return sendPdf(c, await (await pdfDocs()).journalPdf(rows.map((x) => ({ ...x, memo: x.line_memo ? `${x.memo} – ${x.line_memo}` : x.memo })), r, (await getSellSetup(app.db)).company, JOURNAL_LIMIT), `gracelink-journal-${r.from}-to-${r.to}`);
   const entries = new Map<string, any>();
   for (const x of rows) {
     const e = entries.get(x.entry_id) ?? { id: x.entry_id, date: x.date, kind: x.kind, memo: x.memo, booking_id: x.booking_id, booking_ref: x.booking_ref, reverses: x.reverses, created_by: x.created_by, lines: [] };
@@ -354,27 +403,41 @@ salesRoutes.get('/accounting/reports', async (c) => {
   const app = c.get('app');
   const r = range(c, 31);
   const accs = await accounts(app);
-  const period = await ledger(app, r.from, r.to);
-  const toDate = await ledger(app, '0000-01-01', r.to); // balance sheet accounts: everything up to the end date
-  return c.json({ range: { from: r.from, to: r.to }, accounts: accs, profitAndLoss: profitAndLoss(period, accs), trialBalance: trialBalance(toDate), vat: vatReport(period) });
+  const period = await ledger(app, reportMode(c), r.from, r.to);
+  const toDate = await ledger(app, reportMode(c), '0000-01-01', r.to); // balance sheet accounts: everything up to the end date
+  const report = { range: { from: r.from, to: r.to }, accounts: accs, profitAndLoss: profitAndLoss(period, accs), trialBalance: trialBalance(toDate), vat: vatReport(period) };
+  if (c.req.query('format') === 'pdf') return sendPdf(c, await (await pdfDocs()).accountingPdf(report, (await getSellSetup(app.db)).company), `gracelink-accounts-${r.from}-to-${r.to}`);
+  return c.json(report);
 });
 
 // ---------------- sales reports ----------------
 
+/** How many bookings are real and how many were made with test keys, for the Live/Test switch. */
+salesRoutes.get('/sales/modes', async (c) => {
+  const r = await c.get('app').db.first<{ live: number; test: number }>('SELECT COUNT(CASE WHEN test_mode=0 THEN 1 END) AS live, COUNT(CASE WHEN test_mode=1 THEN 1 END) AS test FROM bookings');
+  return c.json({ live: r?.live ?? 0, test: r?.test ?? 0 });
+});
+
 salesRoutes.get('/sales/summary', async (c) => {
   const app = c.get('app');
   const r = range(c, 30);
-  const span = [r.fromMs, r.toMs];
-  const [totals, statuses, daily, routes, airlines, suppliers, refunds, started] = await Promise.all([
-    app.db.all("SELECT currency, COUNT(*) AS bookings, SUM(passenger_count) AS passengers, SUM(sell_minor) AS sales, SUM(supplier_minor) AS cost, SUM(sell_minor - supplier_minor) AS margin, SUM(vat_minor) AS vat, SUM(COALESCE(fee_minor,0)) AS fees FROM bookings WHERE status IN ('confirmed','cancelled') AND confirmed_at>=? AND confirmed_at<? GROUP BY currency", ...span),
-    app.db.all('SELECT status, COUNT(*) AS n FROM bookings WHERE created_at>=? AND created_at<? GROUP BY status', ...span),
-    app.db.all("SELECT strftime('%Y-%m-%d', confirmed_at/1000, 'unixepoch') AS day, currency, COUNT(*) AS bookings, SUM(sell_minor) AS sales, SUM(sell_minor - supplier_minor) AS margin FROM bookings WHERE status IN ('confirmed','cancelled') AND confirmed_at>=? AND confirmed_at<? GROUP BY day, currency ORDER BY day", ...span),
-    app.db.all("SELECT json_extract(offer,'$.origin') || '-' || json_extract(offer,'$.destination') AS route, currency, COUNT(*) AS bookings, SUM(sell_minor) AS sales, SUM(sell_minor - supplier_minor) AS margin FROM bookings WHERE status IN ('confirmed','cancelled') AND confirmed_at>=? AND confirmed_at<? GROUP BY route, currency ORDER BY bookings DESC LIMIT 15", ...span),
-    app.db.all("SELECT COALESCE(json_extract(offer,'$.airline_name'), json_extract(offer,'$.airline')) AS airline, currency, COUNT(*) AS bookings, SUM(sell_minor) AS sales FROM bookings WHERE status IN ('confirmed','cancelled') AND confirmed_at>=? AND confirmed_at<? GROUP BY airline, currency ORDER BY bookings DESC LIMIT 15", ...span),
-    app.db.all("SELECT supplier, currency, COUNT(*) AS bookings, SUM(sell_minor) AS sales, SUM(sell_minor - supplier_minor) AS margin FROM bookings WHERE status IN ('confirmed','cancelled') AND confirmed_at>=? AND confirmed_at<? GROUP BY supplier, currency", ...span),
-    app.db.all("SELECT currency, COUNT(*) AS n, SUM(amount_minor) AS amount FROM payments WHERE kind='refund' AND status IN ('succeeded','pending') AND created_at>=? AND created_at<? GROUP BY currency", ...span),
-    app.db.first<{ n: number }>('SELECT COUNT(*) AS n FROM bookings WHERE created_at>=? AND created_at<?', ...span),
+  const span = [reportMode(c), r.fromMs, r.toMs];
+  const [totals, statuses, daily, routes, airlines, hotels, suppliers, refunds, started] = await Promise.all([
+    app.db.all("SELECT currency, COUNT(*) AS bookings, SUM(passenger_count) AS passengers, SUM(sell_minor) AS sales, SUM(supplier_minor) AS cost, SUM(sell_minor - supplier_minor) AS margin, SUM(vat_minor) AS vat, CASE WHEN SUM(CASE WHEN fee_minor>0 AND fee_currency IS NOT currency THEN 1 ELSE 0 END)=0 THEN SUM(COALESCE(fee_minor,0)) END AS fees FROM bookings WHERE test_mode=? AND status IN ('confirmed','cancelled') AND confirmed_at>=? AND confirmed_at<? GROUP BY currency", ...span),
+    app.db.all('SELECT status, COUNT(*) AS n FROM bookings WHERE test_mode=? AND created_at>=? AND created_at<? GROUP BY status', ...span),
+    app.db.all("SELECT strftime('%Y-%m-%d', confirmed_at/1000, 'unixepoch') AS day, currency, COUNT(*) AS bookings, SUM(sell_minor) AS sales, SUM(sell_minor - supplier_minor) AS margin FROM bookings WHERE test_mode=? AND status IN ('confirmed','cancelled') AND confirmed_at>=? AND confirmed_at<? GROUP BY day, currency ORDER BY day", ...span),
+    app.db.all("SELECT json_extract(offer,'$.origin') || '-' || json_extract(offer,'$.destination') AS route, currency, COUNT(*) AS bookings, SUM(sell_minor) AS sales, SUM(sell_minor - supplier_minor) AS margin FROM bookings WHERE test_mode=? AND category='flights' AND status IN ('confirmed','cancelled') AND confirmed_at>=? AND confirmed_at<? GROUP BY route, currency ORDER BY bookings DESC LIMIT 15", ...span),
+    app.db.all("SELECT COALESCE(json_extract(offer,'$.airline_name'), json_extract(offer,'$.airline')) AS airline, currency, COUNT(*) AS bookings, SUM(sell_minor) AS sales FROM bookings WHERE test_mode=? AND category='flights' AND status IN ('confirmed','cancelled') AND confirmed_at>=? AND confirmed_at<? GROUP BY airline, currency ORDER BY bookings DESC LIMIT 15", ...span),
+    app.db.all("SELECT json_extract(offer,'$.hotel_name') AS hotel, currency, COUNT(*) AS bookings, SUM(sell_minor) AS sales, SUM(sell_minor - supplier_minor) AS margin FROM bookings WHERE test_mode=? AND category='hotels' AND status IN ('confirmed','cancelled') AND confirmed_at>=? AND confirmed_at<? GROUP BY hotel, currency ORDER BY bookings DESC LIMIT 15", ...span),
+    app.db.all("SELECT supplier, currency, COUNT(*) AS bookings, SUM(sell_minor) AS sales, SUM(sell_minor - supplier_minor) AS margin FROM bookings WHERE test_mode=? AND status IN ('confirmed','cancelled') AND confirmed_at>=? AND confirmed_at<? GROUP BY supplier, currency", ...span),
+    app.db.all("SELECT currency, COUNT(*) AS n, SUM(amount_minor) AS amount FROM payments WHERE booking_id IN (SELECT id FROM bookings WHERE test_mode=?) AND kind='refund' AND status IN ('succeeded','pending') AND created_at>=? AND created_at<? GROUP BY currency", ...span),
+    app.db.first<{ n: number }>('SELECT COUNT(*) AS n FROM bookings WHERE test_mode=? AND created_at>=? AND created_at<?', ...span),
   ]);
   const confirmed = (statuses as { status: string; n: number }[]).filter((s) => s.status === 'confirmed' || s.status === 'cancelled').reduce((a, s) => a + s.n, 0);
-  return c.json({ range: { from: r.from, to: r.to }, totals, statuses, daily, routes, airlines, suppliers, refunds, checkouts: started?.n ?? 0, conversion: started?.n ? confirmed / started.n : null });
+  const summary = { range: { from: r.from, to: r.to }, totals, statuses, daily, routes, airlines, hotels, suppliers, refunds, checkouts: started?.n ?? 0, conversion: started?.n ? confirmed / started.n : null };
+  if (c.req.query('format') === 'pdf') {
+    const named = (suppliers as { supplier: string }[]).map((x) => ({ ...x, supplier: SUPPLIER_CATALOG.find((s) => s.id === x.supplier)?.name ?? x.supplier }));
+    return sendPdf(c, await (await pdfDocs()).salesPdf({ ...summary, suppliers: named } as unknown as SalesSummary, (await getSellSetup(app.db)).company), `gracelink-sales-${r.from}-to-${r.to}`);
+  }
+  return c.json({ ...summary, alerts: await moneyAlerts(app, reportMode(c)) });
 });

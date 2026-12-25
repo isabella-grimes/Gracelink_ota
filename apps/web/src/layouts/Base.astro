@@ -2,7 +2,8 @@
 import '../styles/global.css';
 import { makeT, DICTS, localePath, type Locale } from '../lib/i18n';
 import { getContent, SITE, NOINDEX_SITE } from '../lib/build-data';
-import { logoMarkSvg } from '../lib/logo-mark';
+import { textsFor } from '../lib/page-texts';
+import { logoMark } from '../lib/logo-mark';
 
 interface Props {
   locale: Locale;
@@ -27,7 +28,7 @@ const canonical = SITE + localePath(locale, path);
 const contacts = content.contacts;
 const dir = locale === 'ar' ? 'rtl' : 'ltr';
 const other: Locale = locale === 'ar' ? 'en' : 'ar';
-const clientDict = { ...DICTS[locale], ...overrides };
+const clientDict = textsFor(Astro.routePattern, { ...DICTS[locale], ...overrides });
 const apiBase = import.meta.env.PUBLIC_API_BASE || '/api';
 const org = {
   '@context': 'https://schema.org', '@type': 'TravelAgency', name: contacts.brand, url: SITE,
@@ -56,6 +57,10 @@ const org = {
   <meta property="og:locale" content={locale === 'ar' ? 'ar_SA' : 'en_GB'} />
   <meta name="twitter:card" content="summary" />
   <meta name="theme-color" content="#0e1735" />
+  <!-- iPhones and iPads zoom into the page when a box with small text is tapped. This stops that; zooming with two fingers still works. -->
+  <script is:inline>
+    if (/iP(hone|od|ad)/.test(navigator.userAgent) || (/Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1)) document.querySelector('meta[name="viewport"]').content += ', maximum-scale=1';
+  </script>
   <!-- Day or night theme, from whether the Sun is up where the visitor is. Runs before the first paint, so the page never
        flashes the wrong colours. The location is, in order: the one Cloudflare gave on an earlier visit (kept a week in
        localStorage, see the script at the end of the page), the main city of the visitor's time zone, or a rough guess
@@ -153,7 +158,7 @@ const org = {
   <header class:list={['site-header', { solid: solidHeader }]}>
     <div class="container bar">
       <a class="brand" href={localePath(locale, '/')} aria-label={contacts.brand}>
-        <Fragment set:html={logoMarkSvg('gold', 'glm-head')} />
+        <Fragment set:html={logoMark('gold')} />
         <img class="brand-word" src="/brand/wordmark-gold.webp" width="480" height="90" alt="" decoding="async" />
       </a>
       <nav class="nav" aria-label="Main">
@@ -174,8 +179,8 @@ const org = {
     <div class="container">
       <div class="cols">
         <div class="foot-brand">
-          <p class="footer-logo on-dark"><Fragment set:html={logoMarkSvg('gold', 'glm-foot')} /><img src="/brand/wordmark-gold-tag.webp" width="480" height="124" alt={contacts.brand} loading="lazy" decoding="async" /></p>
-          {shore && <p class="footer-logo on-light"><Fragment set:html={logoMarkSvg('blue', 'glm-shore')} /><img src="/brand/wordmark-blue-tag.webp" width="480" height="123" alt={contacts.brand} loading="lazy" decoding="async" /></p>}
+          <p class="footer-logo on-dark"><Fragment set:html={logoMark('gold')} /><img src="/brand/wordmark-gold-tag.webp" width="480" height="124" alt={contacts.brand} loading="lazy" decoding="async" /></p>
+          {shore && <p class="footer-logo on-light"><Fragment set:html={logoMark('blue')} /><img src="/brand/wordmark-blue-tag.webp" width="480" height="123" alt={contacts.brand} loading="lazy" decoding="async" /></p>}
           <a href={localePath(locale, '/visa/')}>{t('nav.visa')} →</a>
         </div>
         {contacts.offices.map((o: any) => (
@@ -188,6 +193,7 @@ const org = {
           </div>
         ))}
       </div>
+      <div class="foot-pay" data-pay-logos hidden><span>{t('footer.pay')}</span></div>
       <!-- The picture and weather licences (CC BY 4.0) need their credit: it is on the terms page, so keep this link. -->
       <p class="legal"><span>© 2009 {contacts.brand}. {t('footer.rights')}</span> <a href={`${localePath(locale, '/terms/')}#credits`}>{t('footer.terms')}</a> <span>{t('footer.powered')}</span></p>
     </div>
@@ -199,12 +205,24 @@ const org = {
   )}
   <script>
     import { initCurrencySelect } from '../scripts/common';
-    import { pauseLogoMarks } from '../lib/logo-mark';
+    import { showPayLogos } from '../scripts/pay-logos';
+    import { animateLogoMarks } from '../lib/logo-mark';
     initCurrencySelect();
-    pauseLogoMarks();
+    animateLogoMarks();
+    showPayLogos();
   </script>
-  <!-- Day or night theme, continued (see the head): ask once a week where the visitor is (Cloudflare's IP geolocation,
-       nothing is stored on the server), and check again every minute, so the theme turns at sunrise and sunset. -->
+  <!-- One line in the visitor log (Admin → Logs → Visitors): the page and the site the visitor came from, never the query string. -->
+  <script is:inline define:vars={{ apiBase, locale }}>
+    (function () {
+      var from = ''; try { from = document.referrer ? new URL(document.referrer).hostname : ''; } catch (e) {}
+      function send() { fetch(apiBase + '/visit', { method: 'POST', keepalive: true, credentials: 'omit', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: location.pathname, referrer: from === location.hostname ? '' : from, locale: locale }) }).catch(function () {}); }
+      // after the page has loaded, so it never slows it down; not for pages a browser only prepares in advance
+      function later() { setTimeout(send, 800); }
+      function ready() { if (document.readyState === 'complete') later(); else addEventListener('load', later, { once: true }); }
+      if (document.prerendering) document.addEventListener('prerenderingchange', ready, { once: true }); else ready();
+    })();
+  </script>
+  <!-- Day or night theme, continued (see the head): ask once a week roughly where the visitor is (from the IP address), and check again every minute, so the theme turns at sunrise and sunset. -->
   <script is:inline define:vars={{ apiBase }}>
     (function () {
       var T = window.GLTheme; if (!T) return;

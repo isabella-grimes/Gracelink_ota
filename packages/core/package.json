@@ -12,14 +12,19 @@
     "./places": "./src/places.ts",
     "./countries": "./src/countries.ts",
     "./global-visa": "./src/global-visa.ts",
+    "./visa-purposes": "./src/visa-purposes.ts",
     "./moon": "./src/moon.ts",
+    "./partner-widgets": "./src/partner-widgets.ts",
+    "./partner-widgets-schema": "./src/partner-widgets-schema.ts",
     "./merge": "./src/merge.ts",
     "./mapping": "./src/mapping.ts",
-    "./booking": "./src/booking/index.ts"
+    "./pricing": "./src/booking/pricing.ts",
+    "./booking": "./src/booking/index.ts",
+    "./tour": "./src/booking/tour.ts"
   },
   "dependencies": {
     "@xmldom/xmldom": "^0.9.6",
     "xpath": "^0.0.34",
-    "zod": "^3.24.0"
+    "zod": "^4.6.7"
   }
 }

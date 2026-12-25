@@ -1,0 +1,47 @@
+---
+/**
+ * "Our official partners": the partner widgets saved in Admin → Content → Official partners, passing by from right to left
+ * like a train (scripts/partners-train.ts). Each widget runs in its own protected frame (pages/partner-widget.astro).
+ * Without JavaScript or with reduced motion it is a row to scroll by hand.
+ */
+import { CARD_WIDTHS, readPartnerCode, type PartnerContent } from '@gracelink/core/partner-widgets';
+import { PartnerWidgetSchema, type PartnerWidget } from '@gracelink/core/partner-widgets-schema';
+interface Props { items: unknown[]; t: (key: string, vars?: Record<string, string | number>) => string }
+const { items, t } = Astro.props;
+const cars = items.flatMap((raw): { w: PartnerWidget; c: PartnerContent }[] => {
+  const w = PartnerWidgetSchema.safeParse(raw);
+  if (!w.success || !w.data.active) return [];
+  const c = readPartnerCode(w.data.code);
+  return 'error' in c ? [] : [{ w: w.data, c }];
+});
+---
+{cars.length > 0 && (
+  <section class="block partners" data-train aria-label={t('partners.title')}>
+    <div class="container partners-head">
+      <div>
+        <h2>{t('partners.title')}</h2>
+        <p data-hint-mouse>{t('partners.hintMouse')}</p>
+        <p data-hint-touch>{t('partners.hintTouch')}</p>
+      </div>
+      <div class="train-ctl" dir="ltr" hidden>
+        <button type="button" data-back aria-label={t('partners.back')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg></button>
+        <button type="button" data-play data-pause-label={t('partners.pause')} data-play-label={t('partners.play')} aria-label={t('partners.pause')}><svg viewBox="0 0 24 24" aria-hidden="true"><path class="ico-pause" d="M9 6v12M15 6v12" /><path class="ico-play" d="M8 5.5v13l11-6.5z" /></svg></button>
+        <button type="button" data-next aria-label={t('partners.next')}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg></button>
+      </div>
+    </div>
+    <div class="train" data-track dir="ltr">
+      {cars.map(({ w, c }) => (
+        <div class:list={['car', c.kind === 'banner' && 'banner']} data-car style={`--w:${CARD_WIDTHS[w.width]}px`}>
+          {w.title && <strong class="car-name" dir="auto">{w.title}</strong>}
+          {c.kind === 'banner'
+            ? <a href={c.link} target="_blank" rel="nofollow sponsored noopener" draggable="false"><img src={c.image} alt={w.title || t('partners.title')} loading="lazy" decoding="async" draggable="false" /></a>
+            : <div class="car-body" data-script={c.script} data-name={w.title || t('partners.title')}><span class="car-cover"></span></div>}
+        </div>
+      ))}
+    </div>
+  </section>
+  <script>
+    import { initTrain } from '../scripts/partners-train';
+    document.querySelectorAll<HTMLElement>('[data-train]').forEach(initTrain);
+  </script>
+)}

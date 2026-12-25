@@ -26,14 +26,6 @@ export function getContent(): Promise<Record<ContentKey, any>> {
   return contentPromise;
 }
 
-export async function routePrices(origin: string, destination: string, currency = 'SAR') {
-  return (await getJson<{ months: { month: string; price: number | null }[]; currency: string }>(`/api/route/${origin}/${destination}?currency=${currency}`)) ?? { months: [], currency };
-}
-
-export async function popularFrom(origin: string, currency = 'SAR') {
-  return (await getJson<{ directions: { destination: string; price: number }[] }>(`/api/popular?origin=${origin}&currency=${currency}`))?.directions ?? [];
-}
-
 const CITY_CODES: Record<string, string> = { LHR: 'LON', LGW: 'LON', STN: 'LON', SAW: 'IST' };
 
 /** Human name for an IATA code (airport or city). */
@@ -48,7 +40,6 @@ export async function allRoutes(): Promise<{ origin: string; destination: string
   const c = await getContent();
   const map = new Map<string, any>();
   for (const r of c.popular_routes || []) map.set(`${r.origin}-${r.destination}`, r);
-  for (const d of c.deals || []) if (d.active !== false) map.set(`${d.origin}-${d.destination}`, { origin: d.origin, destination: d.destination, ...(map.get(`${d.origin}-${d.destination}`) || {}) });
   for (const l of c.landing_pages || []) map.set(`${l.origin}-${l.destination}`, l);
   return [...map.values()];
 }

@@ -2,14 +2,14 @@
 /**
  * The home page opens in space: a close-up of the Earth at night with the Sun about to rise over
  * its edge. Scrolling moves the scene (src/scripts/journey.ts and space-scene.ts): sunrise, the Sun
- * swinging round to light Arabia, then a dive through the atmosphere and the clouds, ending in a
+ * swinging round to light the Mediterranean, then a dive through the atmosphere and the clouds, ending in a
  * blue sky by day or a starry night sky by night (the site's theme). The section stays
  * pinned meanwhile, under the site header, which stays at the top of the screen throughout. At
  * the end the picture stays still and slides up to fill the top half of the screen, and the search box (the .journey-landing block
  * that follows this section on the home page) rises into the lower half. From there the page
  * scrolls normally, picture and header together.
  *
- * The still image (public/space/v1/still-*.webp, made by tools/make-space-stills.mjs from the
+ * The still image (public/space/v2/still-*.webp, made by tools/make-space-stills.mjs from the
  * scene itself) shows first and stays for anyone without WebGL2. Without JavaScript, with reduced
  * motion or with Data Saver on, the section is a still banner with the page title, and the search
  * box sits right below it.
@@ -36,8 +36,8 @@ const chapters = [
   <div class="journey-pin">
     <div class="journey-stage">
       <picture>
-        <source media="(orientation: portrait)" type="image/webp" sizes="100vw" srcset="/space/v1/still-tall-720.webp 720w, /space/v1/still-tall-1440.webp 1440w" width="1440" height="3120" />
-        <img class="journey-poster" src="/space/v1/still-wide-1280.webp" srcset="/space/v1/still-wide-1280.webp 1280w, /space/v1/still-wide-2560.webp 2560w" sizes="100vw" alt="" width="2560" height="1440" fetchpriority="high" decoding="async" />
+        <source media="(orientation: portrait)" type="image/webp" sizes="100vw" srcset="/space/v2/still-tall-720.webp 720w, /space/v2/still-tall-1440.webp 1440w" width="1440" height="3120" />
+        <img class="journey-poster" src="/space/v2/still-wide-1280.webp" srcset="/space/v2/still-wide-1280.webp 1280w, /space/v2/still-wide-2560.webp 2560w" sizes="100vw" alt="" width="2560" height="1440" fetchpriority="high" decoding="async" />
       </picture>
       <canvas class="journey-canvas" aria-hidden="true"></canvas>
       <div class="journey-shade" aria-hidden="true"></div>

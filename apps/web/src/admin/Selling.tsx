@@ -3,7 +3,8 @@
  * card payments (Stripe) and the booking suppliers catalogue.
  */
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { priceOffer, type MarkupRule, type SellSetup } from '@gracelink/core/booking';
+import { priceOffer } from '@gracelink/core/pricing';
+import type { MarkupRule, SellSetup } from '@gracelink/core/booking';
 import { can, del, get, post, put, type User } from './api';
 import { Area, Badge, ErrorBox, Field, HealthBadge, Num, Select, Text, Toggle, useAsync } from './ui';
 import { money } from './Sales';
@@ -23,7 +24,7 @@ function MarkupFields({ r, set, cur }: { r: Pick<MarkupRule, 'percent' | 'fixed'
     <div class="grid g4">
       <Field label="Percent of fare" hint="0–50"><Num value={r.percent} min={0} max={50} step={0.1} onInput={(v) => set('percent', v)} /></Field>
       <Field label={`Fixed per booking (${cur})`}><Num value={r.fixed} min={0} step={0.5} onInput={(v) => set('fixed', v)} /></Field>
-      <Field label={`Per passenger (${cur})`}><Num value={r.perPassenger} min={0} step={0.5} onInput={(v) => set('perPassenger', v)} /></Field>
+      <Field label={`Per passenger or room (${cur})`}><Num value={r.perPassenger} min={0} step={0.5} onInput={(v) => set('perPassenger', v)} /></Field>
       <Field label={`Minimum markup (${cur})`} hint="0 = none"><Num value={r.minMarkup} min={0} step={1} onInput={(v) => set('minMarkup', v)} /></Field>
       <Field label={`Maximum markup (${cur})`} hint="0 = no cap"><Num value={r.maxMarkup} min={0} step={1} onInput={(v) => set('maxMarkup', v)} /></Field>
     </div>
@@ -41,11 +42,12 @@ function Preview({ s }: { s: SellSetup }) {
   return (
     <div class="card preview">
       <h2>Price check</h2>
-      <p class="muted small">Try a supplier fare to see what the traveller pays with the rules above (unsaved changes included).</p>
+      <p class="muted small">Try a supplier price to see what the traveller pays with the rules above (unsaved changes included).</p>
       <div class="grid g4">
-        <Field label="Supplier fare (all passengers)"><input inputMode="decimal" value={p.fare} onInput={(e) => setP({ ...p, fare: (e.target as HTMLInputElement).value })} /></Field>
+        <Field label="Supplier price (whole booking)"><input inputMode="decimal" value={p.fare} onInput={(e) => setP({ ...p, fare: (e.target as HTMLInputElement).value })} /></Field>
         <Field label="Currency"><Select value={p.currency} onChange={(v) => setP({ ...p, currency: v })} options={['GBP', 'USD', 'EUR', 'SAR']} /></Field>
-        <Field label="Passengers"><Num value={p.passengers} min={1} max={9} onInput={(v) => setP({ ...p, passengers: Math.max(1, Math.min(9, v || 1)) })} /></Field>
+        <Field label="Supplier"><Select value={p.supplier} onChange={(v) => setP({ ...p, supplier: v })} options={[['duffel', 'Duffel'], ['liteapi_flights', 'LiteAPI flights'], ['liteapi_hotels', 'LiteAPI hotels']]} /></Field>
+        <Field label="Passengers (or rooms)"><Num value={p.passengers} min={1} max={9} onInput={(v) => setP({ ...p, passengers: Math.max(1, Math.min(9, v || 1)) })} /></Field>
         <Field label="Cabin"><Select value={p.cabin} onChange={(v) => setP({ ...p, cabin: v })} options={[...CABINS]} /></Field>
         <Field label="Airline (2 letters)"><input class="mono" maxLength={2} value={p.airline} onInput={(e) => setP({ ...p, airline: (e.target as HTMLInputElement).value.toUpperCase() })} /></Field>
         <Field label="From"><input class="mono" maxLength={3} value={p.origin} onInput={(e) => setP({ ...p, origin: (e.target as HTMLInputElement).value.toUpperCase() })} /></Field>
@@ -78,11 +80,10 @@ export function Selling({ tab, user }: { tab?: string; user: User }) {
   const dirty = JSON.stringify(s) !== JSON.stringify(d.setup);
   const set = <K extends keyof SellSetup>(k: K, v: SellSetup[K]) => { setS({ ...s, [k]: v }); setSaved(''); };
   const save = (next = s) => a.run(async () => { const r = await put('/selling', next); setD({ ...d, setup: r.setup }); setS(r.setup); setSaved('Saved.'); });
-  const duffel = d.suppliers.find((x: any) => x.id === 'duffel');
-  const supplierReady = duffel?.connectors.some((c: any) => c.enabled);
+  const supplierReady = d.suppliers.some((x: any) => x.connectors.some((c: any) => c.enabled));
   const checks = [
-    { ok: d.stripe.ready, label: 'Card payments set up', href: '#/payments', fix: 'Add your Stripe keys' },
-    { ok: supplierReady, label: 'A booking supplier is connected and enabled', href: '#/suppliers', fix: 'Connect Duffel' },
+    { ok: d.stripe.ready || d.supplierPay, label: d.stripe.ready || !d.supplierPay ? 'Card payments set up' : 'Card payments set up (customers pay the supplier)', href: '#/payments', fix: 'Add your Stripe keys, or let customers pay the supplier (Booking suppliers → LiteAPI or Viator)' },
+    { ok: supplierReady, label: 'A booking supplier is connected and enabled', href: '#/suppliers', fix: 'Connect Duffel, LiteAPI or Viator' },
     { ok: !!s.company.address.trim(), label: 'Company address for invoices', href: '#/selling/company', fix: 'Add it' },
     { ok: s.vat.treatment === 'none' || !!s.company.vatNumber.trim(), label: 'VAT number (needed when VAT applies)', href: '#/selling/company', fix: 'Add it' },
   ];
@@ -93,7 +94,7 @@ export function Selling({ tab, user }: { tab?: string; user: User }) {
   return (
     <div>
       <header class="ph">
-        <div><h1>Selling &amp; pricing</h1><p class="muted">Sell flights directly on gracelinktravel.com: travellers pay GraceLink by card, GraceLink books and pays the supplier.</p></div>
+        <div><h1>Selling &amp; pricing</h1><p class="muted">Sell flights, hotels and tours directly on gracelinktravel.com: travellers pay GraceLink by card, and GraceLink books and pays the supplier. Where the supplier takes the card (LiteAPI if you choose so, Viator always), you earn a commission instead.</p></div>
         <div class="row">{s.enabled ? <Badge tone="ok">Online booking on</Badge> : <Badge>Online booking off</Badge>}{d.stripe.mode === 'test' && <Badge tone="warn">Stripe test mode</Badge>}</div>
       </header>
       <nav class="tabs-a">
@@ -109,7 +110,7 @@ export function Selling({ tab, user }: { tab?: string; user: User }) {
           <div class="card hero-switch">
             <div class="grow">
               <h2>Online booking</h2>
-              <p class="muted">When on, flights from your booking suppliers show a <strong>Book now</strong> button. Travellers enter passenger details, pay by card and get their e-ticket from GraceLink. Affiliate partners keep their own <strong>Book on …</strong> buttons.</p>
+              <p class="muted">When on, flights and hotels from your booking suppliers show a <strong>Book now</strong> button. Travellers enter their details, pay by card and get their e-ticket or hotel confirmation from GraceLink. Affiliate partners keep their own <strong>Book on …</strong> buttons. When off, travellers see the same flights and hotels with a WhatsApp button and your team books them.</p>
             </div>
             <Toggle checked={s.enabled} disabled={!manager || a.busy} onChange={(v) => { const next = { ...s, enabled: v }; setS(next); save(next); }} label={s.enabled ? 'On' : 'Off'} />
           </div>
@@ -135,7 +136,7 @@ export function Selling({ tab, user }: { tab?: string; user: User }) {
           </div>
           <div class="card">
             <div class="row between"><h2>Rules</h2>{manager && <button class="b sm" onClick={() => set('markupRules', [...rules, { id: `rule-${Date.now().toString(36)}`, active: true, label: '', suppliers: [], airlines: [], origins: [], destinations: [], cabins: [], percent: 0, fixed: 0, perPassenger: 0, minMarkup: 0, maxMarkup: 0 }])}>Add rule</button>}</div>
-            <p class="muted small">The first active rule that matches a fare sets its markup. Empty lists match anything.</p>
+            <p class="muted small">The first active rule that matches a fare sets its markup. Empty lists match anything. A rule with airlines, cabins or "From" never matches a hotel; use the supplier <code>LITEAPI_HOTELS</code> for hotel rules. Hotels are never sold below the supplier's suggested price when that is switched on.</p>
             {rules.length === 0 && <p class="muted">No rules yet: every fare uses the default markup.</p>}
             <div class="stack">
               {rules.map((r, i) => {
@@ -226,7 +227,7 @@ export function Selling({ tab, user }: { tab?: string; user: User }) {
       )}
 
       {manager && t !== 'booking' && (
-        <div class="savebar"><div class="row">
+        <div class={dirty || saved ? 'savebar' : 'savebar idle'}><div class="row">
           {saved && !dirty ? <span class="okmsg">{saved}</span> : <span class={dirty ? 'dirty' : 'muted'}>{dirty ? 'Unsaved changes' : 'No changes'}</span>}
           <button class="b ghost" disabled={!dirty || a.busy} onClick={() => { setS(d.setup); setSaved(''); }}>Discard</button>
           <button class="b primary" disabled={!dirty || a.busy} onClick={() => save()}>Save</button>
@@ -262,11 +263,18 @@ export function Payments({ user }: { user: User }) {
       <div class="grid g2">
         <div class="card">
           <h2>1. Secret key</h2>
-          <p class="muted small">Stripe Dashboard → Developers → API keys. Use a <span class="mono">sk_test_…</span> key until you are ready to take real payments.</p>
+          <p class="muted small">Use a limited key, which starts with <span class="mono">rk_</span>. If it ever leaks, it can do far less harm than a full-access <span class="mono">sk_</span> key.</p>
+          <ol class="small" style="padding-inline-start:1.2rem">
+            <li>In Stripe, open <a href="https://dashboard.stripe.com/apikeys" target="_blank" rel="noopener">API keys</a>. Start in a sandbox or test mode until you are ready for real payments.</li>
+            <li>Create a secret key with custom permissions, and give it only these:
+              <ul style="padding-inline-start:1.2rem">{(d.permissions as string[]).map((p) => <li><strong>{p}</strong></li>)}</ul></li>
+            <li>Paste the key here, save, then press <strong>Test Stripe</strong> below. It tells you if a permission is missing.</li>
+          </ol>
+          {st.fullAccess && <div class="warn-box" style="margin-bottom:.6rem">The saved key has full access to your Stripe account. It works, but a limited key is safer: create one, save it here, then delete the old key in Stripe.</div>}
           {st.secretKey ? <p>Saved: <span class="mono">{st.secretKey}</span></p> : <p class="muted">Not set</p>}
           {admin && (
             <div class="row">
-              <input class="grow mono" type="password" autocomplete="off" placeholder={st.secretKey ? 'Replace key' : 'sk_test_… or sk_live_…'} value={keys.secretKey} onInput={(e) => setKeys({ ...keys, secretKey: (e.target as HTMLInputElement).value })} />
+              <input class="grow mono" type="password" autocomplete="off" placeholder={st.secretKey ? 'Replace key' : 'rk_test_… or rk_live_…'} value={keys.secretKey} onInput={(e) => setKeys({ ...keys, secretKey: (e.target as HTMLInputElement).value })} />
               <button class="b primary" disabled={!keys.secretKey || a.busy} onClick={() => a.run(async () => { const r = await put('/payments/stripe', { secretKey: keys.secretKey }); setD({ ...d, stripe: r.stripe }); setKeys({ ...keys, secretKey: '' }); })}>Save</button>
               {st.secretKey && <button class="b ghost danger" disabled={a.busy} onClick={() => confirm('Remove the Stripe secret key? Online booking stops taking payments.') && a.run(async () => { const r = await del('/payments/stripe/secretKey'); setD({ ...d, stripe: r.stripe }); })}>Remove</button>}
             </div>
@@ -276,7 +284,7 @@ export function Payments({ user }: { user: User }) {
           <h2>2. Webhook</h2>
           <p class="muted small">Stripe Dashboard → Developers → Webhooks → Add endpoint. Paste this URL and select these events, then copy the signing secret here.</p>
           <div class="row"><code class="grow copyable">{d.webhookUrl}</code><button class="b ghost sm" onClick={() => copy(d.webhookUrl)}>Copy</button></div>
-          <ul class="mono small">{(d.events as string[]).map((e) => <li>{e}</li>)}</ul>
+          <ul class="mono small" style="padding-inline-start:1.2rem;overflow-wrap:anywhere">{(d.events as string[]).map((e) => <li>{e}</li>)}</ul>
           {st.webhookSecret ? <p>Signing secret saved: <span class="mono">{st.webhookSecret}</span></p> : <p class="muted">Signing secret not set</p>}
           {admin && (
             <div class="row">
@@ -302,14 +310,37 @@ export function Payments({ user }: { user: User }) {
 
 // ---------------- suppliers ----------------
 
+/** Says why a connected supplier's offers do not reach travellers. `hosted`: the supplier takes the customer's card. */
+export function NotSoldNotice({ d, enabled, hosted, what }: { d: any; enabled: boolean; hosted: boolean; what: string }) {
+  if (!d || !enabled) return null;
+  const noCard = !d.stripe.ready && !hosted;
+  if (d.setup.enabled && !noCard) return null;
+  const m = d.setup.defaultMarkup;
+  const noMarkup = !hosted && !d.setup.markupRules.some((r: any) => r.active) && !m.percent && !m.fixed && !m.perPassenger && !m.minMarkup;
+  return (
+    <div class="warn-box" role="status" style="margin-bottom:.8rem">
+      {d.whatsapp
+        ? <><strong>Customers see {what} with a WhatsApp button, not Book now.</strong> They send their choice to your team, and each request is listed under <a href="#/own/requests">GraceLink fares</a>. With a test or sandbox key nothing is shown, because those prices are not real.</>
+        : <><strong>Customers cannot see {what} yet.</strong> There is no WhatsApp number to send requests to. <a href="#/content">Add one under Content → Contact details</a>.</>}
+      {d.whatsapp && noMarkup && <p style="margin:.5rem 0 0"><strong>No markup is set, so customers see your cost price.</strong> <a href="#/selling/pricing">Set your markup</a></p>}
+      <p style="margin:.5rem 0 0">To show <strong>Book now</strong> and take cards on the site:</p>
+      <ul style="margin:.2rem 0 0">
+        {noCard && <li>set up a way to take the customer's card. {what.startsWith('LiteAPI') ? <>On the LiteAPI page, set <em>Who takes the customer's card</em> to <em>The customer pays LiteAPI</em> and add the Payment SDK key, or <a href="#/payments">add your Stripe keys</a>.</> : <a href="#/payments">Add your Stripe keys</a>}</li>}
+        {!d.setup.enabled && <li>switch online booking on. <a href="#/selling">Open Selling &amp; pricing</a></li>}
+      </ul>
+    </div>
+  );
+}
+
 export function Suppliers() {
   const [d, setD] = useState<any>(null);
   const a = useAsync<void>();
   useEffect(() => { a.run(async () => setD(await get('/selling'))); }, []);
   return (
     <div>
-      <header class="ph"><div><h1>Booking suppliers</h1><p class="muted">Suppliers GraceLink books and tickets through when it sells directly. Affiliate partners (Travelpayouts and others) are under Connectors.</p></div></header>
+      <header class="ph"><div><h1>Booking suppliers</h1><p class="muted">Suppliers GraceLink books flights, hotels and tours through when it sells directly. Referral partners are under Connectors.</p></div></header>
       <ErrorBox error={a.error} />
+      {d && !d.setup.enabled && <NotSoldNotice d={d} hosted={d.supplierPay} enabled={d.suppliers.some((s: any) => s.connectors.some((c: any) => c.enabled))} what="your suppliers' flights and hotels" />}
       <div class="supplier-grid">
         {(d?.suppliers ?? []).map((s: any) => (
           <article class="card supplier">
@@ -323,8 +354,8 @@ export function Suppliers() {
                 <a class="conn-row" href={`#/connectors/${c.id}`}><span class="grow">{c.name}</span>{c.enabled ? <Badge tone="ok">enabled</Badge> : <Badge>disabled</Badge>}<HealthBadge status={c.health} /></a>
               ))}</div>
             )}
-            <div class="row">
-              {s.status === 'built_in' && <a class="b primary" href={s.connectors[0] ? `#/connectors/${s.connectors[0].id}` : '#/connectors'}>{s.connectors[0] ? 'Open connector' : 'Set up'}</a>}
+            <div class="row wrap">
+              {s.connectors.length > 1 ? s.connectors.map((c: any) => <a class="b primary" href={`#/connectors/${c.id}`}>{c.category === 'hotels' ? 'Set up hotels' : 'Set up flights'}</a>) : s.status === 'built_in' && <a class="b primary" href={s.connectors[0] ? `#/connectors/${s.connectors[0].id}` : '#/connectors'}>{s.connectors[0] ? 'Open connector' : 'Set up'}</a>}
               <a class="b ghost" href={s.docs} target="_blank" rel="noopener noreferrer">Documentation ↗</a>
             </div>
           </article>

@@ -4,7 +4,7 @@ import { Badge, Field, JsonTree, Num, Select, Text } from './ui';
 
 export interface SampleQuery { origin: string; destination: string; location: string; departDate: string; returnDate: string; adults: number; currency: string; locale: 'en' | 'ar'; tripType: 'oneway' | 'round' }
 
-export function defaultSample(category: string): SampleQuery {
+export function defaultSample(): SampleQuery {
   const iso = (d: number) => new Date(Date.now() + d * 86400000).toISOString().slice(0, 10);
   return { origin: 'LON', destination: 'DXB', location: 'Dubai', departDate: iso(30), returnDate: iso(37), adults: 1, currency: 'GBP', locale: 'en', tripType: 'round' };
 }
@@ -48,7 +48,7 @@ const COLS: Record<string, string[]> = {
 
 export function OffersTable({ offers, category }: { offers: any[]; category: string }) {
   if (!offers.length) return <p class="muted">No offers mapped. An item needs a numeric price to count.</p>;
-  let cols = COLS[category] || ['price', 'currency', 'title', 'subtitle', 'location', 'duration_text', 'rating', 'deeplink'];
+  let cols = COLS[category] || ['price', 'currency', 'price_basis', 'title', 'subtitle', 'location', 'duration_text', 'rating', 'deeplink'];
   const present = new Set(offers.flatMap((o) => Object.keys(o).filter((k) => o[k] !== undefined && o[k] !== null && o[k] !== '')));
   cols = cols.filter((c) => present.has(c) || c === 'price');
   return (
@@ -88,7 +88,8 @@ export function TestResult({ result, onPick, selected, mappedOffers, category, l
         <section>
           <h3>Raw response {previews.length > 1 && <Select value={String(pi)} options={previews.map((_, i) => [String(i), `page/poll ${i + 1}`] as [string, string])} onChange={(v) => setPi(Number(v))} />}</h3>
           {onPick && <p class="muted small">Click <em>use as results list</em> on the array of results, then pick a field on the right (◎) and click a value here.</p>}
-          <div class="tree-box">{previews[pi] ? <JsonTree data={previews[pi].data} onPick={onPick} selected={selected} /> : <span class="muted">No response body.</span>}</div>
+          {result.previewCut && <p class="muted small">The answer is very long, so long lists are shortened here. The offers on the right come from the whole answer.</p>}
+          <div class="tree-box">{previews[pi]?.data ? <JsonTree data={previews[pi].data} onPick={onPick} selected={selected} /> : <span class="muted">No response body.</span>}</div>
         </section>
         <section>
           <h3>Mapped result</h3>

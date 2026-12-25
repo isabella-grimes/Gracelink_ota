@@ -1,19 +1,44 @@
 /**
- * Checkout for fares GraceLink sells itself: re-check the fare, collect passengers and contact,
- * then hand over to Stripe Checkout. Card details never touch this site.
+ * Checkout for flights and hotels GraceLink sells itself: re-check the price, collect passengers (or one guest per room) and contact,
+ * then hand over to Stripe Checkout, or, when LiteAPI takes the payment, show its card form (Stripe Elements, in a
+ * frame from Stripe) on this page. Card details never touch this site.
  */
-import type { NormalizedOffer } from '@gracelink/core/schema';
-import { api, dateLabel, duration, esc, getJson, localeHref, t, timeOf } from './common';
+import type { NormalizedOffer, SearchResponse } from '@gracelink/core/schema';
+import { checkoutHeaders, api, dateLabel, duration, esc, getJson, localeHref, t, timeOf } from './common';
+import { airlineHtml, byHtml, flightsOf, numberHtml, otherBack, stopsText, type Flight } from './pass';
+import { cancelBadge, payAtHotel, tc } from './stay';
+import { bookedTourHtml } from './tour-view';
 
 interface Quote {
-  search_id: string; offer_id: string; offer: NormalizedOffer; sell_minor: number; currency: string; price_changed: boolean;
-  passenger_types: string[]; documents_required: boolean; conditions: string[]; expires_at?: string;
-  first_departure: string; last_departure: string; test_mode: boolean; terms_url: string;
+  search_id: string; offer_id: string; category: string; offer: NormalizedOffer; airlines?: SearchResponse['airlines']; sell_minor: number; currency: string; price_changed: boolean;
+  passenger_types: string[]; documents_required: boolean; nationality_required?: boolean; nationalities?: string[]; conditions: string[]; expires_at?: string;
+  first_departure: string; last_departure: string; test_mode: boolean; terms_url: string; paid_to_supplier?: boolean;
+}
+
+/** A card payment the supplier takes (LiteAPI's Payment SDK). */
+interface HostedPay { client_secret: string; publishable_key: string; amount_minor: number; currency: string; quoted_minor: number }
+
+let stripeJs: Promise<any> | null = null;
+/** Stripe's own script: it must come from js.stripe.com, and is only loaded where it is needed. */
+function loadStripe(): Promise<any> {
+  stripeJs ??= new Promise((resolve, reject) => {
+    const el = document.createElement('script');
+    el.src = 'https://js.stripe.com/v3/';
+    el.onload = () => ((window as any).Stripe ? resolve((window as any).Stripe) : reject(new Error('Stripe.js did not start')));
+    el.onerror = () => { stripeJs = null; el.remove(); reject(new Error('Stripe.js could not be loaded')); };
+    document.head.append(el);
+  });
+  return stripeJs;
+}
+
+/** Tells the server the supplier has the payment. Harmless to repeat: the supplier checks the payment itself. */
+export function completeBooking(ref: string, token: string, paymentToken?: string): Promise<Response> {
+  return fetch(api('/checkout/complete'), { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ref, token, ...(paymentToken ? { payment_token: paymentToken } : {}) }) });
 }
 
 const NAME = /^[A-Za-z][A-Za-z' -]{0,48}[A-Za-z]$|^[A-Za-z]$/;
-const PHONE = /^\+[1-9]\d{6,14}$/;
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+export const PHONE = /^\+[1-9]\d{6,14}$/;
+export const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const PASSPORT = /^[A-Z0-9]{5,20}$/;
 // ISO 3166-1 alpha-2 (plus XK, used on Kosovo passports); names come from the browser in the page language
 const COUNTRIES = ('AD AE AF AG AI AL AM AO AR AS AT AU AW AZ BA BB BD BE BF BG BH BI BJ BM BN BO BR BS BT BW BY BZ CA CD CF CG CH CI CK CL CM CN CO CR CU CV CW CY CZ '
@@ -37,23 +62,41 @@ export function rememberBooking(ref: string, token: string) {
   } catch { /* private mode: the customer can still look the booking up by email */ }
 }
 
-function legHtml(label: string, dep?: string, arr?: string, from?: string, to?: string, mins?: number, stops?: number) {
-  if (!dep) return '';
-  const st = stops == null ? '' : stops === 0 ? t('results.direct') : stops === 1 ? t('results.oneStop') : t('results.twoPlus');
+function legHtml(label: string, f?: Flight) {
+  if (!f?.dep) return '';
   return `<div class="co-leg">
-    <div class="co-leg-h">${esc(label)} · ${esc(dateLabel(dep, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }))}</div>
+    <div class="co-leg-h">${esc(label)} · ${esc(dateLabel(f.dep, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }))} ${numberHtml(f.no)}</div>
     <div class="itin">
-      <div><div class="t">${esc(timeOf(dep))}</div><div class="c">${esc(from || '')}</div></div>
-      <div class="mid">${esc(duration(mins))}<div class="line"></div>${esc(st)}</div>
-      <div style="text-align:end"><div class="t">${esc(timeOf(arr))}</div><div class="c">${esc(to || '')}</div></div>
+      <div><div class="t">${esc(timeOf(f.dep))}</div><div class="c">${esc(f.from || '')}</div></div>
+      <div class="mid">${esc(duration(f.mins))}<div class="line"></div>${esc(stopsText(f.stops))}${f.via ? ` <bdi>${esc(f.via)}</bdi>` : ''}</div>
+      <div style="text-align:end"><div class="t">${esc(timeOf(f.arr))}</div><div class="c">${esc(f.to || '')}</div></div>
     </div>
+    ${byHtml(f.by)}
   </div>`;
 }
 
-export function tripHtml(o: NormalizedOffer) {
-  return `<div class="airline">${o.airline ? `<img src="https://pics.avs.io/56/56/${encodeURIComponent(o.airline)}.png" width="28" height="28" alt="" loading="lazy" onerror="this.remove()">` : ''}<span>${esc(o.airline_name || o.airline || '')}</span>${o.flight_number ? `<span class="muted">${esc(o.flight_number)}</span>` : ''}</div>
-    ${legHtml(t('co.outbound'), o.depart_at, o.arrive_at, o.origin, o.destination, o.duration, o.stops)}
-    ${legHtml(t('co.return'), o.return_depart_at, o.return_arrive_at, o.destination, o.origin, o.return_duration, o.return_stops)}
+function stayHtml(o: NormalizedOffer) {
+  const day = (d?: string) => esc(dateLabel(d || '', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }));
+  const nights = o.check_in && o.check_out ? Math.max(1, Math.round((Date.parse(o.check_out) - Date.parse(o.check_in)) / 86400000)) : 0;
+  const due = payAtHotel(o);
+  return `${o.image ? `<img class="co-hotel-img" src="${esc(o.image)}" alt="" width="640" height="300" loading="lazy" onerror="this.remove()">` : ''}
+    <div class="airline"><bdi>${esc(o.hotel_name || '')}</bdi>${o.stars ? `<span class="stars" aria-label="${esc(String(o.stars))} stars">${'★'.repeat(Math.min(5, Math.round(o.stars)))}</span>` : ''}</div>
+    ${o.address || o.city ? `<p class="muted co-stay-p"><bdi>${esc([o.address, o.city].filter(Boolean).join(', '))}</bdi></p>` : ''}
+    <div class="co-leg co-stay"><div><div class="co-leg-h">${esc(t('co.checkin'))}</div>${day(o.check_in)}</div><div><div class="co-leg-h">${esc(t('co.checkout'))}</div>${day(o.check_out)}</div></div>
+    <p class="muted co-stay-p">${esc([nights ? t('co.nights', { n: nights }) : '', o.rooms ? t('co.stay', { rooms: o.rooms, guests: o.guests || o.rooms }) : ''].filter(Boolean).join(' · '))}</p>
+    ${o.room_name || o.board ? `<p class="co-stay-p"><bdi>${esc([o.room_name, o.board].filter(Boolean).join(' · '))}</bdi></p>` : ''}
+    ${cancelBadge(o)}
+    ${due ? `<p class="muted co-stay-p">${esc(due)}</p>` : ''}`;
+}
+
+export function tripHtml(o: NormalizedOffer, airlines?: SearchResponse['airlines']) {
+  if (o.category === 'hotels') return stayHtml(o);
+  if (o.category === 'tours') return bookedTourHtml(o as Parameters<typeof bookedTourHtml>[0]);
+  const [there, home] = flightsOf(o);
+  return `${airlineHtml(airlines, o.airline, o.airline_name)}
+    ${legHtml(t('co.outbound'), there)}
+    ${home && otherBack(o) ? airlineHtml(airlines, o.return_airline, o.return_airline_name) : ''}
+    ${legHtml(t('co.return'), home)}
     ${o.baggage ? `<p class="muted">${esc(t('results.baggage'))}: <bdi>${esc(o.baggage)}</bdi></p>` : ''}`;
 }
 
@@ -61,7 +104,21 @@ function field(id: string, label: string, input: string, hint = '') {
   return `<div class="field" data-field="${id}"><label for="${id}">${esc(label)}</label>${input}<small class="field-err" id="${id}-err" hidden></small>${hint ? `<small class="hint">${esc(hint)}</small>` : ''}</div>`;
 }
 
-function passengerHtml(i: number, type: string, docsRequired: boolean, countries: string) {
+function guestHtml(i: number) {
+  const p = `p${i}`;
+  const titles = ['mr', 'ms', 'mrs', 'miss', 'dr'].map((v) => `<option value="${v}">${esc(t(`co.title.${v}`))}</option>`).join('');
+  return `<fieldset class="co-pax" data-pax="${i}" data-type="guest">
+    <legend>${esc(t('co.roomN', { n: i + 1 }))} · ${esc(t('co.type.guest'))}</legend>
+    <div class="fields co-grid">
+      ${field(`${p}-title`, t('co.title.label'), `<select id="${p}-title" name="title" required>${titles}</select>`)}
+      ${field(`${p}-given`, t('co.given'), `<input id="${p}-given" name="given_name" required maxlength="50" autocomplete="${i === 0 ? 'given-name' : 'off'}" dir="ltr" spellcheck="false">`)}
+      ${field(`${p}-family`, t('co.family'), `<input id="${p}-family" name="family_name" required maxlength="50" autocomplete="${i === 0 ? 'family-name' : 'off'}" dir="ltr" spellcheck="false">`)}
+    </div>
+  </fieldset>`;
+}
+
+function passengerHtml(i: number, type: string, docsRequired: boolean, countries: string, nationalities: string | null) {
+  if (type === 'guest') return guestHtml(i);
   const p = `p${i}`;
   const today = new Date().toISOString().slice(0, 10);
   const titles = ['mr', 'ms', 'mrs', 'miss', ...(type === 'adult' ? ['dr'] : [])].map((v) => `<option value="${v}">${esc(t(`co.title.${v}`))}</option>`).join('');
@@ -73,6 +130,7 @@ function passengerHtml(i: number, type: string, docsRequired: boolean, countries
       ${field(`${p}-family`, t('co.family'), `<input id="${p}-family" name="family_name" required maxlength="50" autocomplete="${i === 0 ? 'family-name' : 'off'}" dir="ltr" spellcheck="false" autocapitalize="characters">`)}
       ${field(`${p}-gender`, t('co.gender'), `<select id="${p}-gender" name="gender" required><option value="" disabled selected></option><option value="m">${esc(t('co.gender.m'))}</option><option value="f">${esc(t('co.gender.f'))}</option></select>`)}
       ${field(`${p}-born`, t('co.born'), `<input id="${p}-born" name="born_on" type="date" required max="${today}" min="1900-01-01">`)}
+      ${nationalities ? field(`${p}-nat`, t('co.nationality'), `<select id="${p}-nat" name="nationality" required><option value=""></option>${nationalities}</select>`) : ''}
     </div>
     <div class="co-doc">
       <div class="co-doc-h">${esc(docsRequired ? t('co.passportH') : t('co.passportOptional'))}</div>
@@ -85,7 +143,7 @@ function passengerHtml(i: number, type: string, docsRequired: boolean, countries
   </fieldset>`;
 }
 
-function setErr(id: string, msg: string | null) {
+export function setErr(id: string, msg: string | null) {
   const el = document.getElementById(`${id}-err`);
   const box = document.querySelector(`[data-field="${id}"]`);
   if (!el || !box) return;
@@ -93,6 +151,18 @@ function setErr(id: string, msg: string | null) {
   box.classList.toggle('invalid', !!msg);
   const input = document.getElementById(id);
   if (input) { if (msg) { input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', `${id}-err`); } else input.removeAttribute('aria-invalid'); }
+}
+
+/** Countries as <option>s, named and sorted in the language of the page. */
+export function countryOptions(only?: string[]): string {
+  let dn: Intl.DisplayNames | null = null;
+  try { dn = new Intl.DisplayNames([document.documentElement.lang || 'en'], { type: 'region' }); } catch { /* old browser: codes only */ }
+  return COUNTRIES.filter((c) => !only?.length || only.includes(c)).map((c) => ({ c, n: (dn?.of(c) as string) || c })).sort((a, b) => a.n.localeCompare(b.n)).map((x) => `<option value="${x.c}">${esc(x.n)}</option>`).join('');
+}
+
+/** The terms page set in the admin panel: only a path on this site or an https:// page (the server checks this too). */
+export function termsHref(url: string): string | null {
+  return /^\/(?![\/\\])\S*$/.test(url) ? localeHref(url) : /^https:\/\/[^\s/?#\\]+(?:[/?#]\S*)?$/i.test(url) ? url : null;
 }
 
 export function initCheckout() {
@@ -108,31 +178,30 @@ export function initCheckout() {
   if (!/^[a-z0-9]{4,40}$/i.test(s) || !/^[a-z0-9]{4,60}$/i.test(o)) { show('[data-loading]', false); show('[data-gone]'); return; }
 
   let quote: Quote;
-  const countryNames = (() => {
-    let dn: Intl.DisplayNames | null = null;
-    try { dn = new Intl.DisplayNames([document.documentElement.lang || 'en'], { type: 'region' }); } catch { /* old browser: codes only */ }
-    return COUNTRIES.map((c) => ({ c, n: (dn?.of(c) as string) || c })).sort((a, b) => a.n.localeCompare(b.n)).map((x) => `<option value="${x.c}">${esc(x.n)}</option>`).join('');
-  })();
 
   const renderQuote = (q: Quote) => {
     quote = q;
-    $('[data-trip]', root)!.innerHTML = tripHtml(q.offer);
+    // the page is written for flights; hotel stays swap in their own wording
+    if (q.category === 'hotels') for (const el of root.querySelectorAll<HTMLElement>('[data-tc]')) el.textContent = tc(q.category, el.dataset.tc!);
+    $('[data-trip]', root)!.innerHTML = tripHtml(q.offer, q.airlines);
     $('[data-total]', root)!.textContent = moneyExact(q.sell_minor, q.currency);
     $('[data-charged]', root)!.textContent = t('co.charged', { currency: q.currency });
+    if (q.paid_to_supplier) {
+      loadStripe().catch(() => { /* tried again when the customer pays */ });
+      $('[data-pay-note]', root)!.textContent = t('co.payNote.s');
+    }
     const cond = $('[data-conditions]', root)!;
-    cond.innerHTML = q.conditions.length ? `<h3>${esc(t('co.conditions'))}</h3><ul>${q.conditions.map((c) => `<li dir="auto">${esc(c)}</li>`).join('')}</ul>` : '';
+    cond.innerHTML = q.conditions.length ? `<h3>${esc(tc(q.category, 'co.conditions'))}</h3><ul>${q.conditions.map((c) => `<li dir="auto">${esc(c)}</li>`).join('')}</ul>` : '';
     show('[data-test]', q.test_mode);
     const exp = $('[data-expires]', root)!;
     exp.hidden = !q.expires_at;
     if (q.expires_at) exp.textContent = t('co.expires', { time: new Date(q.expires_at).toLocaleTimeString(document.documentElement.lang === 'ar' ? 'ar-SA-u-nu-latn' : 'en-GB', { hour: '2-digit', minute: '2-digit' }) });
-    const termsLink = $<HTMLAnchorElement>('[data-terms-link]', root)!;
-    // only a path on this site or an https:// page (the server checks this too)
-    if (/^\/(?![\/\\])\S*$/.test(q.terms_url)) termsLink.href = localeHref(q.terms_url);
-    else if (/^https:\/\/[^\s/?#\\]+(?:[/?#]\S*)?$/i.test(q.terms_url)) termsLink.href = q.terms_url;
+    const terms = termsHref(q.terms_url);
+    if (terms) $<HTMLAnchorElement>('[data-terms-link]', root)!.href = terms;
   };
 
   const renderForm = (q: Quote) => {
-    $('[data-pax-list]', root)!.innerHTML = q.passenger_types.map((type, i) => passengerHtml(i, type, q.documents_required, countryNames)).join('');
+    $('[data-pax-list]', root)!.innerHTML = q.passenger_types.map((type, i) => passengerHtml(i, type, q.documents_required, countryOptions(), q.nationality_required ? countryOptions(q.nationalities) : null)).join('');
     show('[data-form]');
   };
 
@@ -142,7 +211,7 @@ export function initCheckout() {
       renderQuote(q);
       renderForm(q);
       show('[data-summary]');
-      if (q.price_changed) message(t('co.priceChanged', { price: moneyExact(q.sell_minor, q.currency) }));
+      if (q.price_changed) message(tc(q.category, 'co.priceChanged', { price: moneyExact(q.sell_minor, q.currency) }));
     })
     .catch((e: any) => {
       show('[data-loading]', false);
@@ -163,6 +232,10 @@ export function initCheckout() {
       const given = read(fs, 'given_name').replace(/\s+/g, ' '), family = read(fs, 'family_name').replace(/\s+/g, ' ');
       if (!given) bad(`${p}-given`, t('co.err.required')); else if (!NAME.test(given)) bad(`${p}-given`, t('co.err.name'));
       if (!family) bad(`${p}-family`, t('co.err.required')); else if (!NAME.test(family)) bad(`${p}-family`, t('co.err.name'));
+      if (fs.getAttribute('data-type') === 'guest') return { type: 'guest', title: read(fs, 'title'), given_name: given, family_name: family };
+      setErr(`${p}-nat`, null);
+      const nationality = read(fs, 'nationality');
+      if (quote.nationality_required && !nationality) bad(`${p}-nat`, t('co.err.required'));
       const gender = read(fs, 'gender'); if (!gender) bad(`${p}-gender`, t('co.err.required'));
       const born = read(fs, 'born_on'); if (!born) bad(`${p}-born`, t('co.err.required'));
       const number = read(fs, 'doc_number').toUpperCase().replace(/\s+/g, ''), country = read(fs, 'doc_country'), expires = read(fs, 'doc_expires');
@@ -173,7 +246,7 @@ export function initCheckout() {
         if (!expires) bad(`${p}-ppe`, t('co.err.required'));
       }
       return {
-        type: fs.getAttribute('data-type'), title: read(fs, 'title'), given_name: given, family_name: family, gender, born_on: born,
+        type: fs.getAttribute('data-type'), title: read(fs, 'title'), given_name: given, family_name: family, gender, born_on: born, ...(nationality ? { nationality } : {}),
         ...(anyDoc ? { document: { type: 'passport', number, issuing_country: country, expires_on: expires } } : {}),
       };
     });
@@ -184,15 +257,54 @@ export function initCheckout() {
     return { ok, body: { s, o, expected: { amount_minor: quote.sell_minor, currency: quote.currency }, passengers, contact: { email, phone }, accept_terms: (form.querySelector<HTMLInputElement>('[name="accept_terms"]')!).checked, locale: document.documentElement.lang === 'ar' ? 'ar' : 'en' } };
   }
 
+  // an error goes away as soon as its field is changed
+  form.addEventListener('input', (ev) => { const id = (ev.target as HTMLElement).id; if (id) setErr(id, null); });
+
   const errBox = $('[data-error]', root)!;
+
+  /** The card form, in place of the traveller form. The booking is made once Stripe has the payment. */
+  async function payHere(pay: HostedPay, ref: string, token: string) {
+    const Stripe = await loadStripe();
+    const ar = document.documentElement.lang === 'ar';
+    const stripe = Stripe(pay.publishable_key, { locale: ar ? 'ar' : 'en-GB' });
+    const elements = stripe.elements({ clientSecret: pay.client_secret, appearance: { theme: document.documentElement.dataset.theme === 'dark' ? 'night' : 'stripe', variables: { borderRadius: '10px' } } });
+    const price = moneyExact(pay.amount_minor, pay.currency);
+    $('[data-total]', root)!.textContent = price;
+    if (pay.amount_minor !== pay.quoted_minor) message(t('co.payTotal.s', { price })); // the supplier's payment fee
+    form.hidden = true;
+    show('[data-hosted]');
+    const box = $<HTMLFormElement>('[data-hosted]', root)!;
+    elements.create('payment').mount($('[data-card]', box)!);
+    const button = $<HTMLButtonElement>('button', box)!, bad = $('[data-card-error]', box)!;
+    button.textContent = t('co.payNow', { price });
+    box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const done = `${localeHref('/booking/')}?ref=${encodeURIComponent(ref)}&paid=1`;
+    box.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      bad.hidden = true;
+      button.disabled = true;
+      const { error, paymentIntent } = await stripe.confirmPayment({ elements, redirect: 'if_required', confirmParams: { return_url: location.origin + done } })
+        .catch(() => ({ error: { message: t('co.error') } }));
+      if (error || !['succeeded', 'requires_capture', 'processing'].includes(paymentIntent?.status)) {
+        bad.textContent = error?.message || t('co.error'); bad.hidden = false;
+        button.disabled = false;
+        return;
+      }
+      button.textContent = t('co.booking.s');
+      // the booking page shows the progress (and repeats this call if it got lost)
+      await Promise.race([completeBooking(ref, token).catch(() => null), new Promise((r) => setTimeout(r, 2500))]);
+      location.assign(done);
+    });
+  }
   const submit = $<HTMLButtonElement>('[data-submit]', root)!;
+  const attempt = checkoutHeaders();
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     errBox.hidden = true;
     const { ok, body } = collect();
     const terms = form.querySelector<HTMLInputElement>('[name="accept_terms"]')!;
     if (!ok || !terms.checked) {
-      errBox.textContent = !ok ? t('co.fix') : t('co.terms');
+      errBox.textContent = !ok ? t('co.fix') : tc(quote.category, 'co.terms');
       errBox.hidden = false;
       (form.querySelector('[aria-invalid="true"]') as HTMLElement | null ?? terms).focus();
       return;
@@ -201,8 +313,14 @@ export function initCheckout() {
     const label = submit.textContent;
     submit.textContent = t('co.paying');
     try {
-      const r = await fetch(api('/checkout/book'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      const payload = JSON.stringify(body);
+      const r = await fetch(api('/checkout/book'), { method: 'POST', headers: attempt(payload), body: payload });
       const j = await r.json().catch(() => ({}));
+      if (r.ok && j.pay && j.ref && j.token) {
+        rememberBooking(j.ref, j.token);
+        await payHere(j.pay, j.ref, j.token);
+        return;
+      }
       if (r.ok && j.url && j.ref && j.token) {
         rememberBooking(j.ref, j.token);
         location.assign(j.url);
@@ -210,7 +328,7 @@ export function initCheckout() {
       }
       if (r.status === 409 && j.code === 'price_changed' && j.quote) {
         renderQuote(j.quote);
-        message(t('co.priceChanged', { price: moneyExact(j.quote.sell_minor, j.quote.currency) }));
+        message(tc(j.quote.category, 'co.priceChanged', { price: moneyExact(j.quote.sell_minor, j.quote.currency) }));
         $('[data-summary]', root)!.scrollIntoView({ behavior: 'smooth', block: 'start' });
       } else if (r.status === 409 || r.status === 404) {
         show('[data-gone]'); form.hidden = true;

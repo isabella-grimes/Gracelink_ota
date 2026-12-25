@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   render, renderJson, validateTemplate, REQUEST_VARS, jsonpath, parseResponse, mapResponse, assertSafeUrl, assertSafeDestination,
-  checkDefinition, GenericConnector, TravelpayoutsAdapter, TRAVELPAYOUTS_DEFAULTS, mergeOffers, sortOffers, md5Hex, maskText, maskUrl,
+  checkDefinition, GenericConnector, checkedBags, mergeOffers, sortOffers, md5Hex, maskText, maskUrl,
   type AdapterContext, type SearchQuery, type SafeRequest, type ExchangeLog,
 } from '../src/index';
 import { safeFetch } from '../src/http';
@@ -110,7 +110,7 @@ describe('SSRF protection', () => {
     await expect(assertSafeDestination('https://ok.example.org', { resolver: async () => ['93.184.216.34'] })).resolves.toBeTruthy();
   });
   it('re-validates redirects', async () => {
-    const fetchImpl = (async (url: string) => new Response(null, { status: 302, headers: { location: 'https://169.254.169.254/meta' } })) as unknown as typeof fetch;
+    const fetchImpl = (async () => new Response(null, { status: 302, headers: { location: 'https://169.254.169.254/meta' } })) as unknown as typeof fetch;
     await expect(safeFetch({ url: 'https://redir.example.net', method: 'GET', headers: {} }, { fetchImpl, resolver: async () => ['93.184.216.34'] })).rejects.toThrow(/private|reserved|Raw IP/);
   });
   it('does not forward credentials to another origin on redirect', async () => {
@@ -208,28 +208,6 @@ describe('universal connector', () => {
   });
 });
 
-describe('Travelpayouts adapter', () => {
-  const tp = new TravelpayoutsAdapter('tp', { ...TRAVELPAYOUTS_DEFAULTS, marker: '123456' });
-  it('calls prices_for_dates with token header and normalizes', async () => {
-    const ctx = ctxWith((req) => {
-      expect(req.headers['x-access-token']).toBe('T0KEN');
-      expect(req.url).toContain('/aviasales/v3/prices_for_dates?origin=RUH&destination=LHR&departure_at=2027-01-15&return_at=2027-01-22');
-      return { body: { success: true, currency: 'sar', data: [{ origin: 'RUH', destination: 'LON', origin_airport: 'RUH', destination_airport: 'LHR', price: 2450, airline: 'SV', flight_number: 119, departure_at: '2027-01-15T02:10:00+03:00', return_at: '2027-01-22T10:00:00+00:00', transfers: 0, return_transfers: 1, duration: 900, duration_to: 420, duration_back: 480, link: '/search/RUH1501LHR22011?t=SV1' }] } };
-    }, { api_token: 'T0KEN' });
-    const n = tp.normalize(await tp.search(q, ctx), q);
-    expect(n.offers[0]).toMatchObject({ price: 2450, currency: 'SAR', airline: 'SV', flight_number: 'SV119', duration: 420, stops: 0, return_stops: 1, destination: 'LHR' });
-    const link = await tp.buildDeepLink(n.offers[0], { subId: 'gl_ab12', clickId: 'c', query: q }, ctx);
-    expect(link).toBe('https://www.aviasales.com/search/RUH1501LHR22011?t=SV1&marker=123456.gl_ab12');
-  });
-  it('builds a fallback search path', () => {
-    expect(TravelpayoutsAdapter.searchPath(q)).toBe('/search/RUH1501LHR22012');
-  });
-  it('computes the v1 signature deterministically', () => {
-    const s = TravelpayoutsAdapter.signature('tok', { marker: 'm', host: 'h', passengers: { adults: 1, children: 0, infants: 0 }, segments: [{ origin: 'A', destination: 'B', date: 'd' }] });
-    expect(s).toBe(md5Hex('tok:h:m:1:0:0:d:B:A'));
-  });
-});
-
 describe('merge & sort', () => {
   const base = { category: 'flights' as const, airline: 'SV', flight_number: 'SV119', depart_at: '2027-01-15T02:10', origin: 'RUH', destination: 'LHR' };
   it('de-duplicates across providers keeping the cheapest and listing alternatives', () => {
@@ -245,6 +223,23 @@ describe('merge & sort', () => {
     expect(sv119.alternatives?.[0]).toMatchObject({ provider_id: 'p1', price: 375 });
     expect(sortOffers(merged, 'fastest')[0].id).toBe('c');
   });
+
+  it('shows every connection of the same first flight, and still finds the same trip at two partners', () => {
+    const tk = { category: 'flights' as const, airline: 'TK', flight_number: 'TK1980', depart_at: '2027-01-15T16:40:00', origin: 'LON', destination: 'JED', currency: 'GBP', provider_id: 'p1', provider_name: 'P1' };
+    const via = (id: string, price: number, arrive_at: string, o: object = {}) => ({ ...tk, id, price, stops: 1, arrive_at, ...o });
+    const merge = (...lists: any[][]) => mergeOffers(lists, { displayCurrency: 'GBP', rates: {}, priority: {} });
+    // the quick connection costs 5 pounds more than the slow one: both are choices
+    expect(merge([via('slow', 400, '2027-01-16T14:20:00'), via('quick', 405, '2027-01-16T03:50:00')]).map((o) => o.id)).toEqual(['slow', 'quick']);
+    // the same trip from two partners is one card with an alternative, whatever way they write the time
+    const [one, ...rest] = merge([via('a', 400, '2027-01-16T03:50:00')], [via('b', 390, '2027-01-16T03:50:00+03:00', { provider_id: 'p2', provider_name: 'P2' })]);
+    expect(rest).toEqual([]);
+    expect(one).toMatchObject({ id: 'b', alternatives: [{ provider_id: 'p1', offer_id: 'a' }] });
+    // on the way back as well
+    const back = { stops: 0, return_depart_at: '2027-01-22T09:00:00', return_stops: 1 };
+    expect(merge([via('x', 500, '2027-01-15T22:35:00', { ...back, return_arrive_at: '2027-01-22T18:00:00' }), via('y', 510, '2027-01-15T22:35:00', { ...back, return_arrive_at: '2027-01-23T07:00:00' })])).toHaveLength(2);
+    // a non-stop flight is known by its number and time; not every partner sends when it lands
+    expect(merge([via('n', 300, '2027-01-15T22:35:00', { stops: 0 })], [{ ...tk, id: 'm', price: 310, provider_id: 'p2' }])).toHaveLength(1);
+  });
 });
 
 describe('hash + masking', () => {
@@ -255,5 +250,38 @@ describe('hash + masking', () => {
   it('masks secrets in text and URLs', () => {
     expect(maskText('Bearer supersecret1', { a: 'supersecret1' })).toBe('Bearer ***');
     expect(maskUrl('https://x.com/a?token=abc&q=1', {})).toBe('https://x.com/a?token=***&q=1');
+  });
+});
+
+describe('commercially different offers', () => {
+  const opts = { displayCurrency: 'SAR', rates: {}, priority: {} };
+  const base = { id: 'a', provider_id: 'one', provider_name: 'One', price: 1000, currency: 'SAR' };
+  it('preserves baggage choices on the same flight while removing equivalent offers', () => {
+    const flight = { ...base, category: 'flights' as const, origin: 'JED', destination: 'DAC', flight_number: '123', baggage: 'none' };
+    const bag = { ...flight, id: 'b', price: 1100, baggage: '30kg' };
+    expect(mergeOffers([[flight, bag, { ...bag, id: 'c', price: 1200 }]], opts).map(o => o.id)).toEqual(['a', 'b']);
+  });
+  it('preserves different hotel meal plans', () => {
+    const room = { ...base, category: 'hotels' as const, hotel_name: 'Demo', board: 'Room only' };
+    expect(mergeOffers([[room, { ...room, id: 'b', board: 'Breakfast' }]], opts)).toHaveLength(2);
+  });
+  it('compares the same fare across suppliers that word it differently or leave parts out', () => {
+    const f = { ...base, category: 'flights' as const, origin: 'LHR', destination: 'JED', airline: 'BA', flight_number: 'BA133', depart_at: '2027-03-10T08:00:00', return_depart_at: '2027-03-17T08:00:00' };
+    const duffel = { ...f, id: 'd', cabin: 'economy', baggage: '1 checked bag, 1 carry-on', return_flight_number: 'BA0132', direct: { supplier: 'duffel', documents_required: true, passenger_types: [], test_mode: false, refundable: false, changeable: true } };
+    const lite = { ...duffel, id: 'l', provider_id: 'two', provider_name: 'Two', price: 990, baggage: '1 checked bag (23 kg), 1 carry-on (8 kg)', return_flight_number: 'BA132' };
+    const partner = { ...f, id: 'p', provider_id: 'three', provider_name: 'Three', price: 1010 };
+    const [one, ...rest] = mergeOffers([[duffel], [lite], [partner]], opts);
+    expect(rest).toEqual([]);
+    expect(one).toMatchObject({ id: 'l', alternatives: [{ provider_name: 'One', price: 1000 }, { provider_name: 'Three', price: 1010 }] });
+    const other = (over: object) => mergeOffers([[duffel], [{ ...lite, ...over }]], opts).length;
+    expect([other({ baggage: 'No checked bag, 1 carry-on' }), other({ cabin: 'business' }), other({ return_flight_number: 'BA134' }), other({ direct: { ...lite.direct, refundable: true } }), other({ direct: { ...lite.direct, test_mode: true } })]).toEqual([2, 2, 2, 2, 2]);
+  });
+  it('compares one hotel at a supplier and a partner that says nothing about the room', () => {
+    const room = { ...base, category: 'hotels' as const, hotel_name: 'Demo', check_in: '2027-03-10', check_out: '2027-03-12' };
+    expect(mergeOffers([[{ ...room, room_name: 'Double', board: 'Room Only', rooms: 1, guests: 2 }], [{ ...room, id: 'b', provider_id: 'two', price: 900 }]], opts)).toHaveLength(1);
+  });
+  it('reads checked baggage however it is written', () => {
+    expect(['1 checked bag (23 kg), 1 carry-on (8 kg)', '30kg', 'none', '1 carry-on', 'No checked bag', 'checked bag included', '0 kg', undefined, 'ask the airline'].map(checkedBags))
+      .toEqual([{ has: true, pieces: 1, kg: 23 }, { has: true, kg: 30 }, { has: false }, { has: false }, { has: false }, { has: true }, { has: false }, {}, {}]);
   });
 });

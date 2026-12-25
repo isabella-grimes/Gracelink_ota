@@ -16,6 +16,7 @@
  */
 import type { AdapterContext, ClickContext, HealthResult, NormalizeResult, ProviderAdapter, RawResult } from '../adapter';
 import { offerId } from '../adapter';
+import { operatedBy, type Carrier } from '../airlines';
 import { HttpError, type SafeResponse } from '../http';
 import type { NormalizedOffer, SearchQuery } from '../schema';
 import { fromMinor, toMinor } from '../booking/money';
@@ -26,7 +27,6 @@ import {
 
 export const DUFFEL_API = 'https://api.duffel.com';
 export const DUFFEL_VERSION = 'v2';
-export const DUFFEL_SECRETS = ['access_token'] as const;
 
 export interface DuffelConfig {
   /** admin-facing connector name */
@@ -190,7 +190,15 @@ export class DuffelAdapter implements ProviderAdapter, BookingSupplier {
     if (!segs(out).length) return null;
     const first = segs(out)[0], last = segs(out)[segs(out).length - 1];
     const stops = (s: any) => segs(s).length - 1 + segs(s).reduce((a: number, g: any) => a + (Array.isArray(g.stops) ? g.stops.length : 0), 0);
-    const carrier = first.marketing_carrier?.iata_code || o.owner?.iata_code;
+    // the airline whose flight number is on the ticket; the owner of the offer (who sells it) can be another one
+    const carrierOf = (g: any): Carrier => {
+      const c = g?.marketing_carrier?.iata_code ? g.marketing_carrier : o.owner;
+      return { code: c?.iata_code, name: c?.name ?? (c?.iata_code === o.owner?.iata_code ? o.owner?.name : undefined) };
+    };
+    const flightNo = (g: any) => (carrierOf(g).code && g.marketing_carrier_flight_number ? `${carrierOf(g).code}${g.marketing_carrier_flight_number}` : undefined);
+    const flownBy = (g: any): Carrier => (g.operating_carrier?.iata_code || g.operating_carrier?.name ? { code: g.operating_carrier.iata_code ?? undefined, name: g.operating_carrier.name } : carrierOf(g));
+    const via = (s: any) => segs(s).slice(1).map((g) => g.origin?.iata_code).filter(Boolean).join(', ') || undefined;
+    const carrier = carrierOf(first), home = carrierOf(segs(back)[0]);
     const passengers: any[] = Array.isArray(o.passengers) ? o.passengers : [];
     const cabin = first.passengers?.[0]?.cabin_class;
     const fmtCond = [
@@ -204,20 +212,26 @@ export class DuffelAdapter implements ProviderAdapter, BookingSupplier {
       provider_name: this.cfg.sellerName,
       price: Number(fromMinor(amount, currency)),
       currency,
-      airline: o.owner?.iata_code || carrier,
-      airline_name: o.owner?.name,
-      flight_number: carrier && first.marketing_carrier_flight_number ? `${carrier}${first.marketing_carrier_flight_number}` : undefined,
+      airline: carrier.code,
+      airline_name: carrier.name,
+      flight_number: flightNo(first),
       origin: out.origin?.iata_code || first.origin?.iata_code || q?.origin,
       destination: out.destination?.iata_code || last.destination?.iata_code || q?.destination,
       depart_at: first.departing_at,
       arrive_at: last.arriving_at,
       duration: isoMinutes(out.duration),
       stops: stops(out),
+      stop_airports: via(out),
+      operated_by: operatedBy(carrier, segs(out).map(flownBy)),
       ...(back && segs(back).length ? {
+        ...(home.code && home.code !== carrier.code ? { return_airline: home.code, return_airline_name: home.name } : {}),
+        return_flight_number: flightNo(segs(back)[0]),
         return_depart_at: segs(back)[0].departing_at,
         return_arrive_at: segs(back)[segs(back).length - 1].arriving_at,
         return_duration: isoMinutes(back.duration),
         return_stops: stops(back),
+        return_stop_airports: via(back),
+        return_operated_by: operatedBy(home, segs(back).map(flownBy)),
       } : {}),
       cabin: CABIN_FROM_DUFFEL[cabin] ?? undefined,
       baggage: baggageText(first),

@@ -5,7 +5,7 @@
   "builtin": null,
   "definition": {
     "schemaVersion": 1,
-    "name": "Viator tours",
+    "name": "Viator",
     "description": "Viator affiliate API (Partner API v2, Basic Access). Request and fields from docs.viator.com/partner-api (POST /search/freetext). Viator pays commission only on its links left exactly as given, so no per-click sub-ID is added: bookings show in your Viator account under the campaign \"gracelink\". Affiliate accounts get no Arabic texts, so titles are in English.",
     "category": "tours",
     "protocol": "rest",
@@ -79,8 +79,17 @@
         "reviews": {
           "path": "reviews.totalReviews"
         },
+        "price_basis": {
+          "default": "from_person"
+        },
         "duration": {
-          "path": "duration.fixedDurationInMinutes"
+          "path": "duration['fixedDurationInMinutes','variableDurationFromMinutes']"
+        },
+        "duration_max": {
+          "path": "duration.variableDurationToMinutes"
+        },
+        "duration_text": {
+          "path": "duration.unstructuredDuration"
         },
         "deeplink": {
           "path": "productUrl"

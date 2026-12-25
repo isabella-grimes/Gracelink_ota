@@ -6,3 +6,4 @@ export * from './invoice';
 export * from './supplier';
 export * from './catalog';
 export * from './stripe';
+export * from './tour';

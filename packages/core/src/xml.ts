@@ -2,8 +2,6 @@
 import { DOMParser } from '@xmldom/xmldom';
 import * as xpath from 'xpath';
 
-export type XmlNode = Node;
-
 export function parseXml(text: string): Document {
   if (/<!DOCTYPE/i.test(text) || /<!ENTITY/i.test(text)) {
     // block XXE / entity expansion attacks outright

@@ -3,6 +3,7 @@ import Base from '../layouts/Base.astro';
 import SearchForm from './SearchForm.astro';
 import { makeT, type Locale } from '../lib/i18n';
 import { getContent } from '../lib/build-data';
+import '../styles/pass.css';
 
 interface Props { locale: Locale }
 const { locale } = Astro.props;
@@ -22,7 +23,7 @@ const t = makeT(locale, content.translations?.[locale] || {});
       <div style="margin-top:.75rem"><SearchForm locale={locale} compact /></div>
     </details>
   </div>
-  <div class="container results-layout">
+  <div class="container results-layout is-searching">
     <aside class="filters" aria-label={t('results.filters')}>
       <details open data-filters-box>
         <summary>{t('results.filters')}</summary>
@@ -30,7 +31,6 @@ const t = makeT(locale, content.translations?.[locale] || {});
       </details>
     </aside>
     <div>
-      <div class="calendar-strip" data-calendar hidden aria-label={t('results.calendar')}></div>
       <div class="leg-tabs" data-leg-tabs></div>
       <div class="toolbar">
         <div class="sorts" role="group" aria-label="Sort">
@@ -42,8 +42,8 @@ const t = makeT(locale, content.translations?.[locale] || {});
       </div>
       <div class="providers" data-providers></div>
       <p class="powered" style="margin:0 0 .75rem" data-redirect-note>{t('results.redirectNote')}</p>
-      <div role="status" aria-live="polite" data-status class="powered"></div>
-      <div data-list aria-live="polite"></div>
+      <div class="search-state"><div role="status" data-status class="powered">{t('results.searching')}</div><div class="search-progress" aria-hidden="true"></div></div>
+      <div data-list><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>
     </div>
   </div>
   <script>

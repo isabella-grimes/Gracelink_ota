@@ -27,22 +27,27 @@ if (!vars.ENCRYPTION_KEY) {
 const env = { ...vars, ENVIRONMENT: vars.ENVIRONMENT || 'development' } as unknown as Env;
 const db = new NodeDb(vars.SQLITE_FILE || join(import.meta.dirname, '..', 'dev.sqlite'));
 const cache = new MemoryCache();
-const ctx: AppContext = { db, cache, env, defer: (p) => { p.catch((e) => console.error('deferred task failed', e)); }, isDev: env.ENVIRONMENT === 'development' };
+const ctx: AppContext = { db, cache, env, defer: (p) => { p.catch((e) => console.error('deferred task failed', e)); }, isDev: env.ENVIRONMENT === 'development', searches: new Map() };
 
 const app = createApp(() => ctx);
 const port = Number(vars.PORT || 8787);
 
-// DEV_BOOKING_MOCK=true: fake Duffel + Stripe on this server (/__mock/...), so direct booking can be tried end to end.
+// DEV_BOOKING_MOCK=true: fake Duffel + LiteAPI + Viator + Stripe on this server (/__mock/...), so direct booking can be tried end to end.
 const mock = env.ENVIRONMENT === 'development' && vars.DEV_BOOKING_MOCK === 'true'
   ? createBookingMock({
-      base: `http://localhost:${port}/__mock`, duffelToken: 'duffel_test_localmock', stripeKey: 'sk_test_localmock1234',
+      base: `http://localhost:${port}/__mock`, duffelToken: 'duffel_test_localmock', liteApiKey: vars.DEV_MOCK_LITEAPI_KEY || 'sand_localmock', viatorKey: 'viator-localmock-0001', stripeKey: 'sk_test_localmock1234',
       onPaid: (cs) => { setTimeout(() => advanceBooking(ctx, cs.client_reference_id, 'stripe').catch((e) => console.error('mock advance failed', e)), 300); },
     })
   : null;
 if (mock) {
+  // to see how a slow search looks: DEV_LITEAPI_PACE=1500,2500,4000,8000 (when results arrive) and DEV_LITEAPI_MORE=60 (made-up flights and hotels)
+  if (vars.DEV_LITEAPI_PACE) mock.liteapi.pace = vars.DEV_LITEAPI_PACE.split(',').map(Number);
+  mock.liteapi.more = Number(vars.DEV_LITEAPI_MORE || 0);
   env.DEV_DUFFEL_BASE ||= mock.duffelBase;
+  env.DEV_LITEAPI_BASE ||= mock.liteApiBase;
+  env.DEV_VIATOR_BASE ||= mock.viatorBase;
   env.DEV_STRIPE_BASE ||= mock.stripeBase;
-  console.log('Booking mock on: Duffel token duffel_test_localmock, Stripe key sk_test_localmock1234, any whsec_… webhook secret');
+  console.log('Booking mock on: Duffel token duffel_test_localmock, LiteAPI key sand_localmock (or DEV_MOCK_LITEAPI_KEY), Viator key viator-localmock-0001, Stripe key sk_test_localmock1234, any whsec_… webhook secret');
 }
 const handler = async (req: Request) => (mock && (await mock.handle(req))) || app.fetch(req);
 serve({ fetch: handler, port }, () => console.log(`GraceLink API (dev) on http://localhost:${port}`));

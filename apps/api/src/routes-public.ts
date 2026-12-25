@@ -1,13 +1,16 @@
-/** Public API: search, autocomplete, calendar, content, click redirect, postbacks. */
+/** Public API: search, autocomplete, content, click redirect, postbacks. */
 import { Hono, type Context } from 'hono';
-import { z } from 'zod';
-import { CATEGORIES, GlobalVisaRequestSchema, PRIVATE_CONTENT_KEYS, PURPOSE_NAMES, ServiceRequestSchema, TravelpayoutsAdapter, countryName, globalVisaMessage, offeredTo, publicGeneralServices, publicGlobalVisa, serviceMessage, type VisaSetup, leadDetails, leadReference, maskIqama, publicTamreerResult, publicVisaInfo, VisaCheckSchema, VisaRequestSchema, VisaSetupSchema, visaMessage, whatsappMessage, whatsappUrl, type SearchQuery } from '@gracelink/core';
+import * as z from 'zod';
+import { CATEGORIES, GlobalVisaRequestSchema, PRIVATE_CONTENT_KEYS, PURPOSE_NAMES, ServiceRequestSchema, countryName, globalVisaMessage, offeredTo, publicGeneralServices, publicGlobalVisa, serviceMessage, type VisaSetup, leadDetails, leadReference, maskIqama, publicTamreerResult, publicVisaInfo, VisaCheckSchema, VisaRequestSchema, VisaSetupSchema, visaMessage, whatsappMessage, whatsappUrl, type SearchQuery } from '@gracelink/core';
 import type { AppContext } from './platform';
 import { buildAdapter, getAllContent, getContent, getConnector, getSettings, listConnectors, loadSecrets, now, postbackConfig } from './repo';
-import { loadOwnBooking, loadStoredOffer, makeContext, rateLimitAllow, runSearch, writeProviderLogs } from './search';
+import { loadOwnBooking, loadStoredOffer, makeContext, MAX_SHARED, rateLimitAllow, routeOf, runSearch, sharedSearch, startSearch, writeProviderLogs } from './search';
 import { encryptSecret, hashIp, shortId, timingSafeEqual, visaTravellersAad } from './security';
 import { hasTamreerCredentials, tamreerCheck } from './tamreer';
 import { currentWeather } from './weather';
+import { getSellSetup, supplierTakesCards } from './selling';
+import { stripeStatus } from './stripe';
+import { clickPlace, clientIp, logVisit, placeOf } from './visitor';
 import { FALLBACK_PLACES } from '@gracelink/core/places';
 
 type HEnv = { Variables: { app: AppContext } };
@@ -47,10 +50,6 @@ export const SearchInput = z.object({
   if (v.category === 'hotels' && (!v.departDate || !v.returnDate)) ctx.addIssue({ code: 'custom', message: 'Check-in and check-out dates are required', path: ['departDate'] });
 });
 
-function clientIp(c: { req: { header(n: string): string | undefined } }): string {
-  return c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for')?.split(',')[0].trim() || '0.0.0.0';
-}
-
 async function limitPublic(app: AppContext, c: any, bucket: string, perMinute: number): Promise<boolean> {
   const ip = clientIp(c);
   // edge limiter (fixed 60/min, cheap) first, then the admin-configurable per-minute limit
@@ -58,10 +57,11 @@ async function limitPublic(app: AppContext, c: any, bucket: string, perMinute: n
   return rateLimitAllow(app, `pub:${bucket}:${await hashIp(ip, app.env.IP_HASH_SALT)}`, perMinute, 60);
 }
 
-publicRoutes.post('/search', async (c) => {
-  const app = c.get('app');
+/** The search in a request, or the answer that says why it is not accepted. */
+async function readSearch(app: AppContext, c: Context<HEnv>): Promise<SearchQuery | Response> {
   const settings = await getSettings(app.db);
-  if (!(await limitPublic(app, c, 'search', settings.publicSearchPerMinute))) return c.json({ error: 'Too many searches, please wait a minute.' }, 429);
+  const tooMany = () => c.json({ error: 'Too many searches, please wait a minute.' }, 429);
+  if (!(await limitPublic(app, c, 'search_requests', settings.publicSearchPerMinute * 4))) return tooMany();
   let body: unknown;
   try { body = await c.req.json(); } catch { return c.json({ error: 'Invalid JSON' }, 400); }
   const parsed = SearchInput.safeParse(body);
@@ -74,11 +74,55 @@ publicRoutes.post('/search', async (c) => {
     tripType: v.category === 'flights' ? (v.tripType ?? (v.returnDate ? 'round' : 'oneway')) : undefined,
     returnDate: v.tripType === 'oneway' ? undefined : v.returnDate,
     currency,
-    country: (c.req.header('cf-ipcountry') || '').toUpperCase().slice(0, 2) || undefined,
+    country: placeOf(app, c).country ?? undefined,
   };
-  const r = await runSearch(app, q);
+  // joining a search that is already under way asks no partner anything: only new searches count towards the limit
+  if (!sharedSearch(app, q) && !(await limitPublic(app, c, 'search', settings.publicSearchPerMinute))) return tooMany();
+  return q;
+}
+
+/**
+ * Sent by the search form the moment Search is pressed: while the results page is still loading, partners are already
+ * searching, and that page's own request joins this one.
+ */
+publicRoutes.post('/search/start', async (c) => {
+  const app = c.get('app');
+  if (!app.searches || app.searches.size >= MAX_SHARED) return c.body(null, 204); // the results page starts it
+  const q = await readSearch(app, c);
+  if (q instanceof Response) return q;
+  app.defer(startSearch(app, q).result);
+  return c.body(null, 202);
+});
+
+publicRoutes.post('/search', async (c) => {
+  const app = c.get('app');
+  const q = await readSearch(app, c);
+  if (q instanceof Response) return q;
+  logVisit(app, c, { kind: 'search', path: '/search/', detail: `${q.category}: ${q.category === 'flights' && q.tripType === 'multi' ? (q.legs ?? []).map((l) => `${l.origin}-${l.destination}`).join(', ') : q.location || routeOf(q)}`, locale: q.locale });
   c.header('cache-control', 'no-store');
-  return c.json(r);
+  if (!(c.req.header('accept') || '').includes('text/event-stream')) return c.json(await runSearch(app, q));
+  // results as they come in: one "data:" line per update, the last one marked `done`
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  const out = writable.getWriter(), enc = new TextEncoder();
+  // a visitor who left must not stop the search: its results are still cached
+  const send = (x: unknown) => { out.write(enc.encode(`data: ${JSON.stringify(x)}\n\n`)).catch(() => {}); };
+  app.defer((async () => {
+    try { send({ done: true, result: await runSearch(app, q, (r) => send({ done: false, result: r })) }); }
+    catch (e) { console.error('search failed', e); send({ done: true, error: 'Search failed. Please try again.' }); }
+    finally { out.close().catch(() => {}); }
+  })());
+  c.header('content-type', 'text/event-stream; charset=utf-8');
+  c.header('x-accel-buffering', 'no');
+  return c.body(readable);
+});
+
+/** Page views for the visitor log, sent by the site when a page opens. */
+publicRoutes.post('/visit', async (c) => {
+  const app = c.get('app');
+  if (!(await limitPublic(app, c, 'visit', 60))) return c.body(null, 204);
+  const p = z.object({ path: z.string().max(300).regex(/^\/[^?#]*$/), referrer: z.string().max(253).regex(/^[a-z0-9.-]*$/i).default(''), locale: z.enum(['en', 'ar']).default('en') }).safeParse(await c.req.json().catch(() => null));
+  if (p.success) logVisit(app, c, { kind: 'page', ...p.data });
+  return c.body(null, 204);
 });
 
 /** Categories that currently have at least one enabled connector (drives the search tabs). */
@@ -105,14 +149,14 @@ async function readForm<T extends z.ZodTypeAny>(c: Context, schema: T): Promise<
 
 /**
  * The visitor's approximate location, so the site can tell whether the Sun is up where they are
- * (day or night theme). On Cloudflare it comes from the request's IP geolocation (request.cf);
- * elsewhere it is unknown and the site falls back to the visitor's time zone. Nothing is stored.
+ * (day or night theme). Unknown when there is no location source; the site then uses the visitor's
+ * time zone. Rounded to about 10 km.
  */
 publicRoutes.get('/geo', (c) => {
-  const cf = (c.req.raw as Request & { cf?: Record<string, unknown> }).cf || {};
-  const num = (v: unknown) => { const n = typeof v === 'string' ? parseFloat(v) : typeof v === 'number' ? v : NaN; return Number.isFinite(n) ? Math.round(n * 10) / 10 : null; };
+  const p = placeOf(c.get('app'), c);
+  const round = (n: number | null) => (n == null ? null : Math.round(n * 10) / 10);
   c.header('cache-control', 'private, no-store');
-  return c.json({ lat: num(cf.latitude), lon: num(cf.longitude), timezone: typeof cf.timezone === 'string' ? cf.timezone : null });
+  return c.json({ lat: round(p.lat), lon: round(p.lon), timezone: p.timezone });
 });
 
 /** The weather now near a place, for the site's sky and colours. `weather` is null when it is not known. */
@@ -138,7 +182,7 @@ publicRoutes.get('/visa', async (c) => {
 
 /** Instant visa check through Tamreer (Muqeem). Each check is billed, so it is tightly limited. */
 const CheckExtras = z.object({
-  consent: z.literal(true, { errorMap: () => ({ message: 'Please confirm you may check this visa' }) }),
+  consent: z.literal(true, 'Please confirm you may check this visa'),
   website: z.string().max(0).optional(),
 });
 
@@ -186,6 +230,7 @@ publicRoutes.post('/visa/request', async (c) => {
   await app.db.run('INSERT INTO visa_requests(id,reference,service_id,service_name,name,phone,iqama_masked,nationality,duration_months,travel_date,notes,locale,status,ip_hash,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
     shortId('v'), reference, service.id, service.name.en || service.id, r.name, r.phone, maskIqama(r.iqama) || null, r.nationality || null,
     service.ask_duration ? r.duration_months : null, r.travel_date || null, r.notes || null, r.locale, 'new', await hashIp(clientIp(c), app.env.IP_HASH_SALT), now());
+  logVisit(app, c, { kind: 'request', path: '/services/', detail: reference, locale: r.locale });
   c.header('cache-control', 'no-store');
   return c.json({ ok: true, reference, whatsappUrl: url });
 });
@@ -210,6 +255,7 @@ publicRoutes.post('/visa/apply', async (c) => {
   await app.db.run('INSERT INTO visa_requests(id,reference,service_id,service_name,name,phone,nationality,travel_date,notes,locale,status,ip_hash,created_at,kind,destination,departure_date,email,travellers_count,travellers_enc) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
     id, reference, product?.id ?? r.purpose, what, r.name, r.phone, countryName(r.passport, 'en'), r.arrival, r.notes || null, r.locale, 'new', await hashIp(clientIp(c), app.env.IP_HASH_SALT), now(),
     'global', r.destination, r.departure || null, r.email || null, r.travellers.length, await encryptSecret(JSON.stringify(r.travellers), app.env.ENCRYPTION_KEY, visaTravellersAad(id)));
+  logVisit(app, c, { kind: 'request', path: '/visa/', detail: reference, locale: r.locale });
   return c.json({ ok: true, reference, whatsappUrl: whatsappUrl(number, globalVisaMessage(r, product, reference)) });
 });
 
@@ -229,6 +275,7 @@ publicRoutes.post('/services/request', async (c) => {
   const reference = 'SR' + shortId('').toUpperCase();
   await app.db.run('INSERT INTO visa_requests(id,reference,service_id,service_name,name,phone,notes,locale,status,ip_hash,created_at,kind) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
     shortId('v'), reference, service.id, service.name.en || service.id, r.name, r.phone, r.notes || null, r.locale, 'new', await hashIp(clientIp(c), app.env.IP_HASH_SALT), now(), 'general');
+  logVisit(app, c, { kind: 'request', path: '/services/', detail: reference, locale: r.locale });
   return c.json({ ok: true, reference, whatsappUrl: whatsappUrl(number, serviceMessage(service, r, reference)) });
 });
 
@@ -241,7 +288,22 @@ publicRoutes.get('/categories', async (c) => {
   return c.json({ categories: CATEGORIES.filter((x) => cats.includes(x)), currencies: s.currencies, defaultCurrency: s.defaultCurrency, defaultOrigin: s.defaultOrigin });
 });
 
-/** Airport / city autocomplete (Travelpayouts places API, no token needed) with a local fallback. */
+/**
+ * The payment logos the footer may show: only what a customer can really pay with, so none while online booking is off.
+ * Stripe's payment page offers cards, Apple Pay and Google Pay; on LiteAPI's own payment form only cards are certain.
+ */
+publicRoutes.get('/pay-logos', async (c) => {
+  const app = c.get('app');
+  let logos: string[] = [];
+  if ((await getSellSetup(app.db)).enabled) {
+    if ((await stripeStatus(app)).ready) logos = ['visa', 'mastercard', 'applepay', 'googlepay'];
+    else if (await supplierTakesCards(app)) logos = ['visa', 'mastercard'];
+  }
+  c.header('cache-control', 'public, max-age=120');
+  return c.json({ logos });
+});
+
+/** Airport / city autocomplete: names from an open online list (English and Arabic, no account), with a local fallback. */
 publicRoutes.get('/places', async (c) => {
   const app = c.get('app');
   if (!(await limitPublic(app, c, 'places', 120))) return c.json({ error: 'Too many requests' }, 429);
@@ -274,84 +336,7 @@ publicRoutes.get('/places', async (c) => {
   return c.json({ places });
 });
 
-async function travelpayoutsAdapter(app: AppContext) {
-  const row = (await listConnectors(app.db)).find((r) => r.enabled && r.kind === 'builtin' && r.builtin === 'travelpayouts');
-  if (!row) return null;
-  const adapter = buildAdapter(row) as TravelpayoutsAdapter;
-  return { row, adapter, ctx: makeContext(app, adapter, await loadSecrets(app, row.id)) };
-}
-
-/** Price calendar (cheapest cached price per day) for flexible dates. */
-publicRoutes.get('/calendar', async (c) => {
-  const app = c.get('app');
-  if (!(await limitPublic(app, c, 'calendar', 60))) return c.json({ error: 'Too many requests' }, 429);
-  const p = z.object({ origin: iata, destination: iata, month: z.string().regex(/^\d{4}-\d{2}$/), currency: z.string().regex(/^[A-Z]{3}$/).default('GBP') }).safeParse(c.req.query());
-  if (!p.success) return c.json({ error: 'origin, destination (IATA) and month (YYYY-MM) are required' }, 400);
-  const { origin, destination, month, currency } = p.data;
-  const key = `cal:${origin}:${destination}:${month}:${currency}`;
-  const cached = await app.cache.get(key);
-  if (cached) return c.json(JSON.parse(cached));
-  const tp = await travelpayoutsAdapter(app);
-  if (!tp) return c.json({ days: {}, currency, source: null });
-  try {
-    const days = await tp.adapter.calendar(tp.ctx, origin, destination, month, currency);
-    const body = { days, currency, source: tp.adapter.name };
-    app.defer(app.cache.put(key, JSON.stringify(body), 3 * 3600));
-    return c.json(body);
-  } catch (e) {
-    app.defer(writeProviderLogs(app, null, tp.ctx.exchanges.map((x) => ({ ...x, connector_id: tp.row.id }))));
-    return c.json({ days: {}, currency, source: tp.adapter.name, error: 'Calendar unavailable' });
-  }
-});
-
-/** Popular destinations from an origin with cached "from" prices. */
-publicRoutes.get('/popular', async (c) => {
-  const app = c.get('app');
-  const p = z.object({ origin: iata, currency: z.string().regex(/^[A-Z]{3}$/).default('GBP') }).safeParse(c.req.query());
-  if (!p.success) return c.json({ error: 'origin (IATA) is required' }, 400);
-  const key = `pop:${p.data.origin}:${p.data.currency}`;
-  const cached = await app.cache.get(key);
-  if (cached) { c.header('cache-control', 'public, max-age=1800'); return c.json(JSON.parse(cached)); }
-  const tp = await travelpayoutsAdapter(app);
-  if (!tp) return c.json({ directions: [] });
-  try {
-    const directions = (await tp.adapter.popularDirections(tp.ctx, p.data.origin, p.data.currency)).slice(0, 24);
-    const body = { directions, currency: p.data.currency };
-    app.defer(app.cache.put(key, JSON.stringify(body), 6 * 3600));
-    return c.json(body);
-  } catch {
-    return c.json({ directions: [] });
-  }
-});
-
-/** Cheapest cached fares for a route (SEO landing pages, pre-rendered at build time). */
-publicRoutes.get('/route/:origin/:destination', async (c) => {
-  const app = c.get('app');
-  const o = iata.safeParse(c.req.param('origin'));
-  const d = iata.safeParse(c.req.param('destination'));
-  if (!o.success || !d.success) return c.json({ error: 'Invalid route' }, 400);
-  const currency = /^[A-Z]{3}$/.test(c.req.query('currency') || '') ? c.req.query('currency')! : 'GBP';
-  const key = `route:${o.data}:${d.data}:${currency}`;
-  const cached = await app.cache.get(key);
-  if (cached) return c.json(JSON.parse(cached));
-  const tp = await travelpayoutsAdapter(app);
-  if (!tp) return c.json({ months: [], currency });
-  const months: { month: string; price: number | null }[] = [];
-  for (let i = 0; i < 3; i++) {
-    const dt = new Date(); dt.setUTCDate(1); dt.setUTCMonth(dt.getUTCMonth() + i);
-    const m = dt.toISOString().slice(0, 7);
-    try {
-      const days = await tp.adapter.calendar(tp.ctx, o.data, d.data, m, currency);
-      const prices = Object.values(days).map((x) => x.price);
-      months.push({ month: m, price: prices.length ? Math.min(...prices) : null });
-    } catch { months.push({ month: m, price: null }); }
-  }
-  const body = { months, currency };
-  app.defer(app.cache.put(key, JSON.stringify(body), 6 * 3600));
-  return c.json(body);
-});
-
-/** Public CMS content (banners, deals, routes, contacts, translations, widgets, seo). */
+/** Public CMS content (banners, routes, contacts, translations, widgets, seo). */
 publicRoutes.get('/content', async (c) => {
   const app = c.get('app');
   const all: Record<string, unknown> = await getAllContent(app.db);
@@ -367,10 +352,10 @@ publicRoutes.get('/content', async (c) => {
 publicRoutes.get('/go/:searchId/:offerId', async (c) => {
   const app = c.get('app');
   const site = app.env.PUBLIC_SITE_URL || '/';
-  const fail = async (connectorId: string, error: string, extra: Record<string, unknown> = {}) => {
-    await app.db.run('INSERT INTO clicks(id,sub_id,search_id,connector_id,offer_id,status,error,ip_hash,user_agent,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',
-      shortId('c'), shortId('gl'), c.req.param('searchId').slice(0, 40), connectorId, c.req.param('offerId').slice(0, 60), 'failed', error.slice(0, 500), await hashIp(clientIp(c), app.env.IP_HASH_SALT), (c.req.header('user-agent') || '').slice(0, 200), now());
-    void extra;
+  const at = await clickPlace(app, c);
+  const fail = async (connectorId: string, error: string) => {
+    await app.db.run('INSERT INTO clicks(id,sub_id,search_id,connector_id,offer_id,status,error,ip_hash,user_agent,created_at,country,ip,region,city) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      shortId('c'), shortId('gl'), c.req.param('searchId').slice(0, 40), connectorId, c.req.param('offerId').slice(0, 60), 'failed', error.slice(0, 500), await hashIp(clientIp(c), app.env.IP_HASH_SALT), (c.req.header('user-agent') || '').slice(0, 200), now(), at.country, at.ip, at.region, at.city);
     return c.redirect(`${site.replace(/\/$/, '')}/redirect-error/?reason=${encodeURIComponent(error.slice(0, 80))}`, 302);
   };
   if (!(await limitPublic(app, c, 'go', 60))) return c.text('Too many requests', 429);
@@ -379,30 +364,30 @@ publicRoutes.get('/go/:searchId/:offerId', async (c) => {
   if (!/^[a-z0-9]{4,40}$/i.test(searchId) || !/^[a-z0-9]{4,60}$/i.test(offerId)) return fail('unknown', 'Invalid link');
   const stored = await loadStoredOffer(app, searchId, offerId);
   if (!stored) return fail('unknown', 'This price has expired, please search again');
-  // sold by GraceLink itself: go to GraceLink's checkout, not to a partner
+  // sold by GraceLink itself: go to GraceLink's checkout (tours: the tour's own page), not to a partner
   if (stored.offer.direct) {
-    const path = stored.query.locale === 'ar' ? '/ar/checkout/' : '/checkout/';
+    const path = `${stored.query.locale === 'ar' ? '/ar' : ''}/${stored.offer.category === 'tours' ? 'tour' : 'checkout'}/`;
     c.header('cache-control', 'no-store');
     return c.redirect(`${site.replace(/\/$/, '')}${path}?s=${encodeURIComponent(searchId)}&o=${encodeURIComponent(offerId)}`, 302);
   }
-  // GraceLink's own bookings: hand the choice to the team on WhatsApp (own fares always; partner
-  // flights matched by a rule only when the traveller picked the WhatsApp option)
+  // GraceLink's own bookings: hand the choice to the team on WhatsApp (own fares and supplier offers
+  // always; partner flights matched by a rule only when the traveller picked the WhatsApp option)
   const own = stored.offer.own_booking;
-  if (own && (own.kind === 'own_fare' || c.req.query('via') === 'whatsapp')) {
+  if (own && (own.kind !== 'rule' || c.req.query('via') === 'whatsapp')) {
     const setup = await loadOwnBooking(app);
-    if (!setup.cfg.enabled) return fail(stored.offer.provider_id, 'Booking with the GraceLink team is not available right now');
-    const contacts = (await getContent(app.db, 'contacts')) as { whatsapp?: string };
+    if (own.kind !== 'team' && !setup.cfg.enabled) return fail(stored.offer.provider_id, 'Booking with the GraceLink team is not available right now');
     const clickId = shortId('c');
     const subId = shortId('gl');
     let url: string;
-    try { url = whatsappUrl(setup.cfg.whatsapp || contacts.whatsapp || '', whatsappMessage(stored.offer, stored.query, leadReference(subId))); }
+    try { url = whatsappUrl(setup.whatsapp, whatsappMessage(stored.offer, stored.query, leadReference(subId))); }
     catch (e) { return fail(stored.offer.provider_id, (e as Error).message); }
     const o = stored.offer;
     const q = stored.query;
-    await app.db.run('INSERT INTO clicks(id,sub_id,search_id,connector_id,offer_id,category,route,price,currency,display_price,display_currency,target_host,status,ip_hash,user_agent,country,locale,created_at,channel,details,lead_status) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    await app.db.run('INSERT INTO clicks(id,sub_id,search_id,connector_id,offer_id,category,route,price,currency,display_price,display_currency,target_host,status,ip_hash,user_agent,country,locale,created_at,channel,details,lead_status,ip,region,city) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       clickId, subId, searchId, o.provider_id, offerId, o.category, q.category === 'flights' ? `${q.origin}-${q.destination}` : (q.destination || q.location || null), o.price, o.currency, o.display_price ?? null, o.display_currency ?? null,
-      'wa.me', 'redirected', await hashIp(clientIp(c), app.env.IP_HASH_SALT), (c.req.header('user-agent') || '').slice(0, 200), (c.req.header('cf-ipcountry') || '').slice(0, 2) || null, q.locale, now(),
-      'whatsapp', JSON.stringify(leadDetails(o, q)), 'new');
+      'wa.me', 'redirected', await hashIp(clientIp(c), app.env.IP_HASH_SALT), (c.req.header('user-agent') || '').slice(0, 200), at.country, q.locale, now(),
+      'whatsapp', JSON.stringify(leadDetails(o, q)), 'new', at.ip, at.region, at.city);
+    logVisit(app, c, { kind: 'click', path: '/search/', detail: `WhatsApp ${leadReference(subId)}`, locale: q.locale });
     c.header('cache-control', 'no-store');
     c.header('referrer-policy', 'no-referrer');
     return c.redirect(url, 302);
@@ -426,9 +411,10 @@ publicRoutes.get('/go/:searchId/:offerId', async (c) => {
   }
   const o = stored.offer;
   const q = stored.query;
-  await app.db.run('INSERT INTO clicks(id,sub_id,search_id,connector_id,offer_id,category,route,price,currency,display_price,display_currency,target_host,status,ip_hash,user_agent,country,locale,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+  await app.db.run('INSERT INTO clicks(id,sub_id,search_id,connector_id,offer_id,category,route,price,currency,display_price,display_currency,target_host,status,ip_hash,user_agent,country,locale,created_at,ip,region,city) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
     clickId, subId, searchId, row.id, offerId, o.category, q.category === 'flights' ? `${q.origin}-${q.destination}` : (q.destination || q.location || null), o.price, o.currency, o.display_price ?? null, o.display_currency ?? null,
-    new URL(url).hostname, 'redirected', await hashIp(clientIp(c), app.env.IP_HASH_SALT), (c.req.header('user-agent') || '').slice(0, 200), (c.req.header('cf-ipcountry') || '').slice(0, 2) || null, q.locale, now());
+    new URL(url).hostname, 'redirected', await hashIp(clientIp(c), app.env.IP_HASH_SALT), (c.req.header('user-agent') || '').slice(0, 200), at.country, q.locale, now(), at.ip, at.region, at.city);
+  logVisit(app, c, { kind: 'click', path: '/search/', detail: `${row.name}: ${q.category === 'flights' ? `${q.origin}-${q.destination}` : q.location || q.destination || ''}`, locale: q.locale });
   if (ctx.exchanges.length) app.defer(writeProviderLogs(app, searchId, ctx.exchanges.map((x) => ({ ...x, connector_id: row.id }))));
   c.header('cache-control', 'no-store');
   c.header('referrer-policy', 'no-referrer-when-downgrade');

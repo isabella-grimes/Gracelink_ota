@@ -24,6 +24,9 @@ services:
     restart: unless-stopped
     depends_on:
       - api
+    labels:
+      # set by deploy.sh: Caddy reads its file only at start, so a changed Caddyfile has to recreate this container
+      caddyfile-hash: "${CADDYFILE_HASH:-none}"
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS in .env}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-127.0.0.1/32}

@@ -5,7 +5,7 @@
  * Response bodies hold personal data and are never logged.
  */
 import {
-  maskValue, normalizeTamreer, parseTamreerToken, safeFetch, sha256Hex, tamreerBody, tamreerError, tamreerUrls,
+  normalizeTamreer, parseTamreerToken, safeFetch, sha256Hex, tamreerBody, tamreerError, tamreerUrls,
   lastFour, type TamreerError, type TamreerResult, type TamreerSettings, type VisaCheckInput,
 } from '@gracelink/core';
 import type { AppContext, Db } from './platform';

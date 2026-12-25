@@ -76,6 +76,27 @@ describe('Duffel adapter', () => {
     expect(o._supplier).toMatchObject({ supplier_offer_id: 'off_0000AbC', supplier_amount_minor: 41237, supplier_passenger_ids: ['pas_adult1', 'pas_child1'] });
   });
 
+  it('says which airline flies each way, its flight number and the stops', () => {
+    const o = duffelOffer({ owner: { iata_code: 'BA', name: 'British Airways' } }) as any;
+    const seg = (s: number, g: number, carrier: object | null, nr: string) => Object.assign(o.slices[s].segments[g], { marketing_carrier: carrier, marketing_carrier_flight_number: nr });
+    seg(0, 0, { iata_code: 'TK', name: 'Turkish Airlines' }, '1980'); seg(1, 0, { iata_code: 'BA' }, '132');
+    expect(a.toOffer(o)).toMatchObject({ airline: 'TK', airline_name: 'Turkish Airlines', flight_number: 'TK1980', stop_airports: 'IST',
+      return_airline: 'BA', return_airline_name: 'British Airways', return_flight_number: 'BA132', return_stop_airports: undefined });
+    seg(1, 0, { iata_code: 'TK', name: 'Turkish Airlines' }, '119');
+    expect(a.toOffer(o)).not.toHaveProperty('return_airline'); // the same one
+    seg(0, 0, null, '7'); // not said: the airline that sells the ticket
+    expect(a.toOffer(o)).toMatchObject({ airline: 'BA', airline_name: 'British Airways', flight_number: 'BA7', return_airline: 'TK' });
+  });
+
+  it('says when another airline flies than the one on the ticket', () => {
+    const o = duffelOffer() as any, by = (s: number, g: number, c: object | null) => { o.slices[s].segments[g].operating_carrier = c; };
+    expect(a.toOffer(o)!.operated_by ?? a.toOffer(o)!.return_operated_by).toBeUndefined(); // not said
+    by(0, 0, { iata_code: 'ZZ', name: 'Duffel Airways' }); by(0, 1, { iata_code: 'VF', name: 'AJet' }); by(1, 0, { iata_code: null, name: 'Eastern Airways' });
+    expect(a.toOffer(o)).toMatchObject({ airline: 'ZZ', operated_by: 'Duffel Airways, AJet', return_operated_by: 'Eastern Airways' });
+    by(0, 1, { iata_code: 'ZZ' }); by(1, 0, null);
+    expect(a.toOffer(o)!.operated_by ?? a.toOffer(o)!.return_operated_by).toBeUndefined();
+  });
+
   it('skips partial offers', () => {
     expect(a.toOffer(duffelOffer({ partial: true }))).toBeNull();
   });

@@ -10,33 +10,39 @@
  * picture; without WebGL2 the plain colours in global.css stay.
  */
 import { VERTEX, NOISE, RIPPLES, SEA, WAVES } from './coast-shader';
+import { atRest, screenNow, seaHeight } from './landing';
+import { beat, clockChip, middle, pace } from './pace';
 import { airOf, currentSky, type Sky } from './sky';
 
-const FRAME = 32;                 // ms
+const FRAME = 33;                 // ms between two pictures (see beat() in pace.ts)
 const START_PIXELS = 2_000_000;   // drawn at first
 const MAX_PIXELS = 8_300_000;     // about a 4K screen
 const MIN_PIXELS = 350_000;
-const FAST = 9, SLOW = 24;        // ms the graphics chip may take before the picture gets sharper, or coarser
-const HAZE = 150;                 // px over which the sky picture turns into haze
-const MIN_SEA = 40, MAX_SEA = 640; // px between the search box and the footer
+const FAST = 8, SLOW = 15;        // ms the graphics chip may take (with the sky's picture before it) before this one gets sharper, or coarser
+const HAZE = 150;                 // px over which the sky picture turns into haze, at most (half of the sky there is)
 const BEACH = 104;                // px of beach between the shoreline and the footer
-const BEHIND = 0.42;              // the horizon lies behind the search box, this share of its height from the top
 const BREAKERS = 0.12;            // breakers coming in per second
-const NOISE_SIZE = 512, RIPPLE_SIZE = 256;
+const NOISE_SIZE = { mouse: 2048, touch: 1024 }, RIPPLE_SIZE = { mouse: 512, touch: 256 }; // px; a finger's screen is a smaller one
 
 type RGB = [number, number, number];
 const hex = (s: string): RGB => [0, 2, 4].map((i) => parseInt(s.slice(i, i + 2), 16) / 255) as RGB;
 const NAMES = ['haze', 'sky', 'deep', 'face', 'foam'] as const;
 /** Colours for the Sun's height in degrees; heights in between are blends. */
 const BY_SUN: Array<[height: number, ...colours: RGB[]]> = [
-  [-12, ...['40384a', '1b2242', '0a1322', '17323d', '76809c'].map(hex)],
-  [-4, ...['a4735f', '6b4a62', '182836', '2f5055', 'c6a6aa'].map(hex)],
-  [2, ...['cba58f', 'a88794', '26434a', '4b7a72', 'f8e2d6'].map(hex)],
-  [12, ...['ccd3d6', '91a9c0', '22494a', '38796a', 'fbfcfc'].map(hex)],
+  [-12, ...['1b1d2d', '0e1b36', '050b16', '0c222d', '69748f'].map(hex)],
+  [-8, ...['201a33', '14203f', '07101e', '112a38', '646c89'].map(hex)],
+  [-5, ...['36223f', '2a2f57', '0c1a2c', '1c3b4a', '857f9c'].map(hex)],
+  [-3, ...['623f52', '5f5a7a', '13283b', '2b4b59', 'ab909e'].map(hex)],
+  [-1, ...['b26553', '8c7488', '1a3646', '3a6165', 'dcae9f'].map(hex)],
+  [1, ...['d0955f', '868097', '1c3e4c', '42746f', 'f3cba6'].map(hex)],
+  [3, ...['cfad7e', '7b88a0', '194153', '3c7f79', 'f8dfc1'].map(hex)],
+  [6, ...['c3b9a0', '6d85ad', '134158', '338580', 'faecdb'].map(hex)],
+  [12, ...['c0c8c9', '6b8bb8', '0e3e5a', '2b8987', 'fbf7f0'].map(hex)],
+  [38, ...['b9c7db', '628aba', '0b3a58', '289092', 'fdfdfd'].map(hex)],
 ];
-const GREY = ['a3abb4', '87919d', '2c4346', '4c6e6a', 'eceff2'].map(hex);
+const GREY = ['abb3bf', '838a96', '233a47', '486b6d', 'e6eaee'].map(hex);
 /** The sand follows the page's light or dark theme (it turns with it at sunrise and sunset), so the footer's text stays readable. */
-const SAND = { light: hex('c6ab8b'), lightGrey: hex('b9a892'), dusk: hex('41333a'), night: hex('1f1c29') };
+const SAND = { light: hex('c9b190'), low: hex('cba681'), lightGrey: hex('b9ab97'), dusk: hex('41333a'), night: hex('1f1c29') };
 
 const mix = (a: RGB, b: RGB, k: number) => a.map((x, i) => x + (b[i] - x) * k) as RGB;
 const ramp = (a: number, b: number, x: number) => { const k = Math.min(1, Math.max(0, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
@@ -54,7 +60,7 @@ function lookOf(s: Sky): number[] {
     const base = mix(mix(a[c], b[c], k), GREY[c], gloom * day * 0.92);
     return n === 'foam' ? base : mix([0, 0, 0], base, dim);
   });
-  const sand = h > -0.833 ? mix(SAND.light, SAND.lightGrey, gloom) : mix(SAND.dusk, SAND.night, ramp(-4, -10, h));
+  const sand = h > -0.833 ? mix(mix(SAND.low, SAND.light, ramp(0, 12, h)), SAND.lightGrey, gloom) : mix(SAND.dusk, SAND.night, ramp(-4, -10, h));
   const low = 1 - ramp(6, 20, h);
   // light on the water: the Sun by day, the Moon at night, as strong as the Moon is full
   const moonlit = 1 - ramp(-10, -5, h);
@@ -65,22 +71,14 @@ function lookOf(s: Sky): number[] {
   return [...colours.flat(), ...sand, ...glint, shine, wave, air.rain, air.snow, air.fog, 0.05 * air.wind, moonlit, height];
 }
 
-/** The sea is only as tall as leaves the whole search box on the screen, between the header and the shore, at the
- *  end of the page; on screens too small for that it is a narrow strip. */
-function fitSea(root: HTMLElement, card: Element | null | undefined, footer: Element): void {
-  const header = document.querySelector<HTMLElement>('.site-header')?.offsetHeight ?? 64;
-  // (the document's height, not the window's: that one changes as a phone's address bar comes and goes)
-  const room = document.documentElement.clientHeight - header - 20 - (card?.getBoundingClientRect().height ?? 0) - footer.getBoundingClientRect().height;
-  root.style.minHeight = `${Math.round(Math.min(MAX_SEA, Math.max(MIN_SEA, room)))}px`;
-}
-
 export function initCoast(root: HTMLElement): void {
   const canvas = root.querySelector<HTMLCanvasElement>('.coast-canvas');
   const footer = document.querySelector<HTMLElement>('.site-footer');
   const landing = document.querySelector<HTMLElement>('.journey-landing');
   const card = landing?.querySelector<HTMLElement>('.search-card');
   if (!canvas || !footer || !landing) return;
-  const fit = () => fitSea(root, card, footer);
+  // only as tall as leaves the whole search box on the screen, between the header and the shore, at the end of the page
+  const fit = () => { root.style.minHeight = `${seaHeight(screenNow(), card?.getBoundingClientRect().height ?? 0, footer.getBoundingClientRect().height)}px`; };
   fit();
   const sizes = new ResizeObserver(fit);
   for (const el of [card, footer]) if (el) sizes.observe(el);
@@ -110,7 +108,8 @@ export function initCoast(root: HTMLElement): void {
     return gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE ? fbo : null;
   };
   const make = (size: number, unit: number) => (fine && tile(size, unit, true)) || tile(size, unit, false);
-  const noiseFbo = make(NOISE_SIZE, 0), rippleFbo = make(RIPPLE_SIZE, 1);
+  const pointer = matchMedia('(pointer: coarse)').matches ? 'touch' : 'mouse', noiseSize = NOISE_SIZE[pointer], rippleSize = RIPPLE_SIZE[pointer];
+  const noiseFbo = make(noiseSize, 0), rippleFbo = make(rippleSize, 1);
   if (!noiseFbo || !rippleFbo) return;
   const paint = (prog: WebGLProgram, fbo: WebGLFramebuffer, unit: number, size: number) => {
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
@@ -121,7 +120,7 @@ export function initCoast(root: HTMLElement): void {
     gl.generateMipmap(gl.TEXTURE_2D);
   };
   gl.useProgram(bake);
-  paint(bake, noiseFbo, 0, NOISE_SIZE);
+  paint(bake, noiseFbo, 0, noiseSize);
   gl.useProgram(sea);
   gl.uniform1i(U('uNoise'), 0);
   gl.uniform1i(U('uRipples'), 1);
@@ -131,24 +130,24 @@ export function initCoast(root: HTMLElement): void {
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   const journey = document.querySelector<HTMLElement>('.journey');
   let target = lookOf(currentSky()), look = target;
-  let pixels = START_PIXELS, limit = MAX_PIXELS, asleep = false, visible = true, lost = false, raf = 0, last = 0, lastDraw = 0, time = 40;
+  let pixels = START_PIXELS, limit = MAX_PIXELS, asleep = false, visible = true, lost = false, raf = 0, last = 0, time = 40;
   // for testing: ?tide=0..1 starts that far between two breakers
   let tide = 3 + Number(/[?&]tide=(0?\.\d+)/.exec(location.search)?.[1] ?? 0.62);
   let full = false;                // every pixel of the screen is drawn
-  let geo = { w: 0, h: 0, horizon: 0, sea: 1, foot: 0 };
+  let geo = { w: 0, h: 0, horizon: 0, sea: 1, foot: 0, moon: 0 };
   const slow: number[] = [], busy: number[] = [];
 
   /** Place the picture: from the foot of the sky picture (at the end of its slide) to the end of the page. */
   const layout = () => {
     const at = (el: Element) => { const r = el.getBoundingClientRect(); return { top: r.top + scrollY, bottom: r.bottom + scrollY }; };
-    const own = at(root), foot = at(footer), box = at(card ?? landing);
+    const own = at(root), foot = at(footer), box = at(card ?? landing), rest = atRest(card ?? landing);
     const live = !!journey?.classList.contains('is-live');
     // behind the glass box, but never below the end of the sky picture
     const skyEnd = live ? at(journey!).bottom - (parseFloat(journey!.dataset.slide || '0') || 0) : Infinity;
-    const level = Math.min(skyEnd, box.top + (box.bottom - box.top) * BEHIND);
-    const top = level - HAZE, horizon = HAZE;
+    const level = Math.min(skyEnd, box.top + rest.horizon);
+    const horizon = Math.min(HAZE, Math.max(48, rest.sky / 2)), top = level - horizon;
     const w = root.clientWidth, h = Math.round(foot.bottom - top);
-    geo = { w, h, horizon, sea: Math.max(160, own.bottom - BEACH - top - horizon), foot: foot.top - top };
+    geo = { w, h, horizon, sea: Math.max(90, own.bottom - BEACH - level), foot: foot.top - top, moon: rest.moon.x - w / 2 };
     canvas.style.top = `${(top - own.top).toFixed(1)}px`;
     canvas.style.height = `${h}px`;
     const px = Math.min(devicePixelRatio || 1, 2, Math.sqrt(pixels / (w * h)), 4096 / Math.max(w, h));
@@ -162,13 +161,13 @@ export function initCoast(root: HTMLElement): void {
     waves.forEach((w, i) => waveData.set([w.x, w.z, w.steep, (w.phase + w.speed * time) % (2 * Math.PI)], i * 4));
     gl.useProgram(ripples);
     gl.uniform4fv(waveAt, waveData);
-    paint(ripples, rippleFbo, 1, RIPPLE_SIZE);
+    paint(ripples, rippleFbo, 1, rippleSize);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.useProgram(sea);
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.uniform2f(U('uSize'), geo.w, geo.h);
     gl.uniform1f(U('uPx'), canvas.height / geo.h);
-    gl.uniform1f(U('uFade'), HAZE - 6);
+    gl.uniform1f(U('uFade'), geo.horizon - 6);
     gl.uniform1f(U('uHorizon'), geo.horizon);
     gl.uniform1f(U('uSea'), geo.sea);
     gl.uniform1f(U('uFoot'), geo.foot);
@@ -180,36 +179,23 @@ export function initCoast(root: HTMLElement): void {
     gl.uniform3f(U('uFall'), look[23], look[24], look[25]);
     gl.uniform1f(U('uSlant'), look[26]);
     // ahead and to the left the Sun, to the right, under its picture in the sky, the Moon
-    const side = (0.28 * geo.w * look[27] - Math.min(0.5 * geo.sea, 0.2 * geo.w) * (1 - look[27])) / geo.sea, up = Math.tan(look[28]);
+    const side = (geo.moon * look[27] - Math.min(0.5 * geo.sea, 0.2 * geo.w) * (1 - look[27])) / geo.sea, up = Math.tan(look[28]);
     const far = Math.hypot(side, up, 1);
     gl.uniform3f(U('uLight'), side / far, up / far, 1 / far);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-  };
-
-  /** Times the graphics chip: how long until it has finished what was just asked of it. */
-  const clockChip = () => {
-    const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-    if (!fence) return;
-    gl.flush();
-    const from = performance.now();
-    const look = () => {
-      if (lost) return;
-      const ms = performance.now() - from;
-      if (gl.getSyncParameter(fence, gl.SYNC_STATUS) === gl.SIGNALED || ms > 200) { busy.push(ms); gl.deleteSync(fence); }
-      else setTimeout(look, 2);
-    };
-    setTimeout(look, 2);
   };
 
   const tick = (now: number) => {
     raf = 0;
     if (!visible || lost || asleep || still.matches) return;
     raf = requestAnimationFrame(tick);
-    if (last && now - lastDraw < FRAME - 4) return;
+    if (!beat(now) && last) return; // in step with the sky
     const gap = last ? now - last : FRAME;
     const dt = Math.min(0.1, gap / 1000);
-    last = lastDraw = now;
+    last = now;
     slow.push(gap);
+    // while something flies past in the sky, how fast this goes says nothing about the sea, and a change would be seen
+    if (pace.flying) slow.length = busy.length = 0;
     if (slow.length >= 20) {
       const late = middle(slow) > 48;
       const chip = busy.length >= 4 ? middle(busy) : NaN;
@@ -228,7 +214,7 @@ export function initCoast(root: HTMLElement): void {
       look = next.every((x, i) => Math.abs(x - target[i]) < 0.002) ? target : next;
     }
     draw();
-    if (slow.length % 3 === 0) clockChip();
+    if (slow.length % 3 === 1) clockChip(gl, (ms) => { if (!pace.flying) busy.push(ms); });
   };
   const kick = () => { last = 0; slow.length = 0; if (!raf && visible && !lost && !asleep && !still.matches) raf = requestAnimationFrame(tick); };
   const refresh = () => { layout(); draw(); };
@@ -249,8 +235,6 @@ export function initCoast(root: HTMLElement): void {
   new IntersectionObserver((e) => { visible = e[e.length - 1].isIntersecting; if (visible) { draw(); kick(); } }).observe(canvas);
   canvas.addEventListener('webglcontextlost', () => { lost = true; document.documentElement.classList.remove('coast-on'); });
 }
-
-const middle = (list: number[]) => [...list].sort((a, b) => a - b)[list.length >> 1];
 
 /** The small waves on the water: mostly towards the shore, long ones steeper, each at its true speed (deep water: √(g·k)). */
 function makeWaves(): Array<{ x: number; z: number; steep: number; phase: number; speed: number }> {

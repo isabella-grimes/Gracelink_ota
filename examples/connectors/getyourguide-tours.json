@@ -5,7 +5,7 @@
   "builtin": null,
   "definition": {
     "schemaVersion": 1,
-    "name": "GetYourGuide tours",
+    "name": "GetYourGuide",
     "description": "GetYourGuide Partner API. Request and fields from code.getyourguide.com/partner-api-spec (GET /1/tours). The links it returns already carry your partner ID. To confirm with GetYourGuide: which picture format ID to use (photos stay off until then) and whether a per-click sub-ID may be added to its links.",
     "category": "tours",
     "protocol": "rest",
@@ -59,6 +59,14 @@
         },
         "price": {
           "path": "price.values.amount"
+        },
+        "price_basis": {
+          "path": "price.description",
+          "transforms": [
+            "lower",
+            "map:individual=from_person|per person=from_person"
+          ],
+          "default": "from"
         },
         "rating": {
           "path": "overall_rating",

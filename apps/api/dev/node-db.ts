@@ -22,8 +22,12 @@ export class NodeDb implements Db {
     }
     for (const f of readdirSync(migrationsDir).filter((x) => x.endsWith('.sql')).sort()) {
       if (done.has(f)) continue;
-      this.raw.exec(readFileSync(join(migrationsDir, f), 'utf8'));
-      this.raw.prepare('INSERT INTO _dev_migrations(name) VALUES(?)').run(f);
+      this.raw.exec('BEGIN');
+      try {
+        this.raw.exec(readFileSync(join(migrationsDir, f), 'utf8'));
+        this.raw.prepare('INSERT INTO _dev_migrations(name) VALUES(?)').run(f);
+        this.raw.exec('COMMIT');
+      } catch (e) { this.raw.exec('ROLLBACK'); throw e; }
     }
   }
   async all<T>(sql: string, ...params: unknown[]) { return this.raw.prepare(sql).all(...norm(params)) as T[]; }
