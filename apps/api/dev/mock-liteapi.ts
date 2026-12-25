@@ -74,7 +74,7 @@ export function createLiteApiMock(key = 'sand_mock') {
     const rooms = body.occupancies.map((o: any, i: number) => {
       const price = amt((h.net + (o.adults - 1) * 10) * (1 + (body.margin || 0) / 100));
       return {
-        rateId: token(40), occupancyNumber: i + 1, name: h.room, maxOccupancy: 3, adultCount: o.adults, childCount: 0, boardType: h.board[0], boardName: h.board[1],
+        rateId: token(40), occupancyNumber: i + 1, name: h.room, maxOccupancy: 3, adultCount: o.adults, childCount: o.children?.length ?? 0, boardType: h.board[0], boardName: h.board[1],
         remarks: '<p>Check-in from <b>15:00</b></p>', priceType: 'commission', commission: [{ amount: 0, currency: body.currency }],
         retailRate: {
           total: [{ amount: price, currency: body.currency }], suggestedSellingPrice: h.ssp ? [{ amount: amt(h.ssp), currency: body.currency, source: 'providerDirect' }] : [],

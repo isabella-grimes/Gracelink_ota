@@ -30,6 +30,12 @@ export const SearchInput = z.object({
   adults: z.coerce.number().int().min(1).max(9).default(1),
   children: z.coerce.number().int().min(0).max(8).default(0),
   infants: z.coerce.number().int().min(0).max(4).default(0),
+  childAges: z.array(z.number().int().min(2).max(11)).max(8).optional(),
+  infantAges: z.array(z.number().int().min(0).max(1)).max(4).optional(),
+  roomGuests: z.array(z.object({
+    adults: z.number().int().min(1).max(9),
+    children: z.array(z.number().int().min(0).max(17)).max(8),
+  })).min(1).max(8).optional(),
   rooms: z.coerce.number().int().min(1).max(8).optional(),
   cabin: z.enum(['economy', 'premium', 'business', 'first']).optional(),
   location: z.string().max(80).optional(),
@@ -39,7 +45,19 @@ export const SearchInput = z.object({
   const today = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
   if (v.departDate && v.departDate < today) ctx.addIssue({ code: 'custom', message: 'Departure date is in the past', path: ['departDate'] });
   if (v.departDate && v.returnDate && v.returnDate < v.departDate) ctx.addIssue({ code: 'custom', message: 'Return date is before departure', path: ['returnDate'] });
+  if (v.category === 'hotels') {
+    const rooms = v.roomGuests;
+    if (v.infants || (v.rooms ?? 1) > v.adults || (v.children && !rooms) ||
+        (rooms && (rooms.length !== (v.rooms ?? 1) ||
+          rooms.reduce((n, r) => n + r.adults, 0) !== v.adults ||
+          rooms.reduce((n, r) => n + r.children.length, 0) !== v.children))) {
+      ctx.addIssue({ code: 'custom', message: 'Check adults and child ages in every room', path: ['roomGuests'] });
+    }
+  }
   if (v.category === 'flights') {
+    if ((v.childAges?.length ?? 0) !== v.children || (v.infantAges?.length ?? 0) !== v.infants || v.adults + v.children + v.infants > 9) {
+      ctx.addIssue({ code: 'custom', message: 'Enter every child and infant age for up to nine travellers', path: ['childAges'] });
+    }
     if (v.tripType === 'multi') { if (!v.legs || v.legs.length < 2) ctx.addIssue({ code: 'custom', message: 'Multi-city needs at least 2 legs', path: ['legs'] }); }
     else {
       if (!v.origin || !v.destination || !/^[A-Za-z]{3}$/.test(v.destination)) ctx.addIssue({ code: 'custom', message: 'Origin and destination airport/city codes are required', path: ['origin'] });
