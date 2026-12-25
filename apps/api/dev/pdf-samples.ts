@@ -16,7 +16,7 @@ const invoice: InvoiceDoc = {
 };
 const flight: BookingForPdf = {
   ref: 'GLABCD1234', category: 'flights', status: 'confirmed', summary: 'LHR → JED', total: { amount_minor: 82440, currency: 'GBP' }, airline_ref: 'X7K2PQ', test_mode: false, created_at: Date.UTC(2027, 0, 5), invoice: { number: 'INV-2027-000012' },
-  offer: { id: '1', category: 'flights', provider_id: 'x', provider_name: 'x', price: 824.4, currency: 'GBP', airline: 'SV', airline_name: 'Saudia', flight_number: 'SV 118', origin: 'LHR', destination: 'JED', depart_at: '2027-01-13T21:35:00', arrive_at: '2027-01-14T06:50:00', duration: 375, stops: 0, return_depart_at: '2027-01-20T03:15:00', return_arrive_at: '2027-01-20T07:20:00', return_duration: 425, return_stops: 1, cabin: 'economy', baggage: '1 × 23 kg' },
+  offer: { id: '1', category: 'flights', provider_id: 'x', provider_name: 'x', price: 824.4, currency: 'GBP', airline: 'SV', airline_name: 'Saudia', flight_number: 'SV118', operated_by: 'Saudia, flyadeal', return_airline: 'BA', return_airline_name: 'British Airways', return_flight_number: 'BA132', origin: 'LHR', destination: 'JED', depart_at: '2027-01-13T21:35:00', arrive_at: '2027-01-14T06:50:00', duration: 375, stops: 0, return_depart_at: '2027-01-20T03:15:00', return_arrive_at: '2027-01-20T07:20:00', return_duration: 425, return_stops: 1, cabin: 'economy', baggage: '1 × 23 kg' },
   passengers: [{ name: 'MRS SARA EXAMPLE', type: 'adult', tickets: ['0652112345678'] }, { name: 'MR OMAR EXAMPLE', type: 'child', tickets: ['0652112345679'] }],
   conditions: ['Changes: allowed for a fee of 75.00 GBP before departure.', 'Refund: not refundable.'],
 };

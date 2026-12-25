@@ -193,7 +193,8 @@ export class Sheet {
     this.y += st.gap ?? 6;
   }
 
-  heading(text: string) { this.need(96); this.y += 8; this.para(text, { size: 12.5, bold: true, color: NAVY, gap: 5 }); }
+  /** `keep`: the height that has to fit on the same page, with what comes below the heading. */
+  heading(text: string, keep = 96) { this.need(keep); this.y += 8; this.para(text, { size: 12.5, bold: true, color: NAVY, gap: 5 }); }
 
   // ---------------- shapes ----------------
 

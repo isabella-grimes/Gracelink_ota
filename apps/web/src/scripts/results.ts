@@ -2,10 +2,9 @@
 import { sortOffers, type SortKey } from '@gracelink/core/merge';
 import type { NormalizedOffer, SearchResponse } from '@gracelink/core/schema';
 import { api, dateLabel, duration, esc, locale, money, searchStream, t, timeOf } from './common';
+import { passHtml } from './pass';
 import { buildQuery } from './search-query';
 import { cancelBadge, payAtHotel, tc } from './stay';
-
-const AIRLINE_LOGO = (code: string) => `https://pics.avs.io/56/56/${encodeURIComponent(code)}.png`;
 
 interface Filters { stops: Set<number>; airlines: Set<string>; times: Set<string>; maxDuration?: number; maxPrice?: number; stars: Set<number>; minRating: number }
 
@@ -51,7 +50,12 @@ function bookLink(o: NormalizedOffer) {
   return api(`/go/${encodeURIComponent(state.resp!.search_id)}/${encodeURIComponent(o.id)}`);
 }
 
-function sideHtml(o: NormalizedOffer) {
+const testFare = (o: NormalizedOffer) => (o.direct?.test_mode ? `<span class="badge warn">${esc(t('results.testFare'))}</span>` : '');
+/** What to know about booking this offer. */
+const bookNotes = (o: NormalizedOffer) => [o.direct && tc(o.category, 'results.directNote'), o.own_booking && tc(o.category, 'results.whatsappNote')].filter(Boolean) as string[];
+
+/** The price and the buttons; `head`: what stands above the price. */
+function sideHtml(o: NormalizedOffer, head = '') {
   const price = o.display_price ?? o.price;
   const cur = o.display_currency ?? o.currency;
   const nightly = o.category === 'hotels' && o.check_in && o.check_out ? Math.max(1, Math.round((Date.parse(o.check_out) - Date.parse(o.check_in)) / 86400000)) : 0;
@@ -65,39 +69,22 @@ function sideHtml(o: NormalizedOffer) {
     : `<a class="btn btn-gold" href="${bookLink(o)}" target="_blank" rel="nofollow sponsored noopener">${esc(t('results.book', { partner: o.provider_name }))}</a>`
       + (own?.kind === 'rule' ? wa(`${bookLink(o)}?via=whatsapp`, t('results.orWhatsapp'), 'btn-wa-ghost') : '');
   return `<div class="side">
+    ${head}
     <div class="amount">${o.price_basis ? `<small>${esc(t('results.from'))}</small> ` : ''}${esc(money(price, cur))}${o.price_basis === 'from_person' ? ` <small>${esc(t('results.perPerson'))}</small>` : ''}${nightly ? ` <small>${esc(t('results.total'))}</small>` : ''}</div>
     ${nightly ? `<div class="partner">${esc(money(price / nightly, cur))} ${esc(t('results.perNight'))}</div>` : ''}
     ${book}
-    ${o.direct ? `<div class="partner">${esc(tc(o.category, 'results.directNote'))}${o.direct.test_mode ? ` <span class="badge warn">${esc(t('results.testFare'))}</span>` : ''}</div>` : ''}
-    ${own ? `<div class="partner">${esc(tc(o.category, 'results.whatsappNote'))}</div>` : ''}
+    ${bookNotes(o).map((n, i) => `<div class="partner note">${esc(n)}${i || head ? '' : ' ' + testFare(o)}</div>`).join('')}
     ${o.alternatives?.length ? `<div class="partner">${esc(t('results.alsoOn', { n: o.alternatives.length }))}: ${o.alternatives.slice(0, 3).map((a) => `<a href="${api(`/go/${encodeURIComponent(state.resp!.search_id)}/${encodeURIComponent(a.offer_id)}`)}"${a.direct ? ' rel="nofollow"' : ' target="_blank" rel="nofollow sponsored noopener"'}>${esc(a.provider_name)} ${esc(money(a.price, cur))}</a>`).join(' · ')}</div>` : ''}
-  </div>`;
-}
-
-function itin(dep?: string, arr?: string, from?: string, to?: string, mins?: number, stops?: number) {
-  const st = stops == null ? '' : stops === 0 ? t('results.direct') : stops === 1 ? t('results.oneStop') : t('results.twoPlus');
-  return `<div class="itin">
-    <div><div class="t">${esc(timeOf(dep) || '—')}</div><div class="c">${esc(from || '')}${dep ? ' · ' + esc(dateLabel(dep, { day: 'numeric', month: 'short' })) : ''}</div></div>
-    <div class="mid">${esc(duration(mins))}<div class="line"></div>${esc(st)}</div>
-    <div style="text-align:end"><div class="t">${esc(timeOf(arr) || '')}</div><div class="c">${esc(to || '')}</div></div>
   </div>`;
 }
 
 const WA_ICON = '<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2Zm0 18.2a8.2 8.2 0 0 1-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2Zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.2-.4.2-.4.7-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.1 5.1 0 0 0 1.1 2.7 11.7 11.7 0 0 0 4.5 4c1.7.7 2.3.8 3.2.6.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.2-1.2-.1-.1-.3-.2-.5-.3Z"/></svg>';
 
 function flightCard(o: NormalizedOffer) {
-  const logo = o.airline ? `<img src="${AIRLINE_LOGO(o.airline)}" width="28" height="28" alt="" loading="lazy" decoding="async" onerror="this.remove()">` : '';
-  const own = o.own_booking?.kind === 'own_fare';
-  return `<article class="offer${own ? ' offer-own' : ''}">
-    <div>
-      ${own ? `<span class="badge own">${esc(t('results.ownBadge'))}</span>` : ''}
-      <div class="airline">${logo}<span>${esc(o.airline_name || o.airline || '')}</span>${o.flight_number ? `<span class="c" style="color:var(--muted);font-weight:500">${esc(o.flight_number)}</span>` : ''}</div>
-      ${itin(o.depart_at, o.arrive_at, o.origin, o.destination, o.duration, o.stops)}
-      ${o.return_depart_at ? itin(o.return_depart_at, o.return_arrive_at, o.destination, o.origin, o.return_duration, o.return_stops) : ''}
-      ${o.baggage || o.own_booking?.note ? `<p class="own-info">${o.baggage ? `<span>${esc(t('results.baggage'))}: <bdi>${esc(o.baggage)}</bdi></span>` : ''}${o.own_booking?.note ? `<span>${esc(o.own_booking.note)}</span>` : ''}</p>` : ''}
-    </div>
-    ${sideHtml(o)}
-  </article>`;
+  const q = state.resp!.query, travellers = (q.adults || 0) + (q.children || 0) + (q.infants || 0);
+  const head = (o.own_booking?.kind === 'own_fare' ? `<span class="badge own">${esc(t('results.ownBadge'))}</span>` : '')
+    + `<small class="total">${esc(travellers > 1 ? t('results.totalFor', { n: travellers }) : t('results.totalPrice'))} ${testFare(o)}</small>`;
+  return passHtml(o, state.resp!, sideHtml(o, head), bookNotes(o));
 }
 
 function hotelCard(o: NormalizedOffer) {
@@ -150,11 +137,12 @@ function renderFilters(all: NormalizedOffer[]) {
   let html = '';
   if (cat === 'flights') {
     const airlines = [...new Set(all.map((o) => o.airline).filter(Boolean))] as string[];
+    const airlineName = (a: string) => all.find((o) => o.airline === a && o.airline_name)?.airline_name ?? state.resp!.airlines?.[a]?.name ?? a;
     const durs = all.map((o) => o.duration).filter((d): d is number => !!d);
     const maxD = durs.length ? Math.max(...durs) : 0;
     html += `<h3>${esc(t('results.stops'))}</h3>${[[0, 'results.direct'], [1, 'results.oneStop'], [2, 'results.twoPlus']].map(([v, k]) => `<label><input type="checkbox" data-f="stops" value="${v}" ${state.filters.stops.has(v as number) ? 'checked' : ''}> ${esc(t(k as string))}</label>`).join('')}`;
     html += `<h3>${esc(t('results.departTime'))}</h3>${['morning', 'afternoon', 'evening', 'night'].map((b) => `<label><input type="checkbox" data-f="times" value="${b}" ${state.filters.times.has(b) ? 'checked' : ''}> ${esc(t('time.' + b))}</label>`).join('')}`;
-    if (airlines.length) html += `<h3>${esc(t('results.airlines'))}</h3>${airlines.map((a) => `<label><input type="checkbox" data-f="airlines" value="${esc(a)}" ${state.filters.airlines.has(a) ? 'checked' : ''}> ${esc(a)}</label>`).join('')}`;
+    if (airlines.length) html += `<h3>${esc(t('results.airlines'))}</h3>${airlines.map((a) => `<label><input type="checkbox" data-f="airlines" value="${esc(a)}" ${state.filters.airlines.has(a) ? 'checked' : ''}> ${esc(airlineName(a))}</label>`).join('')}`;
     if (maxD) html += `<h3>${esc(t('results.maxDuration'))}: <output data-out="dur">${esc(duration(state.filters.maxDuration ?? maxD))}</output></h3><input type="range" data-f="maxDuration" min="60" max="${maxD}" step="15" value="${state.filters.maxDuration ?? maxD}">`;
   }
   if (cat === 'hotels') {
@@ -187,7 +175,8 @@ function renderFilters(all: NormalizedOffer[]) {
   });
 }
 
-function renderList() {
+/** `arriving`: new results have come, so the cards glide; after a click they stand in their new order at once. */
+function renderList(arriving = false) {
   for (const b of document.querySelectorAll<HTMLButtonElement>('[data-sort]')) b.setAttribute('aria-pressed', String(b.dataset.sort === state.sort));
   if (!state.resp) return; // still waiting for the first results
   const all = offersForView();
@@ -209,54 +198,85 @@ function renderList() {
   const noPartner = !state.resp!.providers.length;
   $('.results-layout').classList.toggle('no-partner', noPartner);
   if (noPartner) { box.innerHTML = askTeam(); return; }
-  if (!all.length) { box.innerHTML = state.searching ? SKELETON : askTeam('results.empty'); return; } // nothing found, so no filter to loosen
+  if (!all.length) { box.innerHTML = state.searching ? skeleton(state.resp!.query.category === 'flights') : askTeam('results.empty'); return; } // nothing found, so no filter to loosen
   if (!list.length) { box.innerHTML = `<p class="notice">${esc(t('results.none'))}</p>`; return; }
-  drawCards(box, list.slice(0, 150));
+  listed = list.slice(0, 150);
+  drawCards(box, arriving ? 'arriving' : 'chosen');
 }
 
-const SKELETON = '<div class="skeleton"></div>'.repeat(3);
+const skeleton = (flights: boolean) => `<div class="skeleton${flights ? ' pass-skeleton' : ''}"></div>`.repeat(3);
 const drawn = new WeakMap<Element, string>();
+
+/** What the list shows, and how much of it is drawn: all of it at once would keep a phone busy. */
+const PORTION = 12;
+let listed: NormalizedOffer[] = [], drawnTo = PORTION;
+
+/** The end of a list with more to draw. Scrolling presses it long before it can be seen. */
+let end: HTMLButtonElement | undefined, near: IntersectionObserver;
+function endOfList(box: HTMLElement) {
+  if (end) return end;
+  const grow = () => {
+    if (!end!.isConnected) return; // the list has just made room for a message or another search
+    drawnTo += PORTION;
+    drawCards(box, 'scrolled');
+  };
+  near = new IntersectionObserver((e) => { if (e[e.length - 1].isIntersecting) grow(); }, { rootMargin: '0px 0px 150% 0px' });
+  end = document.createElement('button');
+  end.type = 'button';
+  end.className = 'btn btn-ghost list-end';
+  end.textContent = t('results.showMore');
+  end.addEventListener('click', () => { const last = end!.previousElementSibling; grow(); last?.nextElementSibling?.querySelector('a')?.focus(); });
+  return end;
+}
 
 /**
  * Draws the list. Cards that are already there stay the same elements, with the photos they have loaded and the
  * keyboard focus. When the top of the list is out of sight, what the visitor is looking at stays where it is;
  * otherwise cards that make room for better offers glide to their new place.
  */
-function drawCards(box: HTMLElement, list: NormalizedOffer[]) {
-  const have = new Map<string, HTMLElement>();
-  for (const el of box.querySelectorAll<HTMLElement>(':scope > [data-id]')) { have.set(el.dataset.id!, el); el.classList.remove('is-new'); }
-  const update = have.size > 0;
-  const cards = list.map((o) => {
+function drawCards(box: HTMLElement, why: 'arriving' | 'chosen' | 'scrolled') {
+  const have = new Map<string, HTMLElement>(), seen: { el: HTMLElement; top: number }[] = []; // seen: the cards on screen, from the top
+  const header = document.querySelector('.site-header')?.getBoundingClientRect().bottom ?? 0, atTop = box.getBoundingClientRect().top >= header;
+  let below = false;
+  for (const el of box.querySelectorAll<HTMLElement>(':scope > [data-id]')) {
+    have.set(el.dataset.id!, el);
+    if (below) continue;
+    const { top, bottom } = el.getBoundingClientRect();
+    if (top > innerHeight) below = true; else if (bottom > header) seen.push({ el, top });
+  }
+  const focus = box.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
+  const card = focus?.closest<HTMLElement>('[data-id]'), nth = card ? [...card.querySelectorAll('a')].indexOf(focus as HTMLAnchorElement) : -1;
+
+  // enough for the screen, and always as far as the card with the focus and the ones that have to stay where they are
+  if (why === 'chosen' && atTop) drawnTo = PORTION + seen.length;
+  const stay = new Set([card, ...(atTop ? [] : seen.map(({ el }) => el))].map((el) => el?.dataset.id));
+  listed.forEach((o, i) => { if (stay.has(o.id)) drawnTo = Math.max(drawnTo, i + 1 + PORTION); });
+
+  const cards = listed.slice(0, drawnTo).map((o) => {
     const html = o.category === 'flights' ? flightCard(o) : o.category === 'hotels' ? hotelCard(o) : genericCard(o);
     const old = have.get(o.id);
+    old?.classList.remove('is-new');
     if (old && drawn.get(old) === html) return old;
     const box = document.createElement('template');
     box.innerHTML = html;
     const el = box.content.firstElementChild as HTMLElement;
     el.dataset.id = o.id;
-    if (update && !old) el.classList.add('is-new');
+    if (why === 'arriving' && have.size && !old) el.classList.add('is-new');
     drawn.set(el, html);
     return el;
   });
 
-  const keep = new Set<Element>(cards), header = document.querySelector('.site-header')?.getBoundingClientRect().bottom ?? 0;
-  const seen: { el: HTMLElement; top: number }[] = []; // the cards on screen that stay, from the top
-  for (const el of have.values()) {
-    const { top, bottom } = el.getBoundingClientRect();
-    if (top > innerHeight) break;
-    if (bottom > header && keep.has(el)) seen.push({ el, top });
-  }
-  const inView = box.getBoundingClientRect().top < header ? seen[0] : undefined;
-  const focus = box.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
-  const card = focus?.closest<HTMLElement>('[data-id]'), nth = card ? [...card.querySelectorAll('a')].indexOf(focus as HTMLAnchorElement) : -1;
-
+  const all: HTMLElement[] = cards.length < listed.length ? [...cards, endOfList(box)] : cards, keep = new Set<Element>(all);
   for (const el of [...box.children]) if (!keep.has(el)) el.remove();
   let at = box.firstElementChild;
-  for (const el of cards) if (el === at) at = at.nextElementSibling; else box.insertBefore(el, at);
+  for (const el of all) if (el === at) at = at.nextElementSibling; else box.insertBefore(el, at);
+  if (end) { near.unobserve(end); if (keep.has(end)) near.observe(end); } // looks again whether it is near
+  if (why === 'scrolled') return; // nothing above has changed
 
-  if (inView) scrollBy({ top: inView.el.getBoundingClientRect().top - inView.top, behavior: 'instant' });
-  if (state.searching && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    for (const [el, by] of seen.map(({ el, top }) => [el, top - el.getBoundingClientRect().top] as const)) {
+  const kept = seen.filter(({ el }) => keep.has(el));
+  if (!atTop && kept[0]) scrollBy({ top: kept[0].el.getBoundingClientRect().top - kept[0].top, behavior: 'instant' });
+  if (why === 'arriving' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    for (const [el, by] of kept.map(({ el, top }) => [el, top - el.getBoundingClientRect().top] as const)) {
       if (Math.abs(by) > 1) el.animate([{ transform: `translateY(${by}px)` }, { transform: 'none' }], { duration: 400, easing: 'ease-out' });
     }
   }
@@ -340,7 +360,7 @@ export async function initResults() {
   document.body.style.overflowAnchor = 'none'; // drawCards keeps the list in place itself, also in browsers that do not
   let current: AbortController | undefined, newest: SearchResponse;
   const status = $('[data-status]');
-  const updates = whenAtRest(() => { state.resp = newest; renderProviders(); renderLegTabs(); renderFilters(offersForView()); renderList(); });
+  const updates = whenAtRest(() => { state.resp = newest; renderProviders(); renderLegTabs(); renderFilters(offersForView()); renderList(true); });
   const busy = (on: boolean, text = '') => { state.searching = on; $('.results-layout').classList.toggle('is-searching', on); status.textContent = text; };
   const run = async () => {
     current?.abort(); // e.g. the currency was changed while searching
@@ -357,8 +377,9 @@ export async function initResults() {
     };
     state.leg = 0;
     state.resp = undefined;
+    drawnTo = PORTION;
     filtersHtml = '';
-    $('[data-list]').innerHTML = SKELETON;
+    $('[data-list]').innerHTML = skeleton(query.category === 'flights');
     busy(true, t('results.searching'));
     try {
       const ask = () => searchStream<SearchResponse>(query, show, mine.signal);

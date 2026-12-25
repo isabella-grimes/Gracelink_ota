@@ -48,6 +48,7 @@ Almost all of the waiting is for the partner: a full LiteAPI flight search took 
 - **It shows results as they come in.** Partners are asked at the same time, and each one's results appear as soon as they are there. LiteAPI sends its flights and hotels in parts, and each part is shown when it arrives. A line above the list says that more results are coming. New results wait while the visitor is scrolling, pointing or filtering, and what they are looking at stays in its place.
 - **Equal searches are shared.** Visitors who search for the same thing at the same time share one search (own server), and finished results are kept for 10 minutes (**Settings → Search cache**). Results that broke off half-way are shown, but not kept.
 - **It loads the scripts of a page in one go** (`apps/web/preload-scripts.mjs`), which saves a phone several trips to the server.
+- **It draws only what is looked at.** The first 12 results are drawn at once, the others while the visitor scrolls, long before they can be seen. That keeps sorting and filtering quick on phones.
 
 **Where to see it:** in the admin panel under **Logs**, the LiteAPI requests say how live results went:
 
@@ -61,6 +62,17 @@ Almost all of the waiting is for the partner: a full LiteAPI flight search took 
 LiteAPI sends the names and photos of hotels only at the end of a live answer. So that hotels can be shown earlier, their names are asked for separately (`hotel_names`, free of charge) and kept for a week, or until the server is started again.
 
 If searches are still slow, look at the time of the first results in the log and ask LiteAPI support about it. For hotels you can also shorten **LiteAPI search time** on the LiteAPI hotels page: LiteAPI then answers sooner, with the rates it has by then.
+
+### Boarding passes in the flight results
+
+Every flight result is drawn as a boarding pass in the look of its airline: the logo, the airline's two colours, the flights, and a stub with the price and the buttons. When another airline flies the way back, that flight gets a strip of its own. The checkout and the booking page show the trip with the same strip.
+
+- **Colours, logos and names** are in `packages/core/src/airlines.ts`, one line for each of about 790 airlines, for example `EK d71921 c5a253 = Emirates`: code, main colour, second colour, logo, name. The top of the file explains each part. To change an airline or add one, edit its line, run `npm test` (it checks that the text on every strip is easy to read) and deploy. An airline that is not listed gets GraceLink's colours and its name.
+- **Logos** come from `pics.avs.io`, Aviasales' logo service. A few airlines are printed by name instead, because the service still has the picture of the airline that used their code before. To show any airline by name, put `x` in its line.
+- **City names** below the airport codes are in `packages/core/src/cities.ts`, in English and Arabic.
+- **It shows only what is known.** Nothing is booked yet, so there is no passenger, gate or seat on it, and the bars are only drawn: they cannot be scanned. What a partner does not send is left out.
+- **"Operated by"** appears below a flight that another airline flies than the one on the ticket. Duffel and LiteAPI send this. The checkout, the booking page and the PDF confirmation say it too.
+- **An API you connect yourself** can fill all of it: under **Test & map** there are fields for the airports of the stops, for who operates a flight, and for the airline and flight number of the way back.
 
 ## Local development
 

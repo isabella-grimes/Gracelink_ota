@@ -3,6 +3,7 @@ import Base from '../layouts/Base.astro';
 import SearchForm from './SearchForm.astro';
 import { makeT, type Locale } from '../lib/i18n';
 import { getContent } from '../lib/build-data';
+import '../styles/pass.css';
 
 interface Props { locale: Locale }
 const { locale } = Astro.props;

@@ -26,13 +26,13 @@ Every connector, built-in or admin-created, returns offers in this shape (`packa
 |---|---|
 | Common (all categories) | `price` (required, total), `currency`, `deeplink` (partner link or path; the affiliate URL is only built at click time), `provider_offer_id`, `title`, `subtitle`, `image`, `rating` (0–10), `reviews` |
 | Set by the engine | `id`, `category`, `provider_id`, `provider_name`, `display_price` / `display_currency` (converted to the traveller's currency), `alternatives` (other partners selling the same item) |
-| Flights | `airline`, `airline_name`, `flight_number`, `origin`, `destination`, `depart_at`, `arrive_at`, `duration` (min), `stops`, `return_depart_at`, `return_arrive_at`, `return_duration`, `return_stops`, `cabin` |
+| Flights | `airline`, `airline_name`, `flight_number`, `origin`, `destination`, `depart_at`, `arrive_at`, `duration` (min), `stops`, `stop_airports` (codes), `operated_by` (only when another airline flies than the one on the ticket), `return_depart_at`, `return_arrive_at`, `return_duration`, `return_stops`, `return_stop_airports`, `return_operated_by`, `return_flight_number`, `return_airline` and `return_airline_name` (only when another airline flies back), `cabin` |
 | Hotels | `hotel_name`, `stars` (0–5), `address`, `city`, `lat`, `lng`, `check_in`, `check_out`, `price_per_night` |
 | Own bookings | `own_booking` (`own_fare` for fares the GraceLink team enters, `rule` for partner flights the team can also ticket, plus an optional note), `baggage` |
 | Direct selling | `direct` (what the customer sees for a fare GraceLink sells itself: selling price, fare conditions, baggage, whether passports are needed). The supplier's own price and offer ID are kept server-side only and are never sent to the browser. |
 | Cars, tours, insurance, eSIM, transfers, other | `location`, `duration_text`, `duration_max`, `price_basis` (`from` or `from_person` when the partner only gives a starting price), plus `address`/`city`/`lat`/`lng`/`duration` where relevant |
 
-A search request is normalized too (`SearchQuery`: category, trip type, origin, destination, dates, legs for multi-city, travellers, rooms, cabin, location, currency, locale, country). A response carries the offers, the per-partner status (ok, error, timeout, skipped, rate-limited, cached, with timings, and "searching" while results are still coming in) and, for multi-city, offers grouped by leg.
+A search request is normalized too (`SearchQuery`: category, trip type, origin, destination, dates, legs for multi-city, travellers, rooms, cabin, location, currency, locale, country). A response carries the offers, the per-partner status (ok, error, timeout, skipped, rate-limited, cached, with timings, and "searching" while results are still coming in) and, for multi-city, offers grouped by leg. For flights it also carries the colours of the airlines and the cities of the airports in it, for the boarding passes.
 
 Shared adapter interface (`packages/core/src/adapter.ts`), used by the generic connector, Duffel, LiteAPI, Viator and GraceLink's own fares alike: `search(query)` (it can hand on what it has found so far while the partner is still sending), `normalize(raw)`, `buildDeepLink(offer, click)`, `healthCheck()`, plus `allowedRedirectHosts()`. Booking suppliers add a second interface (`packages/core/src/booking/supplier.ts`): `getOffer`, `createOrder`, `getOrder`, `quoteCancel`, `confirmCancel`.
 
@@ -100,7 +100,8 @@ What was tested: a real price-calendar widget in the protected frame looks the s
 | Booking email sender | `EMAIL_FROM`, Cloudflare Email Service | Onboard gracelinktravel.com (`wrangler email sending enable`) |
 | Exchange rates GBP, EUR, AED (SAR/USD 3.75 is the real peg) | Admin → Settings | Update or connect a rates feed. Customers are always charged in the fare's own currency; these rates only convert displayed prices |
 | Partner widgets and banners | Admin → Content → Official partners | Paste the codes from your Travelpayouts account; the section is hidden until then |
-| Airline logos from `pics.avs.io` | results page | Commonly used Aviasales logo CDN; not formally documented |
+| Airline logos from `pics.avs.io` | results and checkout pages | Commonly used Aviasales logo CDN; not formally documented |
+| Airline colours on the boarding passes | `packages/core/src/airlines.ts` | Set by eye for the well-known airlines, taken from the logo for the others; not official brand values. Logos and names belong to the airlines: if one objects, `x` in its line shows its name only |
 | `example-hotels.com` connector | `examples/connectors/` | Illustrative only; not a real partner |
 | WhatsApp number for GraceLink fares | Admin → GraceLink fares | Defaults to the contact WhatsApp number; set the number your booking team uses |
 | LiteAPI API key, white-label domain, margin | Admin → Partner APIs → LiteAPI | Enter key and domain; margin is set in LiteAPI's dashboard |

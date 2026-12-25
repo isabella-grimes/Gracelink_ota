@@ -321,6 +321,8 @@ describe('direct selling: customer journey', () => {
     expect(c.headers.get('content-disposition')).toBe(`attachment; filename="GraceLink-booking-${booking.ref}.pdf"`);
     const conf = (await pdfText(await c.arrayBuffer())).text;
     for (const t of ['Booking confirmation', booking.ref, 'MR Adam Khan', '£247.00']) expect(conf).toContain(t);
+    // each flight with its number and who really flies: the first part of the way out is flown by another airline
+    for (const t of [/Duffel Airways\s+ZZ0210/, /Duffel Airways\s+ZZ0211/, /Operated by AJet, Duffel Airways/]) expect(conf).toMatch(t);
     expect(conf).not.toMatch(/4567|225\.00/); // no passport, not what the ticket cost us
     const ar = await paper('/api/booking/pdf?lang=ar', { ref: booking.ref, token: booking.token });
     expect((await pdfText(await ar.arrayBuffer())).text).toMatch(/[\u0600-\u06ff\ufb50-\ufeff]/);

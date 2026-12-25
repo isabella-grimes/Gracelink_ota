@@ -77,7 +77,7 @@ function makeOffer(req: any, i: number, currency: string, requestId: string): an
       duration: `PT${Math.floor(a.dur / 60)}H${a.dur % 60}M`, origin: { iata_code: s.origin }, destination: { iata_code: s.destination },
       segments: segs.map((g) => ({
         departing_at: g.dep, arriving_at: g.arr, origin: { iata_code: g.from }, destination: { iata_code: g.to },
-        marketing_carrier: { iata_code: a.code, name: a.name }, marketing_carrier_flight_number: g.no, stops: [],
+        marketing_carrier: { iata_code: a.code, name: a.name }, marketing_carrier_flight_number: g.no, operating_carrier: g.to === 'IST' ? { iata_code: 'VF', name: 'AJet' } : { iata_code: a.code, name: a.name }, stops: [],
         passengers: pax.filter((p) => p.type !== 'infant_without_seat').map((p) => ({ passenger_id: p.id, cabin_class: req.cabin_class || 'economy', baggages: [{ type: 'checked', quantity: i === 1 ? 0 : 1 }, { type: 'carry_on', quantity: 1 }] })),
       })),
     };

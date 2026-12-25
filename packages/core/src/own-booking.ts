@@ -149,7 +149,8 @@ export function ownFareOffers(fares: OwnFare[], q: SearchQuery): NormalizedOffer
       provider_offer_id: f.id,
       airline: f.airline,
       airline_name: f.airline_name || undefined,
-      flight_number: [f.flight_number, round ? f.return_flight_number : ''].filter(Boolean).map((n) => flightNo(f.airline, n)).join(' / ') || undefined,
+      flight_number: f.flight_number ? flightNo(f.airline, f.flight_number) : undefined,
+      return_flight_number: round && f.return_flight_number ? flightNo(f.airline, f.return_flight_number) : undefined,
       origin: f.origin,
       destination: f.destination,
       depart_at,
@@ -237,6 +238,8 @@ function fmtWhen(isoLocal: string | undefined, locale: 'en' | 'ar'): string {
 /** Short reference the traveller quotes and the team looks up in the admin panel. */
 export const leadReference = (subId: string) => subId.toUpperCase();
 
+const flightNumbers = (o: NormalizedOffer) => [o.flight_number, o.return_flight_number].filter(Boolean).join(' / ') || undefined;
+
 /** The pre-filled WhatsApp message. The traveller reviews it and presses send. */
 export function whatsappMessage(o: NormalizedOffer, q: SearchQuery, reference: string): string {
   const loc = q.locale === 'ar' ? 'ar' : 'en';
@@ -257,7 +260,7 @@ export function whatsappMessage(o: NormalizedOffer, q: SearchQuery, reference: s
     ].filter(Boolean).join('\n');
   }
   const route = `${o.origin || q.origin || ''} → ${o.destination || q.destination || ''}`;
-  const flight = [o.airline_name || o.airline, o.flight_number].filter(Boolean).join(' ');
+  const flight = [o.airline_name || o.airline, flightNumbers(o)].filter(Boolean).join(' ');
   const pax = [q.adults ? `${q.adults} ${t.adults}` : '', q.children ? `${q.children} ${t.children}` : '', q.infants ? `${q.infants} ${t.infants}` : ''].filter(Boolean).join(', ');
   const stops = o.stops == null ? '' : o.stops === 0 ? t.direct : t.stops(o.stops);
   const lines = [
@@ -283,7 +286,7 @@ export function leadDetails(o: NormalizedOffer, q: SearchQuery) {
     // what the team pays the supplier; a price the supplier sells at itself has GraceLink's commission inside, so it is no cost
     ...(s && !s.hosted ? { cost: Number(fromMinor(s.supplier_amount_minor, s.supplier_currency)), cost_currency: s.supplier_currency } : {}),
     ...(o.category === 'hotels' ? { hotel_name: o.hotel_name || o.title, city: o.city || q.destination || q.location, room: [o.room_name, o.board].filter(Boolean).join(' · ') || undefined, rooms: o.rooms || q.rooms, check_in: o.check_in || q.departDate, check_out: o.check_out || q.returnDate, free_cancel_until: o.own_booking?.free_cancel_until } : {}),
-    provider: o.provider_name, airline: o.airline, airline_name: o.airline_name, flight_number: o.flight_number,
+    provider: o.provider_name, airline: o.airline, airline_name: o.airline_name, flight_number: flightNumbers(o),
     origin: o.origin || q.origin, destination: o.destination || q.destination, depart_at: o.depart_at || q.departDate, return_at: o.return_depart_at || q.returnDate,
     stops: o.stops, cabin: o.cabin || q.cabin, baggage: o.baggage, adults: q.adults, children: q.children, infants: q.infants,
     price: o.display_price ?? o.price, currency: o.display_currency ?? o.currency, fare_id: o.own_booking?.kind === 'own_fare' ? o.provider_offer_id : undefined,

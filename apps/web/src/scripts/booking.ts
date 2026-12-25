@@ -1,10 +1,11 @@
 /** The customer's booking page: status (updates while the ticket is issued), tickets, and the confirmation and invoice as PDF. */
+import type { SearchResponse } from '@gracelink/core/schema';
 import { api, esc, t } from './common';
 import { completeBooking, moneyExact, tripHtml } from './checkout';
 import { tc } from './stay';
 
 interface PublicBooking {
-  ref: string; category?: string; status: string; summary: string; offer: any; total: { amount_minor: number; currency: string }; airline_ref: string | null;
+  ref: string; category?: string; status: string; summary: string; offer: any; airlines?: SearchResponse['airlines']; total: { amount_minor: number; currency: string }; airline_ref: string | null;
   passengers: { name: string; type: string; tickets: string[] }[]; conditions: string[]; test_mode: boolean; created_at: number; invoice: { number: string } | null; has_pdf?: boolean;
   /** the card payment was taken by the booking partner */
   paid_to_supplier?: boolean;
@@ -56,7 +57,7 @@ export function initBooking() {
       ${tour && b.status === 'failed' && b.reason ? `<p class="notice warn" dir="auto">${esc(b.reason)}</p>` : ''}
       ${b.voucher ? ('url' in b.voucher ? (/^https:\/\//.test(b.voucher.url) ? `<p><a class="btn btn-gold" href="${esc(b.voucher.url)}" target="_blank" rel="noopener noreferrer">${esc(t('bk.voucher'))}</a></p>` : '') : `<p class="notice">${esc(t('bk.voucherEmail'))}</p>`) : ''}
       ${b.airline_ref ? `<div class="bk-kv"><span>${esc(tc(c, 'bk.airlineRef'))}</span><strong dir="ltr">${esc(b.airline_ref)}</strong></div>` : ''}
-      <div class="co-card bk-trip">${tripHtml(b.offer)}</div>
+      <div class="co-card bk-trip">${tripHtml(b.offer, b.airlines)}</div>
       ${b.pickup ? `<div class="bk-kv"><span>${esc(t('bk.pickup'))}</span><strong dir="auto">${esc(b.pickup)}</strong></div>` : ''}
       ${b.passengers.length ? `<div class="bk-pax"><h2>${esc(tc(c, 'co.passengers'))}</h2><ul>${b.passengers.map((p) => `<li><strong dir="ltr">${esc(p.name)}</strong> ${tour ? '' : `<span class="muted">${esc(t(`co.type.${p.type}`))}</span>`}${p.tickets.length ? `<div class="muted">${esc(t('bk.tickets'))}: <span dir="ltr">${p.tickets.map(esc).join(', ')}</span></div>` : ''}</li>`).join('')}</ul></div>` : ''}
       <div class="bk-kv"><span>${esc(t(pending && tour ? 'co.total' : 'bk.total'))}</span><strong>${esc(moneyExact(b.total.amount_minor, b.total.currency))}</strong></div>

@@ -123,7 +123,8 @@ export function createLiteApiMock(key = 'sand_mock') {
       const t = (min: number) => new Date(start + min * 60_000).toISOString().slice(0, 19);
       const fly = (from: string, to: string, dep: number, arr: number, no: number) => ({
         segmentKey: token(8), stopCount: f.stops, originCode: from, destinationCode: to, departureTime: t(dep), arrivalTime: t(arr), direction: l.direction,
-        duration: { minutes: arr - dep }, flight: { marketingNumber: String(no) }, carrier: { marketingCode: f.code, marketingName: f.name, operatingCode: f.code },
+        duration: { minutes: arr - dep }, flight: { marketingNumber: String(no) },
+        carrier: { marketingCode: f.code, marketingName: f.name, ...(f.code === 'MS' && from === f.via ? { operatingCode: 'SM', operatingName: 'Air Cairo' } : { operatingCode: f.code }) },
       });
       if (!f.via) return [fly(l.origin, l.destination, 0, f.dur, f.no + li)];
       const change = 240 + f.wait!;

@@ -326,9 +326,9 @@ export function BookingDetail({ id, user }: { id: string; user: User }) {
                 {b.voucher && <tr><th>Ticket</th><td>{b.voucher.restricted ? 'Sent only to the customer\'s email address by Viator. Do not share its link.' : /^https:\/\//.test(b.voucher.url) ? <a href={b.voucher.url} target="_blank" rel="noopener noreferrer">Open ticket ({b.voucher.format})</a> : '—'}</td></tr>}
                 {b.status === 'booking' && b.next_check_at && <tr><th>Next check</th><td>{fmtDate(b.next_check_at)} <span class="muted small">The operator may take up to 72 hours to confirm.</span></td></tr>}
               </> : <>
-              <tr><th>Airline</th><td>{o.airline_name || o.airline} {o.flight_number}</td></tr>
+              <tr><th>Airline</th><td>{o.airline_name || o.airline} {o.flight_number}{o.operated_by ? ` · operated by ${o.operated_by}` : ''}</td></tr>
               <tr><th>Outbound</th><td>{o.origin} → {o.destination} · {o.depart_at?.replace('T', ' ')}{o.stops != null ? ` · ${o.stops === 0 ? 'direct' : o.stops + ' stop(s)'}` : ''}</td></tr>
-              {o.return_depart_at && <tr><th>Return</th><td>{o.destination} → {o.origin} · {o.return_depart_at.replace('T', ' ')}</td></tr>}
+              {o.return_depart_at && <tr><th>Return</th><td>{o.destination} → {o.origin} · {o.return_depart_at.replace('T', ' ')}{[o.return_airline && (o.return_airline_name || o.return_airline), o.return_flight_number].filter(Boolean).map((x) => ` · ${x}`)}{o.return_operated_by ? ` · operated by ${o.return_operated_by}` : ''}</td></tr>}
               {o.baggage && <tr><th>Baggage</th><td>{o.baggage}</td></tr>}
               </>}
               <tr><th>{tour ? 'Viator booking' : hotel ? 'Hotel confirmation' : 'Airline reference'}</th><td class="mono">{b.supplier_ref || '—'}</td></tr>

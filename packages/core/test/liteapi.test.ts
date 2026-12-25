@@ -78,6 +78,26 @@ describe('LiteAPI flights', () => {
     expect(offers[0]).toMatchObject({ price: 420.5, origin: 'LHR', destination: 'JED', stops: 2, duration: 610, cabin: 'premium', direct: { refundable: true, test_mode: false, passenger_types: ['adult', 'child'] }, _supplier: { supplier_amount_minor: 42050 } });
   });
 
+  it('says which airline flies back, the flight numbers and where it stops', async () => {
+    const back = { originCode: 'JED', destinationCode: 'DOH', direction: 'INBOUND', departureTime: '2027-03-08T08:00:00', arrivalTime: '2027-03-08T10:00:00', flight: { marketingNumber: '1183' }, carrier: { marketingCode: 'QR', marketingName: 'Qatar Airways' } };
+    const read = async (...segments: object[]) => {
+      const { ctx } = fake({ '/flights/rates': { body: { data: [{ journeys: [{ segments, offers: [{ offerId: 'abc=', pricing: { display: { total: 420.5, currency: 'GBP' } }, segmentFares: [{ cabin: 'Economy' }] }] }] }] } } });
+      const a = flights(), query = q({ tripType: 'round', origin: 'LHR', destination: 'JED', departDate: '2027-03-01', returnDate: '2027-03-08' });
+      return a.normalize(await a.search(query, ctx), query).offers[0];
+    };
+    const out = [seg({}), seg({ originCode: 'IST', destinationCode: 'JED', departureTime: '2027-03-01T16:00:00', arrivalTime: '2027-03-01T19:10:00' })];
+    expect(await read(...out, seg(back), seg({ ...back, originCode: 'DOH', destinationCode: 'LHR', departureTime: '2027-03-08T12:00:00', arrivalTime: '2027-03-08T17:00:00' })))
+      .toMatchObject({ airline: 'TK', flight_number: 'TK1980', stop_airports: 'IST', return_airline: 'QR', return_airline_name: 'Qatar Airways', return_flight_number: 'QR1183', return_stop_airports: 'DOH' });
+    const same = await read(...out, seg({ ...back, destinationCode: 'LHR', carrier: { marketingCode: 'TK', marketingName: 'Turkish Airlines' } }));
+    expect(same).toMatchObject({ return_flight_number: 'TK1183', return_stops: 0 });
+    expect(same.return_airline ?? same.return_stop_airports ?? same.operated_by ?? same.return_operated_by).toBeUndefined();
+    // sold by one airline, flown by another
+    const tk = { marketingCode: 'TK', marketingName: 'Turkish Airlines' };
+    expect(await read(seg({ destinationCode: 'JED', carrier: { ...tk, operatingCode: 'VF', operatingName: 'AJet' } }), seg({ ...back, destinationCode: 'LHR', carrier: { ...back.carrier, operatingCode: 'QR', operatingName: 'Qatar' } })))
+      .toMatchObject({ airline: 'TK', operated_by: 'AJet', return_airline: 'QR', return_operated_by: undefined });
+    expect(await read(seg({ destinationCode: 'JED', carrier: { ...tk, operatingName: 'Eastern Airways' } }))).toMatchObject({ operated_by: 'Eastern Airways' });
+  });
+
   it('says a fare is gone for the documented codes, but reports outages as errors', async () => {
     for (const r of [{ status: 404, body: { error: { code: 42004, message: 'x' } } }, { status: 502, body: { error: { code: 52019, message: 'x' } } }]) {
       await expect(flights().getOffer('abc', fake({ '/flights/verify': r }).ctx)).rejects.toMatchObject({ code: 'offer_no_longer_available' });

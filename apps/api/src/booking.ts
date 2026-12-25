@@ -21,9 +21,9 @@
  * hands over a payment token that is passed on once, in memory: a tour booking without it is never sent.
  */
 import {
-  assertBalanced, canMove, commissionEntry, checkInvoice, checkPassengers, costEntry, exponent, feeEntry, fromMinor, isBookingSupplier, isGuest, isPrepaidSupplier, ContactInputSchema, TravellerInputSchema,
+  airlineLooks, assertBalanced, canMove, commissionEntry, checkInvoice, checkPassengers, costEntry, exponent, feeEntry, fromMinor, isBookingSupplier, isGuest, isPrepaidSupplier, ContactInputSchema, TravellerInputSchema,
   priceOffer, publicOffer, refundEntry, saleEntry, SupplierRefusedError, supplierRefundEntry, UnknownOutcomeError, sha256Hex,
-  type AdapterContext, type BookableAdapter, type BookingStatus, type CancelQuote, type HostedPayment, type InvoiceDoc, type InvoiceLine, type JournalEntry, type NormalizedOffer,
+  type AdapterContext, type AirlineLook, type BookableAdapter, type BookingStatus, type CancelQuote, type HostedPayment, type InvoiceDoc, type InvoiceLine, type JournalEntry, type NormalizedOffer,
   type SellSetup, type SupplierOffer, type SupplierOrder, type SupplierVoucher, type TourAnswer, type TourLanguage, type TourPax, type TravellerInput,
 } from '@gracelink/core';
 import * as z from 'zod';
@@ -157,6 +157,8 @@ export interface Quote {
   offer_id: string;
   category: string;
   offer: Omit<NormalizedOffer, '_supplier'>;
+  /** flights: how their airlines look */
+  airlines?: Record<string, AirlineLook>;
   sell_minor: number;
   currency: string;
   price_changed: boolean;
@@ -208,6 +210,7 @@ async function quoteInternal(app: AppContext, searchId: string, offerId: string,
   const quote: Quote = {
     search_id: searchId, offer_id: offerId, category: offer.category,
     offer: publicOffer({ ...mergeOffer(offer, so.offer), id: offer.id, price: Number(fromMinor(p.sell_minor, p.currency)), currency: p.currency, provider_name: offer.provider_name }),
+    ...(offer.category === 'flights' ? { airlines: airlineLooks([offer]) } : {}),
     sell_minor: p.sell_minor, currency: p.currency, price_changed: shown !== p.sell_minor || offer.currency !== p.currency,
     passenger_types: so.passenger_types, documents_required: so.documents_required, nationality_required: !!so.nationality_required, nationalities: so.nationalities, conditions: so.conditions, expires_at: so.expires_at,
     first_departure: so.first_departure, last_departure: so.last_departure, test_mode: so.test_mode, terms_url: setup.checkout.termsUrl,
@@ -1014,8 +1017,9 @@ export async function publicBooking(app: AppContext, b: BookingRow) {
   const invoice = b.status === 'confirmed' || b.status === 'cancelled' ? await app.db.first<{ id: string; number: string }>("SELECT id, number FROM invoices WHERE booking_id=? AND kind='invoice'", b.id) : null;
   // a restricted ticket only goes to the customer's email address, sent by the supplier
   const voucher = b.voucher && b.status === 'confirmed' ? (JSON.parse(b.voucher) as SupplierVoucher) : null;
+  const offer = JSON.parse(b.offer);
   return {
-    ref: b.ref, category: b.category, status: b.status, status_text: OTHER_STATUS_TEXT[b.category]?.[b.status] || STATUS_TEXT[b.status], summary: b.summary, offer: JSON.parse(b.offer),
+    ref: b.ref, category: b.category, status: b.status, status_text: OTHER_STATUS_TEXT[b.category]?.[b.status] || STATUS_TEXT[b.status], summary: b.summary, offer, ...(b.category === 'flights' ? { airlines: airlineLooks([offer]) } : {}),
     total: { amount_minor: b.sell_minor, currency: b.currency }, airline_ref: b.status === 'confirmed' ? b.supplier_ref : null,
     passengers, conditions: b.conditions ? JSON.parse(b.conditions) : [], test_mode: !!b.test_mode, created_at: b.created_at,
     invoice: invoice ? { number: invoice.number } : null, has_pdf: hasConfirmation(b), ...(b.pay_mode === 'supplier' ? { paid_to_supplier: true } : {}),

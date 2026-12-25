@@ -4,7 +4,7 @@
  * confirmation, invoice, accounting and cancellation, and what happens when an answer is missing.
  */
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { signStripePayload } from '@gracelink/core';
+import { airlineLook, signStripePayload } from '@gracelink/core';
 import { createApp } from '../src/app';
 import { bookingHousekeeping } from '../src/booking';
 import { MemoryCache, type AppContext, type Env } from '../src/platform';
@@ -54,6 +54,7 @@ const flightSearch = () => call('POST', '/api/search', { category: 'flights', tr
 async function book(s: any, offer: any, passengers: unknown[]) {
   const q = await call('GET', `/api/checkout/quote?s=${s.json.search_id}&o=${offer.id}`, undefined, true);
   expect(q.status, q.text).toBe(200);
+  expect(q.json.quote.airlines).toEqual(offer.airline ? { [offer.airline]: airlineLook(offer.airline) } : undefined); // the page draws the trip with them
   const r = await call('POST', '/api/checkout/book', { s: s.json.search_id, o: offer.id, expected: { amount_minor: q.json.quote.sell_minor, currency: 'GBP' }, passengers, contact, accept_terms: true }, true);
   expect(r.status, r.text).toBe(200);
   return { id: (await db.first<{ id: string }>('SELECT id FROM bookings WHERE ref=?', r.json.ref))!.id, ref: r.json.ref, token: r.json.token, quote: q.json.quote };

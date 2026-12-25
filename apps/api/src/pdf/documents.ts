@@ -87,7 +87,7 @@ const WORDS = {
     use_flights: 'Check in with the airline using this reference and your passport.', use_hotels: 'Show this confirmation and your passport or ID when you check in.',
     use_tours: 'This is not your ticket. Your ticket comes in a separate email from our tour partner: take that one with you.',
     outbound: 'Outbound', back: 'Return', direct: 'Direct', stop: '1 stop', stops: '{n} stops', hm: '{h} h {m} min', baggage: 'Baggage', cabin: 'Cabin',
-    economy: 'Economy', premium: 'Premium economy', premium_economy: 'Premium economy', business: 'Business', first: 'First', localTimes: 'All times are local.',
+    economy: 'Economy', premium: 'Premium economy', premium_economy: 'Premium economy', business: 'Business', first: 'First', localTimes: 'All times are local.', operated: 'Operated by',
     in: 'Check-in', out: 'Check-out', nights: 'Nights', rooms: 'Rooms', guests: 'Guests', room: 'Room', board: 'Board', address: 'Address', due: 'To pay at the hotel',
     date: 'Date', time: 'Start time', option: 'Option', pax: 'Travellers', pickup: 'Pickup', meet: 'Meeting point', operator: 'Tour operator',
     who_flights: 'Passengers', who_hotels: 'Guests', who_tours: 'Booked by', name: 'Name', type: 'Type', ticket: 'E-ticket number',
@@ -102,7 +102,7 @@ const WORDS = {
     use_flights: 'سجّل وصولك لدى شركة الطيران بهذا المرجع وجواز سفرك.', use_hotels: 'أظهر هذا التأكيد مع جواز السفر أو الهوية عند تسجيل الوصول.',
     use_tours: 'هذه الورقة ليست تذكرتك. تصلك التذكرة في رسالة منفصلة من شريك الجولات لدينا، فاصطحبها معك.',
     outbound: 'الذهاب', back: 'العودة', direct: 'مباشر', stop: 'توقف واحد', stops: 'عدد التوقفات: {n}', hm: '{h} س {m} د', baggage: 'الأمتعة', cabin: 'الدرجة',
-    economy: 'السياحية', premium: 'السياحية الممتازة', premium_economy: 'السياحية الممتازة', business: 'رجال الأعمال', first: 'الأولى', localTimes: 'جميع الأوقات بالتوقيت المحلي.',
+    economy: 'السياحية', premium: 'السياحية الممتازة', premium_economy: 'السياحية الممتازة', business: 'رجال الأعمال', first: 'الأولى', localTimes: 'جميع الأوقات بالتوقيت المحلي.', operated: 'تُشغّلها',
     in: 'تسجيل الوصول', out: 'تسجيل المغادرة', nights: 'الليالي', rooms: 'الغرف', guests: 'الضيوف', room: 'الغرفة', board: 'الوجبات', address: 'العنوان', due: 'يُدفع في الفندق',
     date: 'التاريخ', time: 'وقت البدء', option: 'الخيار', pax: 'المسافرون', pickup: 'مكان الاصطحاب', meet: 'نقطة اللقاء', operator: 'منظّم الجولة',
     who_flights: 'المسافرون', who_hotels: 'الضيوف', who_tours: 'صاحب الحجز', name: 'الاسم', type: 'الفئة', ticket: 'رقم التذكرة الإلكترونية',
@@ -155,7 +155,7 @@ export async function bookingPdf(b: BookingForPdf, company: Company, lang: PdfLa
     for (const c of b.conditions) s.para(`•  ${c}`, { size: 9, auto: true, gap: 2 });
     s.y += 6;
   }
-  s.heading(w.help);
+  s.heading(w.help, company.licences ? 68 : 48);
   s.para([company.phone, company.email, company.website.replace(/^https?:\/\//, '')].filter(Boolean).map(v).join('   ·   '), { size: 10 });
   if (company.licences) s.para(company.licences, { size: 8.5, color: MUTED });
   return s.save();
@@ -166,10 +166,13 @@ type Words = Record<string, string>;
 function flight(s: Sheet, o: NormalizedOffer, w: Words, day: (iso?: string) => string, v: (x: string) => string) {
   const city = (code?: string) => { const p = FALLBACK_PLACES.find((x) => x.code === code); return p ? (s.o.rtl ? p.city.ar : p.city.en) : ''; };
   const time = (iso?: string) => (iso && iso.length >= 16 ? v(iso.slice(11, 16)) : '');
-  const leg = (name: string, dep?: string, arr?: string, from = '', to = '', mins?: number, stops?: number) => {
+  const leg = (name: string, f: { airline?: string; no?: string; by?: string }, dep?: string, arr?: string, from = '', to = '', mins?: number, stops?: number) => {
     if (!dep) return;
-    s.need(112);
+    s.need(120);
+    const line = s.y + 10; // the airline and its flight number at the other end of the heading's line
     s.heading(`${name}  ·  ${day(dep)}`);
+    const flown = [f.airline, f.no].filter(Boolean).map((x) => v(x!)).join('  ');
+    if (flown) s.y = Math.max(s.y, line + 5 + s.put(flown, s.width * 0.48, line, s.width * 0.52, { size: 10, bold: true, align: 'end' }));
     const h = 66, top = s.y, third = s.width / 3;
     s.box(0, top, s.width, h, PAPER);
     const end = (at: number, t: string, code: string, align: 'start' | 'end') => {
@@ -184,11 +187,15 @@ function flight(s: Sheet, o: NormalizedOffer, w: Words, day: (iso?: string) => s
     s.rule(top + 31, MUTED, 0.8, third + 14, third - 28);
     if (stops != null) s.put(stops === 0 ? w.direct : stops === 1 ? w.stop : w.stops.replace('{n}', String(stops)), third, top + 36, third, mid);
     s.y += h + 8;
+    if (f.by) s.para(`${w.operated} ${v(f.by)}`, { size: 9, color: MUTED, gap: 1 });
   };
-  leg(w.outbound, o.depart_at, o.arrive_at, o.origin, o.destination, o.duration, o.stops);
-  leg(w.back, o.return_depart_at, o.return_arrive_at, o.destination, o.origin, o.return_duration, o.return_stops);
-  const line = [[o.airline_name || o.airline, o.flight_number].filter(Boolean).map((x) => v(x!)).join('  '), o.cabin ? `${w.cabin}: ${w[o.cabin] ?? v(o.cabin)}` : '', o.baggage ? `${w.baggage}: ${v(o.baggage)}` : ''].filter(Boolean).join('   ·   ');
-  s.para(line, { size: 10, bold: true, gap: 1 });
+  const airline = o.airline_name || o.airline;
+  leg(w.outbound, { airline, no: o.flight_number, by: o.operated_by }, o.depart_at, o.arrive_at, o.origin, o.destination, o.duration, o.stops);
+  // bookings made before the way back had its own number say nothing about it
+  const home = o.return_airline ? o.return_airline_name || o.return_airline : o.return_flight_number ? airline : undefined;
+  leg(w.back, { airline: home, no: o.return_flight_number, by: o.return_operated_by }, o.return_depart_at, o.return_arrive_at, o.destination, o.origin, o.return_duration, o.return_stops);
+  const line = [o.cabin ? `${w.cabin}: ${w[o.cabin] ?? v(o.cabin)}` : '', o.baggage ? `${w.baggage}: ${v(o.baggage)}` : ''].filter(Boolean).join('   ·   ');
+  if (line) s.para(line, { size: 10, gap: 1 });
   s.para(w.localTimes, { size: 8.5, color: MUTED });
 }
 

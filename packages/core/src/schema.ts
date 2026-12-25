@@ -87,10 +87,18 @@ export interface NormalizedOffer {
   arrive_at?: string;
   duration?: number; // minutes, outbound
   stops?: number;
+  stop_airports?: string; // codes, e.g. "IST" or "IST, DOH"
+  operated_by?: string; // who really flies, when it is not the airline above
+  /** the airline of the way back, when it is another one */
+  return_airline?: string;
+  return_airline_name?: string;
+  return_flight_number?: string;
   return_depart_at?: string;
   return_arrive_at?: string;
   return_duration?: number;
   return_stops?: number;
+  return_stop_airports?: string;
+  return_operated_by?: string;
   cabin?: string;
 
   // hotels
@@ -148,10 +156,17 @@ export const NORMALIZED_FIELDS: FieldMeta[] = [
   { key: 'arrive_at', type: 'datetime', label: 'Arrival time', categories: ['flights', 'transfers'] },
   { key: 'duration', type: 'integer', label: 'Duration (minutes)', categories: ['flights', 'transfers', 'tours'] },
   { key: 'stops', type: 'integer', label: 'Stops', categories: ['flights'] },
+  { key: 'stop_airports', type: 'string', label: 'Stop airports (codes)', categories: ['flights'] },
+  { key: 'operated_by', type: 'string', label: 'Operated by (if another airline)', categories: ['flights'] },
+  { key: 'return_airline', type: 'string', label: 'Return airline code (if another)', categories: ['flights'] },
+  { key: 'return_airline_name', type: 'string', label: 'Return airline name (if another)', categories: ['flights'] },
+  { key: 'return_flight_number', type: 'string', label: 'Return flight number', categories: ['flights'] },
   { key: 'return_depart_at', type: 'datetime', label: 'Return departure', categories: ['flights'] },
   { key: 'return_arrive_at', type: 'datetime', label: 'Return arrival', categories: ['flights'] },
   { key: 'return_duration', type: 'integer', label: 'Return duration (min)', categories: ['flights'] },
   { key: 'return_stops', type: 'integer', label: 'Return stops', categories: ['flights'] },
+  { key: 'return_stop_airports', type: 'string', label: 'Return stop airports (codes)', categories: ['flights'] },
+  { key: 'return_operated_by', type: 'string', label: 'Return operated by (if another airline)', categories: ['flights'] },
   { key: 'cabin', type: 'string', label: 'Cabin', categories: ['flights'] },
   { key: 'hotel_name', type: 'string', label: 'Hotel name', categories: ['hotels'] },
   { key: 'stars', type: 'number', label: 'Star rating (0-5)', categories: ['hotels'] },
@@ -187,4 +202,7 @@ export interface SearchResponse {
   cached: boolean;
   /** for multi-city: offers grouped by leg index */
   legs?: { leg: Leg; offers: NormalizedOffer[] }[];
+  /** flights: how the airlines in the offers look (by airline code) and the city of each airport in them (by airport code) */
+  airlines?: Record<string, import('./airlines').AirlineLook>;
+  cities?: Record<string, string>;
 }

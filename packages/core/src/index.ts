@@ -13,6 +13,8 @@ export * from './adapter';
 export * from './auth';
 export * from './generic-connector';
 export * from './merge';
+export * from './airlines';
+export * from './cities';
 export * from './mask';
 export * from './adapters/duffel';
 export * from './adapters/liteapi';

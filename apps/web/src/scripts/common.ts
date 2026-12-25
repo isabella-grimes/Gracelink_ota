@@ -44,7 +44,8 @@ export function money(amount: number, currency: string): string {
     f = new Intl.NumberFormat(locale() === 'ar' ? 'ar-SA-u-nu-latn' : 'en-GB', { style: 'currency', currency, maximumFractionDigits: 0 });
     fmtCache.set(key, f);
   }
-  return f.format(Math.round(amount));
+  // Arabic: "UK£" and the like keep their own order beside the amount
+  return locale() === 'ar' ? f.formatToParts(Math.round(amount)).map((p) => (p.type === 'currency' ? `\u2068${p.value}\u2069` : p.value)).join('') : f.format(Math.round(amount));
 }
 
 export function duration(mins?: number): string {
@@ -61,6 +62,7 @@ export function timeOf(iso?: string): string {
 
 export function dateLabel(iso: string, opts: Intl.DateTimeFormatOptions = { weekday: 'short', day: 'numeric', month: 'short' }): string {
   const d = new Date(iso.slice(0, 10) + 'T12:00:00Z');
+  if (isNaN(+d)) return ''; // no date in there
   return new Intl.DateTimeFormat(locale() === 'ar' ? 'ar-SA-u-ca-gregory-nu-latn' : 'en-GB', { ...opts, timeZone: 'UTC' }).format(d);
 }
 

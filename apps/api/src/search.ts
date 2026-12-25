@@ -3,7 +3,7 @@
  * skip slow/failing/rate-limited providers, merge + de-dupe, cache, and log.
  */
 import {
-  applyOwnRules, OwnBookingSchema, OwnFaresAdapter, OwnFaresSchema, type OwnBooking, type OwnFare,
+  airlineLooks, applyOwnRules, cityOf, OwnBookingSchema, OwnFaresAdapter, OwnFaresSchema, type OwnBooking, type OwnFare,
   mergeOffers, maskHeaders, maskText, maskUrl, safeFetch, sha256Hex, HttpError, priceDirectOffers, publicOffer, type SellSetup,
   type AdapterContext, type ExchangeLog, type NormalizedOffer, type ProviderAdapter, type ProviderStatus, type RawResult, type SearchQuery, type SearchResponse,
 } from '@gracelink/core';
@@ -235,7 +235,19 @@ export async function writeProviderLogs(app: AppContext, searchId: string | null
 function publicResponse(r: SearchResponse): SearchResponse {
   const out = { ...r, offers: r.offers.map(publicOffer), legs: r.legs?.map((l) => ({ ...l, offers: l.offers.map(publicOffer) })) };
   if (!out.legs) delete out.legs;
-  return out;
+  return r.query.category === 'flights' ? { ...out, ...ticketDetails(out.offers, r.query.locale === 'ar' ? 'ar' : 'en') } : out;
+}
+
+/** For the boarding passes: the colours of the airlines in these offers, and the cities of their airports. */
+function ticketDetails(offers: NormalizedOffer[], locale: 'en' | 'ar') {
+  const cities: Record<string, string> = {};
+  for (const o of offers) {
+    for (const code of [o.origin, o.destination, ...`${o.stop_airports ?? ''},${o.return_stop_airports ?? ''}`.split(',').map((x) => x.trim())]) {
+      const city = code && !cities[code] && cityOf(code, locale);
+      if (city) cities[code] = city;
+    }
+  }
+  return { airlines: airlineLooks(offers), cities };
 }
 
 /** Offers kept server-side for click redirects and checkout (deep links are built only on click). */

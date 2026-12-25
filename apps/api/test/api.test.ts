@@ -258,6 +258,9 @@ describe('stage 2: a flight partner end to end', () => {
     expect(r.json.offers).toHaveLength(2);
     expect(r.json.offers[0].price).toBe(1980); // cheapest first
     expect(r.json.providers[0]).toMatchObject({ status: 'ok', count: 2 });
+    // for the boarding passes: the colours of these airlines and the cities of these airports, nothing more
+    expect(Object.fromEntries(Object.entries(r.json.airlines).map(([code, look]: any) => [code, look.name]))).toEqual({ SV: 'Saudia', TK: 'Turkish Airlines' });
+    expect(r.json.cities).toEqual({ RUH: 'Riyadh', LHR: 'London', LGW: 'London' });
     expect(r.text).not.toContain('fly-secret-token');
     expect(outbound.some((o) => o.url.includes('example-flights.com/v1/search') && o.url.includes('currency=SAR'))).toBe(true);
     searchId = r.json.search_id;

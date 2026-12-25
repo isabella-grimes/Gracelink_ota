@@ -396,7 +396,6 @@ section.block { padding-block: clamp(2.5rem, 6vw, 4.5rem); }
 .itin .mid { text-align: center; font-size: .8rem; color: var(--muted); }
 .itin .line { height: 2px; background: linear-gradient(90deg, var(--line), var(--accent), var(--line)); border-radius: 2px; margin: .3rem 0; position: relative; }
 .airline { display: flex; align-items: center; gap: .5rem; font-size: .9rem; font-weight: 600; }
-.airline img { width: 1.75rem; height: 1.75rem; border-radius: 6px; }
 .badge { display: inline-block; font-size: .72rem; font-weight: 700; padding: .15rem .5rem; border-radius: 999px; background: var(--badge-bg); color: var(--badge-ink); }
 .badge.ok { background: var(--ok-bg); color: var(--ok); }
 .badge.warn { background: var(--warn-bg); color: var(--warn); }
@@ -418,6 +417,7 @@ section.block { padding-block: clamp(2.5rem, 6vw, 4.5rem); }
 [dir="rtl"] .search-progress::before { transform: translateX(100%); animation-name: search-progress-rtl; }
 @keyframes search-progress-rtl { from { transform: translateX(100%); } to { transform: translateX(-290%); } }
 .offer.is-new { animation: offer-in .3s ease-out; }
+.list-end { display: flex; margin: 1rem auto; }
 @keyframes offer-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .skeleton, .offer.is-new { animation: none; } .is-searching .search-progress::before { animation: none; width: 100%; opacity: .5; } }
 .notice { background: var(--notice-bg); border: 1px solid var(--notice-line); color: var(--notice-ink); padding: .75rem 1rem; border-radius: 12px; font-size: .9rem; margin-bottom: .75rem; }
@@ -517,9 +517,9 @@ section.block { padding-block: clamp(2.5rem, 6vw, 4.5rem); }
 .btn-wa:hover { background: #156b3f; }
 .btn-wa-ghost { background: transparent; color: #156b3f; border: 1px solid #1a7f4b; font-size: .85rem; padding-block: .45rem; }
 .btn-wa-ghost:hover { background: rgba(26,127,75,.08); }
+[data-theme="dark"] .btn-wa-ghost { color: #63cf9b; }
 .offer-own { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold) inset; }
 .badge.own { background: var(--night); color: var(--gold); margin-bottom: .45rem; display: inline-block; }
-.own-info { display: flex; flex-wrap: wrap; gap: .3rem 1rem; margin: .5rem 0 0; font-size: .85rem; color: var(--muted); }
 
 /* KSA visa services */
 .visa { display: grid; gap: 1.5rem; grid-template-columns: 1fr; align-items: start; }
@@ -730,13 +730,14 @@ section.block { padding-block: clamp(2.5rem, 6vw, 4.5rem); }
 .co-total .tp-from { font-size: 1.1rem; }
 .co-side { order: -1; } /* phones: see the trip and price before the form */
 .co-leg { padding: .5rem 0; border-top: 1px dashed var(--line); }
-.co-leg:first-of-type { border-top: 0; }
+.co-leg:first-of-type, .pass-air + .co-leg { border-top: 0; }
 .co-stay { display: flex; gap: 1.5rem; flex-wrap: wrap; }
 .co-stay-p { margin: .35rem 0; overflow-wrap: anywhere; }
 .co-hotel-img { width: 100%; height: 9.375rem; object-fit: cover; border-radius: 12px; margin-bottom: .6rem; }
-.co-leg-h { font-size: .8rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.co-leg-h bdi { flex: none; letter-spacing: 0; color: var(--ink); }
+.co-leg-h { display: flex; justify-content: space-between; gap: .75rem; font-size: .8rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
 .co-cond h3 { font-size: .9rem; margin: .75rem 0 .25rem; }
-.co-cond ul, .bk-cond ul { margin: 0; padding-inline-start: 1.1rem; font-size: .88rem; color: var(--muted); }
+.co-cond ul, .bk-cond ul { margin: 0; padding-inline: 1.1rem; font-size: .88rem; color: var(--muted); }
 .co-total { display: flex; justify-content: space-between; align-items: flex-end; gap: 1rem; border-top: 1px solid var(--line); margin-top: .9rem; padding-top: .8rem; }
 .co-total span { display: grid; font-weight: 700; }
 .co-total small { font-weight: 500; color: var(--muted); font-size: .78rem; }

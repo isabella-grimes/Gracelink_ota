@@ -24,7 +24,9 @@ describe('own fares', () => {
     expect(o.provider_id).toBe('gracelink');
     expect(o.price).toBe(2000 * 2 + 1500); // infant price empty = not added
     expect(o.flight_number).toBe('SV119');
-    expect(ownFareOffers([{ ...fare, flight_number: 'sv 119', return_flight_number: '120' }], q)[0].flight_number).toBe('SV119 / SV120');
+    const both = ownFareOffers([{ ...fare, flight_number: 'sv 119', return_flight_number: '120' }], q)[0];
+    expect(both).toMatchObject({ flight_number: 'SV119', return_flight_number: 'SV120' });
+    expect(whatsappMessage(both, q, 'R1')).toContain('Saudia SV119 / SV120');
     expect(ownFareOffers([{ ...fare, trip: 'oneway', return_flight_number: '120' }], { ...q, tripType: 'oneway', returnDate: undefined })[0].flight_number).toBe('SV119');
     expect(o.depart_at).toBe('2027-03-10T02:10');
     expect(o.arrive_at).toBe('2027-03-10T06:40');

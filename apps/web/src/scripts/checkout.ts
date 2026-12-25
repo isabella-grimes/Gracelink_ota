@@ -3,13 +3,14 @@
  * then hand over to Stripe Checkout, or, when LiteAPI takes the payment, show its card form (Stripe Elements, in a
  * frame from Stripe) on this page. Card details never touch this site.
  */
-import type { NormalizedOffer } from '@gracelink/core/schema';
+import type { NormalizedOffer, SearchResponse } from '@gracelink/core/schema';
 import { api, dateLabel, duration, esc, getJson, localeHref, t, timeOf } from './common';
+import { airlineHtml, byHtml, flightsOf, numberHtml, otherBack, stopsText, type Flight } from './pass';
 import { cancelBadge, payAtHotel, tc } from './stay';
 import { bookedTourHtml } from './tour-view';
 
 interface Quote {
-  search_id: string; offer_id: string; category: string; offer: NormalizedOffer; sell_minor: number; currency: string; price_changed: boolean;
+  search_id: string; offer_id: string; category: string; offer: NormalizedOffer; airlines?: SearchResponse['airlines']; sell_minor: number; currency: string; price_changed: boolean;
   passenger_types: string[]; documents_required: boolean; nationality_required?: boolean; nationalities?: string[]; conditions: string[]; expires_at?: string;
   first_departure: string; last_departure: string; test_mode: boolean; terms_url: string; paid_to_supplier?: boolean;
 }
@@ -61,16 +62,16 @@ export function rememberBooking(ref: string, token: string) {
   } catch { /* private mode: the customer can still look the booking up by email */ }
 }
 
-function legHtml(label: string, dep?: string, arr?: string, from?: string, to?: string, mins?: number, stops?: number) {
-  if (!dep) return '';
-  const st = stops == null ? '' : stops === 0 ? t('results.direct') : stops === 1 ? t('results.oneStop') : t('results.twoPlus');
+function legHtml(label: string, f?: Flight) {
+  if (!f?.dep) return '';
   return `<div class="co-leg">
-    <div class="co-leg-h">${esc(label)} · ${esc(dateLabel(dep, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }))}</div>
+    <div class="co-leg-h">${esc(label)} · ${esc(dateLabel(f.dep, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }))} ${numberHtml(f.no)}</div>
     <div class="itin">
-      <div><div class="t">${esc(timeOf(dep))}</div><div class="c">${esc(from || '')}</div></div>
-      <div class="mid">${esc(duration(mins))}<div class="line"></div>${esc(st)}</div>
-      <div style="text-align:end"><div class="t">${esc(timeOf(arr))}</div><div class="c">${esc(to || '')}</div></div>
+      <div><div class="t">${esc(timeOf(f.dep))}</div><div class="c">${esc(f.from || '')}</div></div>
+      <div class="mid">${esc(duration(f.mins))}<div class="line"></div>${esc(stopsText(f.stops))}${f.via ? ` <bdi>${esc(f.via)}</bdi>` : ''}</div>
+      <div style="text-align:end"><div class="t">${esc(timeOf(f.arr))}</div><div class="c">${esc(f.to || '')}</div></div>
     </div>
+    ${byHtml(f.by)}
   </div>`;
 }
 
@@ -88,12 +89,14 @@ function stayHtml(o: NormalizedOffer) {
     ${due ? `<p class="muted co-stay-p">${esc(due)}</p>` : ''}`;
 }
 
-export function tripHtml(o: NormalizedOffer) {
+export function tripHtml(o: NormalizedOffer, airlines?: SearchResponse['airlines']) {
   if (o.category === 'hotels') return stayHtml(o);
   if (o.category === 'tours') return bookedTourHtml(o as Parameters<typeof bookedTourHtml>[0]);
-  return `<div class="airline">${o.airline ? `<img src="https://pics.avs.io/56/56/${encodeURIComponent(o.airline)}.png" width="28" height="28" alt="" loading="lazy" onerror="this.remove()">` : ''}<span>${esc(o.airline_name || o.airline || '')}</span>${o.flight_number ? `<span class="muted">${esc(o.flight_number)}</span>` : ''}</div>
-    ${legHtml(t('co.outbound'), o.depart_at, o.arrive_at, o.origin, o.destination, o.duration, o.stops)}
-    ${legHtml(t('co.return'), o.return_depart_at, o.return_arrive_at, o.destination, o.origin, o.return_duration, o.return_stops)}
+  const [there, home] = flightsOf(o);
+  return `${airlineHtml(airlines, o.airline, o.airline_name)}
+    ${legHtml(t('co.outbound'), there)}
+    ${home && otherBack(o) ? airlineHtml(airlines, o.return_airline, o.return_airline_name) : ''}
+    ${legHtml(t('co.return'), home)}
     ${o.baggage ? `<p class="muted">${esc(t('results.baggage'))}: <bdi>${esc(o.baggage)}</bdi></p>` : ''}`;
 }
 
@@ -180,7 +183,7 @@ export function initCheckout() {
     quote = q;
     // the page is written for flights; hotel stays swap in their own wording
     if (q.category === 'hotels') for (const el of root.querySelectorAll<HTMLElement>('[data-tc]')) el.textContent = tc(q.category, el.dataset.tc!);
-    $('[data-trip]', root)!.innerHTML = tripHtml(q.offer);
+    $('[data-trip]', root)!.innerHTML = tripHtml(q.offer, q.airlines);
     $('[data-total]', root)!.textContent = moneyExact(q.sell_minor, q.currency);
     $('[data-charged]', root)!.textContent = t('co.charged', { currency: q.currency });
     if (q.paid_to_supplier) {

@@ -25,6 +25,7 @@
  */
 import type { AdapterContext, ClickContext, HealthResult, NormalizeResult, ProviderAdapter, RawResult } from '../adapter';
 import { offerId } from '../adapter';
+import { operatedBy, type Carrier } from '../airlines';
 import { HttpError, type SafeResponse } from '../http';
 import { sseReader } from '../sse';
 import type { NormalizedOffer, SearchQuery } from '../schema';
@@ -489,7 +490,14 @@ export class LiteApiFlightsAdapter extends LiteApiBase implements ProviderAdapte
     const stops = (xs: any[]) => xs.length - 1 + xs.reduce((a, s) => a + (Number(s.stopCount) || 0), 0);
     // elapsed time comes from LiteAPI; segment times are local, so they cannot simply be subtracted
     const mins = (dir: string, xs: any[]) => Number(list(j.legDurations).find((d) => d.direction === dir)?.duration?.minutes) || (xs.length === 1 ? Number(xs[0].duration?.minutes) || undefined : undefined);
-    const code = first.carrier?.marketingCode;
+    const flightNo = (s: any) => (s.carrier?.marketingCode && s.flight?.marketingNumber ? `${s.carrier.marketingCode}${s.flight.marketingNumber}` : undefined);
+    const airlineOf = (s: any): Carrier => ({ code: s?.carrier?.marketingCode, name: s?.carrier?.marketingName });
+    const flownBy = (s: any): Carrier => {
+      const { marketingCode, operatingCode, operatingName } = s.carrier ?? {};
+      return (operatingCode ? operatingCode === marketingCode : !operatingName) ? airlineOf(s) : { code: operatingCode, name: operatingName };
+    };
+    const via = (xs: any[]) => xs.slice(1).map((s) => s.originCode).filter(Boolean).join(', ') || undefined;
+    const airline = airlineOf(first), home = airlineOf(back[0]);
     const pax = j.passengers ?? {};
     const types = [
       ...Array(Number(pax.adults) || 0).fill('adult'), ...Array(Number(pax.children) || 0).fill('child'), ...Array(Number(pax.infants) || 0).fill('infant_without_seat'),
@@ -498,12 +506,15 @@ export class LiteApiFlightsAdapter extends LiteApiBase implements ProviderAdapte
     return {
       id: offerId(this.id, [id]), category: 'flights', provider_id: this.id, provider_name: this.cfg.sellerName,
       price: amount / 10 ** exponent(currency), currency,
-      airline: code, airline_name: first.carrier?.marketingName,
-      flight_number: code && first.flight?.marketingNumber ? `${code}${first.flight.marketingNumber}` : undefined,
+      airline: airline.code, airline_name: airline.name,
+      flight_number: flightNo(first),
       origin: first.originCode, destination: last.destinationCode, depart_at: first.departureTime, arrive_at: last.arrivalTime,
-      duration: mins('OUTBOUND', out), stops: stops(out),
+      duration: mins('OUTBOUND', out), stops: stops(out), stop_airports: via(out), operated_by: operatedBy(airline, out.map(flownBy)),
       ...(back.length ? {
+        ...(home.code && home.code !== airline.code ? { return_airline: home.code, return_airline_name: home.name } : {}),
+        return_flight_number: flightNo(back[0]),
         return_depart_at: back[0].departureTime, return_arrive_at: back[back.length - 1].arrivalTime, return_duration: mins('INBOUND', back), return_stops: stops(back),
+        return_stop_airports: via(back), return_operated_by: operatedBy(home, back.map(flownBy)),
       } : {}),
       cabin: cabinFrom(list(j.segmentFares)[0]?.cabin),
       baggage: flightBaggage(j.baggage),
