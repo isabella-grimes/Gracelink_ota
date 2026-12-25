@@ -378,7 +378,7 @@ section.block { padding-block: clamp(2.5rem, 6vw, 4.5rem); }
 .sorts { display: inline-flex; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 3px; }
 .sorts button { border: 0; background: transparent; padding: .5rem .9rem; border-radius: 9px; cursor: pointer; font-weight: 600; text-align: start; }
 .sorts button[aria-pressed="true"] { background: var(--sel); color: var(--sel-ink); }
-.sorts small { display: block; font-weight: 500; opacity: .75; font-size: .75rem; }
+.sorts small { display: block; font-weight: 500; opacity: .75; font-size: .75rem; min-height: 1.5em; }
 .powered { font-size: .82rem; color: var(--muted); display: inline-flex; gap: .4rem; align-items: center; }
 .powered strong { color: var(--accent); }
 .offer { display: grid; gap: .75rem; grid-template-columns: 1fr; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem; margin-bottom: .75rem; }
@@ -404,11 +404,22 @@ section.block { padding-block: clamp(2.5rem, 6vw, 4.5rem); }
 .hotel img { width: 6.875rem; height: 6.875rem; object-fit: cover; border-radius: 12px; background: var(--paper); }
 @media (min-width: 700px) { .hotel { grid-template-columns: 10rem 1fr; } .hotel img { width: 10rem; height: 7.5rem; } }
 .stars { color: var(--gold-strong); letter-spacing: .1em; font-size: .9rem; }
-.providers { font-size: .82rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: .75rem; }
+.providers { font-size: .82rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: .75rem; min-height: 1.75rem; }
 .providers span { background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: .15rem .55rem; }
 .skeleton { height: 8.75rem; border-radius: var(--radius); margin-bottom: .75rem; background: linear-gradient(90deg, var(--skel-a) 0%, var(--skel-b) 50%, var(--skel-a) 100%); background-size: 200% 100%; animation: shimmer 1.2s linear infinite; }
 @keyframes shimmer { to { background-position: -200% 0; } }
-@media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
+/* while results are still coming in; it keeps its place afterwards, so that nothing jumps at the end */
+.search-state { margin-bottom: .6rem; }
+.search-state [data-status] { display: flex; min-height: 1.4rem; line-height: 1.4rem; }
+.search-progress { height: 3px; border-radius: 3px; overflow: hidden; }
+.is-searching .search-progress { background: var(--line); }
+.is-searching .search-progress::before { content: ''; display: block; width: 35%; height: 100%; border-radius: inherit; background: var(--accent); animation: search-progress 1.4s ease-in-out infinite; }
+@keyframes search-progress { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+[dir="rtl"] .search-progress::before { transform: translateX(100%); animation-name: search-progress-rtl; }
+@keyframes search-progress-rtl { from { transform: translateX(100%); } to { transform: translateX(-290%); } }
+.offer.is-new { animation: offer-in .3s ease-out; }
+@keyframes offer-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .skeleton, .offer.is-new { animation: none; } .is-searching .search-progress::before { animation: none; width: 100%; opacity: .5; } }
 .notice { background: var(--notice-bg); border: 1px solid var(--notice-line); color: var(--notice-ink); padding: .75rem 1rem; border-radius: 12px; font-size: .9rem; margin-bottom: .75rem; }
 .summary-bar { background: var(--navy); color: #fff; padding: .75rem 0 1rem; }
 .powered.on-dark { color: #fff; }

@@ -171,7 +171,8 @@ export const NORMALIZED_FIELDS: FieldMeta[] = [
 export interface ProviderStatus {
   provider_id: string;
   provider_name: string;
-  status: 'ok' | 'error' | 'timeout' | 'skipped' | 'rate_limited' | 'cached';
+  /** "searching" only in early results */
+  status: 'ok' | 'searching' | 'error' | 'timeout' | 'skipped' | 'rate_limited' | 'cached';
   ms: number;
   count: number;
   error?: string;

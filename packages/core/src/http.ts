@@ -6,6 +6,11 @@ export interface SafeRequest {
   method: string;
   headers: Record<string, string>;
   body?: string;
+  /**
+   * Gets the answer's text piece by piece as it arrives. Return true when nothing more is needed.
+   * The response still has the full text, and such a request is never repeated by itself.
+   */
+  onText?: (piece: string) => boolean | void;
 }
 
 export interface SafeResponse {
@@ -30,12 +35,19 @@ export class HttpError extends Error {
   constructor(message: string, public status?: number, public response?: SafeResponse) { super(message); }
 }
 
-async function readLimited(res: Response, maxBytes: number): Promise<{ text: string; bytes: number; truncated: boolean }> {
+/** The rest of an answer is not needed: it is read and dropped for a moment, so that the connection can be used again. */
+function drain(reader: ReadableStreamDefaultReader<Uint8Array>) {
+  const stop = setTimeout(() => { reader.cancel().catch(() => {}); }, 1000);
+  (async () => { while (!(await reader.read()).done); })().catch(() => {}).finally(() => clearTimeout(stop));
+}
+
+async function readLimited(res: Response, maxBytes: number, onPiece?: (piece: string) => boolean | void): Promise<{ text: string; bytes: number; truncated: boolean }> {
   const declared = Number(res.headers.get('content-length') || 0);
   if (declared && declared > maxBytes) throw new HttpError(`Response too large (${declared} bytes > ${maxBytes})`, res.status);
   if (!res.body) return { text: '', bytes: 0, truncated: false };
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
+  const live = onPiece ? new TextDecoder() : undefined; // letters cut in two between pieces are kept for the next one
   let bytes = 0;
   for (;;) {
     const { done, value } = await reader.read();
@@ -46,6 +58,7 @@ async function readLimited(res: Response, maxBytes: number): Promise<{ text: str
       throw new HttpError(`Response exceeded size limit of ${maxBytes} bytes`, res.status);
     }
     chunks.push(value);
+    if (live && onPiece!(live.decode(value, { stream: true }))) { drain(reader); break; }
   }
   const buf = new Uint8Array(bytes);
   let off = 0;
@@ -67,7 +80,7 @@ function keepSafeHeaders(h: Record<string, string>): Record<string, string> {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function safeFetch(req: SafeRequest, opts: SafeFetchOptions = {}): Promise<SafeResponse> {
-  const retries = Math.min(opts.retries ?? 0, 5);
+  const retries = req.onText ? 0 : Math.min(opts.retries ?? 0, 5); // pieces that were handed on cannot be taken back
   let lastErr: unknown;
   for (let attempt = 0; attempt <= retries; attempt++) {
     if (attempt > 0) await sleep(Math.min(200 * 2 ** (attempt - 1), 2000));
@@ -108,7 +121,7 @@ async function fetchOnce(req: SafeRequest, opts: SafeFetchOptions): Promise<Safe
         if (res.status === 303) { method = 'GET'; body = undefined; }
         continue;
       }
-      const { text, bytes, truncated } = await readLimited(res, maxBytes);
+      const { text, bytes, truncated } = await readLimited(res, maxBytes, req.onText);
       return { status: res.status, headers: headersToObject(res.headers), text, bytes, truncated, ms: Date.now() - started, finalUrl: url };
     }
     throw new HttpError('Too many redirects');

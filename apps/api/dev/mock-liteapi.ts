@@ -13,10 +13,18 @@ const HOTELS = [
   { id: 'lp1001', name: 'Mock Creek Hotel', stars: 4, rating: 8.4, review_count: 1250, address: '12 Creek Road', city_name: 'Dubai', country_code: 'AE', latitude: 25.26, longitude: 55.31, net: 80, ssp: 118, board: ['RO', 'Room Only'], room: 'Deluxe Double Room', tax: 5.5, free: true },
   { id: 'lp1002', name: 'Mock Marina Suites', stars: 5, rating: 9.1, review_count: 640, address: '3 Marina Walk', city_name: 'Dubai', country_code: 'AE', latitude: 25.08, longitude: 55.14, net: 140, ssp: 0, board: ['BB', 'Breakfast Included'], room: 'Marina View Suite', tax: 0, free: false },
 ];
-const FLIGHTS = [
-  { code: 'BA', name: 'British Airways', net: 310, dur: 410, stops: 0, refundable: false },
-  { code: 'EK', name: 'Emirates', net: 365, dur: 415, stops: 0, refundable: true },
+interface MockFlight { code: string; name: string; net: number; dur: number; stops: number; refundable: boolean; /** minutes after midnight */ dep: number; no: number; /** where to change planes, and for how many minutes */ via?: string; wait?: number }
+const FLIGHTS: MockFlight[] = [
+  { code: 'BA', name: 'British Airways', net: 310, dur: 410, stops: 0, refundable: false, dep: 555, no: 100 },
+  { code: 'EK', name: 'Emirates', net: 365, dur: 415, stops: 0, refundable: true, dep: 1300, no: 110 },
 ];
+const VIA = [['TK', 'Turkish Airlines', 'IST'], ['QR', 'Qatar Airways', 'DOH'], ['MS', 'EgyptAir', 'CAI'], ['LH', 'Lufthansa', 'FRA'], ['SV', 'Saudia', 'RUH'], ['GF', 'Gulf Air', 'BAH'], ['KU', 'Kuwait Airways', 'KWI'], ['RJ', 'Royal Jordanian', 'AMM']];
+/** Flights with a change of planes. Each first flight comes with two connections, a quick one and a slow one. */
+const connecting = (n: number): MockFlight[] => Array.from({ length: n }, (_, i) => {
+  const [code, name, via] = VIA[(i >> 1) % VIA.length], pair = i >> 1, wait = i % 2 ? 75 : 420;
+  return { code, name, via, wait, net: 205 + ((pair * 37) % 260) + (i % 2 ? 4 : 0), dur: 450 + wait, stops: 0, refundable: pair % 3 === 0, dep: 300 + ((pair * 95) % 1000), no: 200 + pair * 10 };
+});
+const moreHotels = (n: number): typeof HOTELS => Array.from({ length: n }, (_, i) => ({ ...HOTELS[i % 2], id: `lp2${String(i).padStart(3, '0')}`, name: `Mock Hotel ${i + 1}`, stars: 3 + (i % 3), rating: 7 + (i % 28) / 10, net: 62 + ((i * 41) % 210), ssp: 0, latitude: 25.05 + (i % 12) / 50, longitude: 55.1 + (i % 9) / 40 }));
 
 export type LiteApiFailure = null | 'timeout' | 'refused' | 'lost' | 'pending';
 
@@ -33,6 +41,14 @@ export function createLiteApiMock(key = 'sand_mock') {
     payments: new Map<string, { secretKey: string; prebookId: string; offerId: string; amount: number; paid: boolean; replaced: boolean }>(),
     /** percent of a price that is LiteAPI's payment fee, added at a flight prebook */
     flightFee: 0,
+    /** milliseconds until each part of a search answer is sent; an answer in one piece comes with the last part */
+    pace: [0],
+    /** how many made-up connecting flights and hotels are added */
+    more: 0,
+    /** false: event streams are not known, the answer comes in one piece */
+    streams: true,
+    /** the next event stream breaks off after its first part */
+    breakOff: false,
     calls: [] as { method: string; path: string; body?: any }[],
   };
 
@@ -78,16 +94,40 @@ export function createLiteApiMock(key = 'sand_mock') {
     };
   }
 
-  function journey(body: any, f: typeof FLIGHTS[number], i: number) {
+  const wait = (ms: number) => new Promise((done) => { setTimeout(done, ms); });
+  const split = <T>(all: T[]): T[][] => state.pace.map((_, i) => all.filter((_x, n) => n % state.pace.length === i));
+  /** One message for each part, at the times in `pace`, and the closing ones straight after the last. */
+  function eventStream(parts: string[], closing: string[]): Response {
+    const { pace, breakOff } = state, enc = new TextEncoder(), began = Date.now();
+    state.breakOff = false;
+    return new Response(new ReadableStream({
+      async start(c) {
+        try {
+          for (const [i, part] of parts.entries()) {
+            await wait(began + pace[i] - Date.now());
+            if (breakOff && i) return c.error(new Error('connection lost'));
+            c.enqueue(enc.encode(part));
+          }
+          for (const part of closing) c.enqueue(enc.encode(part));
+          c.close();
+        } catch { /* nobody is listening any more */ }
+      },
+    }), { headers: { 'content-type': 'text/event-stream' } });
+  }
+
+  function journey(body: any, f: MockFlight) {
     const seats = body.adults + (body.children || 0);
     const total = Number(((f.net * seats * body.legs.length + 20 * (body.infants || 0)) * (1 + (body.margin?.rateSearch || 0) / 100)).toFixed(2));
-    const segments = body.legs.map((l: any, li: number) => {
-      const dep = Date.parse(`${l.date}T${['09:15', '21:40'][i % 2]}:00Z`);
-      const t = (ms: number) => new Date(ms).toISOString().slice(0, 19);
-      return {
-        segmentKey: token(8), stopCount: f.stops, originCode: l.origin, destinationCode: l.destination, departureTime: t(dep), arrivalTime: t(dep + f.dur * 60_000), direction: l.direction,
-        duration: { minutes: f.dur }, flight: { marketingNumber: String(100 + i * 10 + li) }, carrier: { marketingCode: f.code, marketingName: f.name, operatingCode: f.code },
-      };
+    const segments = body.legs.flatMap((l: any, li: number) => {
+      const start = Date.parse(`${l.date}T00:00:00Z`) + f.dep * 60_000;
+      const t = (min: number) => new Date(start + min * 60_000).toISOString().slice(0, 19);
+      const fly = (from: string, to: string, dep: number, arr: number, no: number) => ({
+        segmentKey: token(8), stopCount: f.stops, originCode: from, destinationCode: to, departureTime: t(dep), arrivalTime: t(arr), direction: l.direction,
+        duration: { minutes: arr - dep }, flight: { marketingNumber: String(no) }, carrier: { marketingCode: f.code, marketingName: f.name, operatingCode: f.code },
+      });
+      if (!f.via) return [fly(l.origin, l.destination, 0, f.dur, f.no + li)];
+      const change = 240 + f.wait!;
+      return [fly(l.origin, f.via, 0, 240, f.no + li), fly(f.via, l.destination, change, f.dur, f.no + 1000 + change + li)];
     });
     const offer = {
       offerId: `${token(120)}=`, expiration: new Date(Date.now() + 25 * 60_000).toISOString(), pricing: { display: { total, currency: body.currency, base: total, fees: 0, taxes: 0 } },
@@ -96,7 +136,7 @@ export function createLiteApiMock(key = 'sand_mock') {
       terms: { changeable: true, refundable: f.refundable, changeFee: { pricing: { display: { amount: 60, currency: body.currency } } }, refundFee: null },
       segmentFares: segments.map((s: any) => ({ segmentKey: s.segmentKey, cabin: 'Economy' })),
     };
-    return { journeyKey: token(16), totalDuration: { minutes: f.dur * segments.length }, legDurations: segments.map((s: any) => ({ direction: s.direction, duration: s.duration })), segments, offers: [offer] };
+    return { journeyKey: token(16), totalDuration: { minutes: f.dur * body.legs.length }, legDurations: body.legs.map((l: any) => ({ direction: l.direction, duration: { minutes: f.dur } })), segments, offers: [offer] };
   }
 
   const flightView = (b: any) => ({
@@ -117,18 +157,26 @@ export function createLiteApiMock(key = 'sand_mock') {
     state.calls.push({ method, path, body });
     const mode = () => { const f = state.failNext; state.failNext = null; return f; };
 
+    if (method === 'GET' && path === '/data/hotels') {
+      const ids = (url.searchParams.get('hotelIds') || '').split(',');
+      return json({ data: [...HOTELS, ...moreHotels(state.more)].filter((h) => ids.includes(h.id)).map((h) => ({ id: h.id, name: h.name, hotelDescription: '<p>Mock</p>', country: 'ae', city: h.city_name, latitude: h.latitude, longitude: h.longitude, address: h.address, main_photo: '', thumbnail: '', stars: h.stars, rating: h.rating, reviewCount: h.review_count })) });
+    }
     if (method === 'GET' && path.startsWith('/data/')) return json({ data: [{ code: 'GBP' }] });
 
     // hotels
     if (method === 'POST' && path === '/hotels/rates') {
       if (!body?.occupancies?.length || !body.checkin || !body.guestNationality || !(body.cityName || body.iataCode || body.aiSearch)) return fail(400, 4000, 'bad request');
       if (body.cityName === 'Reykjavik') return json({ error: { code: 2001, message: 'no availability found' } });
-      const data = HOTELS.map((h) => {
+      const all = [...HOTELS, ...moreHotels(state.more)].slice(0, body.limit || 200);
+      const data = all.map((h) => {
         const rt = hotelRates(body, h);
         state.offers.set(rt.offerId, { kind: 'hotel', rt, hotelId: h.id, name: h.name, checkin: body.checkin, checkout: body.checkout, currency: body.currency });
         return { hotelId: h.id, roomTypes: [rt] };
       });
-      return json({ data, hotels: HOTELS.map(({ net: _n, ssp: _s, board: _b, room: _r, tax: _t, free: _f, ...h }) => ({ ...h, main_photo: '' })), sandbox: !key.startsWith('prod_') });
+      const hotels = all.map(({ net: _n, ssp: _s, board: _b, room: _r, tax: _t, free: _f, ...h }) => ({ ...h, main_photo: '' })), sandbox = !key.startsWith('prod_');
+      if (body.stream && state.streams) return eventStream(split(data).map((rates) => `data: ${JSON.stringify({ rates, sandbox })}\n\n`), [`data: ${JSON.stringify({ hotels })}\n\n`, 'data: [DONE]\n\n']);
+      await wait(state.pace.at(-1)!);
+      return json({ data, hotels, sandbox });
     }
     if (method === 'POST' && path === '/rates/prebook') {
       const o = state.offers.get(body?.offerId);
@@ -173,12 +221,15 @@ export function createLiteApiMock(key = 'sand_mock') {
     // flights
     if (method === 'POST' && path === '/flights/rates') {
       if (!body?.legs?.length || !body.adults || !body.currency) return fail(400, 42000, 'bad request');
-      const journeys = FLIGHTS.map((f, i) => {
-        const j = journey(body, f, i);
+      const journeys = [...FLIGHTS, ...connecting(state.more)].slice(0, 400).map((f) => {
+        const j = journey(body, f);
         state.offers.set(j.offers[0].offerId, { kind: 'flight', j, pax: { adults: body.adults, children: body.children || 0, infants: body.infants || 0 } });
         return j;
       });
-      return json({ data: [{ journeys }] });
+      const sorted = (js: typeof journeys) => js.sort((a, b) => a.offers[0].pricing.display.total - b.offers[0].pricing.display.total);
+      if (req.headers.get('accept') === 'text/event-stream' && state.streams) return eventStream(split(journeys).map((js) => `event: rates-chunk\ndata: ${JSON.stringify({ data: [{ journeys: sorted(js) }] })}\n\n`), ['event: rates-complete\ndata: {}\n\n']);
+      await wait(state.pace.at(-1)!);
+      return json({ data: [{ journeys: sorted(journeys) }] });
     }
     if (method === 'POST' && path === '/flights/verify') {
       const o = state.offers.get(body?.offerId);

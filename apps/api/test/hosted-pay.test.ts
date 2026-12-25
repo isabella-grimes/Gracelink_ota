@@ -289,7 +289,8 @@ describe('visitor log', () => {
     expect(r.json.visits[0]).toMatchObject({ kind: 'page', path: '/ar/', referrer: 'www.google.com', city: 'London', country: 'GB', device: 'Phone · Safari · iPhone', locale: 'ar' });
     expect(r.json.visits[0].ip).toMatch(/^198\.51\.100\.\d+$/);
     expect(new Set(r.json.visits.map((v: any) => v.kind))).toEqual(new Set(['page', 'search', 'checkout']));
-    expect(r.text).not.toMatch(/hidden|4242/);
+    // only what was asked for: the times in the log can hold any digits
+    expect(r.json.visits.map((v: any) => `${v.path} ${v.detail} ${v.referrer}`).join('\n')).not.toMatch(/hidden|4242/);
     expect(r.json.last24h.countries[0].country).toBe('GB');
   });
 

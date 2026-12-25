@@ -1,43 +1,20 @@
 /** Results page: run the search, then sort / filter / render client-side. */
 import { sortOffers, type SortKey } from '@gracelink/core/merge';
 import type { NormalizedOffer, SearchResponse } from '@gracelink/core/schema';
-import { api, dateLabel, duration, esc, getCurrency, locale, money, searchStream, t, timeOf } from './common';
+import { api, dateLabel, duration, esc, locale, money, searchStream, t, timeOf } from './common';
+import { buildQuery } from './search-query';
 import { cancelBadge, payAtHotel, tc } from './stay';
 
 const AIRLINE_LOGO = (code: string) => `https://pics.avs.io/56/56/${encodeURIComponent(code)}.png`;
 
 interface Filters { stops: Set<number>; airlines: Set<string>; times: Set<string>; maxDuration?: number; maxPrice?: number; stars: Set<number>; minRating: number }
 
-const state: { resp?: SearchResponse; sort: SortKey; leg: number; filters: Filters } = {
-  sort: 'best', leg: 0,
+const state: { resp?: SearchResponse; /** more results are still coming */ searching: boolean; sort: SortKey; leg: number; filters: Filters } = {
+  searching: false, sort: 'best', leg: 0,
   filters: { stops: new Set(), airlines: new Set(), times: new Set(), stars: new Set(), minRating: 0 },
 };
 
 const $ = <T extends Element = HTMLElement>(s: string) => document.querySelector<T>(s)!;
-
-function buildQuery(p: URLSearchParams) {
-  const category = p.get('category') || 'flights';
-  const q: Record<string, unknown> = { category, locale: locale(), currency: getCurrency() };
-  if (category === 'flights') {
-    const trip = p.get('trip') || 'round';
-    q.tripType = trip;
-    if (trip === 'multi') {
-      q.legs = (p.get('legs') || '').split(',').filter(Boolean).map((l) => { const [o, d, dt] = l.split('-'); return { origin: o, destination: d, date: `${dt.slice(0, 4)}-${dt.slice(4, 6)}-${dt.slice(6, 8)}` }; });
-    } else {
-      q.origin = p.get('from'); q.destination = p.get('to'); q.departDate = p.get('depart');
-      if (trip === 'round' && p.get('return')) q.returnDate = p.get('return');
-    }
-    q.adults = Number(p.get('adults') || 1); q.children = Number(p.get('children') || 0); q.infants = Number(p.get('infants') || 0);
-    q.cabin = p.get('cabin') || 'economy';
-  } else {
-    q.location = p.get('location'); q.destination = p.get('dest') || p.get('location');
-    q.departDate = p.get('checkin'); q.returnDate = p.get('checkout');
-    const [a, r] = (p.get('guests') || '2:1').split(':');
-    q.adults = Number(a) || 2; q.rooms = Number(r) || 1; q.children = 0; q.infants = 0;
-  }
-  for (const k of Object.keys(q)) if (q[k] === null || q[k] === '') delete q[k];
-  return q;
-}
 
 function offersForView(): NormalizedOffer[] {
   const r = state.resp!;
@@ -163,6 +140,7 @@ function genericCard(o: NormalizedOffer) {
   </article>`;
 }
 
+let filtersHtml = '';
 function renderFilters(all: NormalizedOffer[]) {
   const box = $('[data-filters]');
   const cat = state.resp!.query.category;
@@ -185,7 +163,12 @@ function renderFilters(all: NormalizedOffer[]) {
   }
   if (maxP) html += `<h3>${esc(t('results.maxPrice'))}: <output data-out="price">${esc(money(state.filters.maxPrice ?? maxP, cur))}</output></h3><input type="range" data-f="maxPrice" min="0" max="${maxP}" step="${Math.max(1, Math.round(maxP / 100))}" value="${state.filters.maxPrice ?? maxP}">`;
   html += `<p><button type="button" class="link-btn" data-f-reset>${esc(t('results.reset'))}</button></p>`;
+  if (html === filtersHtml && box.childElementCount) return;
+  filtersHtml = html;
+  const used = document.activeElement as HTMLInputElement | null; // new results must not take the keyboard away from a filter
+  const again = used && box.contains(used) ? `[data-f="${used.dataset.f}"]${used.type === 'checkbox' ? `[value="${CSS.escape(used.value)}"]` : ''}` : '';
   box.innerHTML = html;
+  if (again) box.querySelector<HTMLElement>(again)?.focus({ preventScroll: true });
   box.querySelectorAll<HTMLInputElement>('input[data-f]').forEach((inp) => inp.addEventListener(inp.type === 'range' ? 'input' : 'change', () => {
     const f = state.filters as any;
     const k = inp.dataset.f!;
@@ -199,11 +182,14 @@ function renderFilters(all: NormalizedOffer[]) {
   }));
   box.querySelector('[data-f-reset]')!.addEventListener('click', () => {
     state.filters = { stops: new Set(), airlines: new Set(), times: new Set(), stars: new Set(), minRating: 0 };
-    renderFilters(all); renderList();
+    filtersHtml = ''; // the boxes on screen are ticked, whatever they were drawn with
+    if (state.resp) { renderFilters(offersForView()); renderList(); }
   });
 }
 
 function renderList() {
+  for (const b of document.querySelectorAll<HTMLButtonElement>('[data-sort]')) b.setAttribute('aria-pressed', String(b.dataset.sort === state.sort));
+  if (!state.resp) return; // still waiting for the first results
   const all = offersForView();
   const list = sortOffers(applyFilters(all), state.sort);
   const cat = state.resp!.query.category;
@@ -215,18 +201,89 @@ function renderList() {
   $('[data-sort-fastest]').hidden = !(cat === 'flights' || cat === 'transfers' || all.some((o) => o.duration));
   // sort button sub-labels: cheapest price / fastest duration for each sort
   for (const b of document.querySelectorAll<HTMLButtonElement>('[data-sort]')) {
-    b.setAttribute('aria-pressed', String(b.dataset.sort === state.sort));
     const top = sortOffers(applyFilters(all), b.dataset.sort as SortKey)[0];
     const sub = b.querySelector('small');
     if (sub) sub.textContent = top ? money(top.display_price ?? top.price, state.resp!.currency) + (top.duration && cat === 'flights' ? ' · ' + duration(top.duration) : '') : '';
   }
   const box = $('[data-list]');
   const noPartner = !state.resp!.providers.length;
-  document.querySelector('.results-layout')?.classList.toggle('no-partner', noPartner);
+  $('.results-layout').classList.toggle('no-partner', noPartner);
   if (noPartner) { box.innerHTML = askTeam(); return; }
-  if (!all.length) { box.innerHTML = askTeam('results.empty'); return; } // nothing found, so no filter to loosen
+  if (!all.length) { box.innerHTML = state.searching ? SKELETON : askTeam('results.empty'); return; } // nothing found, so no filter to loosen
   if (!list.length) { box.innerHTML = `<p class="notice">${esc(t('results.none'))}</p>`; return; }
-  box.innerHTML = list.slice(0, 150).map((o) => (o.category === 'flights' ? flightCard(o) : o.category === 'hotels' ? hotelCard(o) : genericCard(o))).join('');
+  drawCards(box, list.slice(0, 150));
+}
+
+const SKELETON = '<div class="skeleton"></div>'.repeat(3);
+const drawn = new WeakMap<Element, string>();
+
+/**
+ * Draws the list. Cards that are already there stay the same elements, with the photos they have loaded and the
+ * keyboard focus. When the top of the list is out of sight, what the visitor is looking at stays where it is;
+ * otherwise cards that make room for better offers glide to their new place.
+ */
+function drawCards(box: HTMLElement, list: NormalizedOffer[]) {
+  const have = new Map<string, HTMLElement>();
+  for (const el of box.querySelectorAll<HTMLElement>(':scope > [data-id]')) { have.set(el.dataset.id!, el); el.classList.remove('is-new'); }
+  const update = have.size > 0;
+  const cards = list.map((o) => {
+    const html = o.category === 'flights' ? flightCard(o) : o.category === 'hotels' ? hotelCard(o) : genericCard(o);
+    const old = have.get(o.id);
+    if (old && drawn.get(old) === html) return old;
+    const box = document.createElement('template');
+    box.innerHTML = html;
+    const el = box.content.firstElementChild as HTMLElement;
+    el.dataset.id = o.id;
+    if (update && !old) el.classList.add('is-new');
+    drawn.set(el, html);
+    return el;
+  });
+
+  const keep = new Set<Element>(cards), header = document.querySelector('.site-header')?.getBoundingClientRect().bottom ?? 0;
+  const seen: { el: HTMLElement; top: number }[] = []; // the cards on screen that stay, from the top
+  for (const el of have.values()) {
+    const { top, bottom } = el.getBoundingClientRect();
+    if (top > innerHeight) break;
+    if (bottom > header && keep.has(el)) seen.push({ el, top });
+  }
+  const inView = box.getBoundingClientRect().top < header ? seen[0] : undefined;
+  const focus = box.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
+  const card = focus?.closest<HTMLElement>('[data-id]'), nth = card ? [...card.querySelectorAll('a')].indexOf(focus as HTMLAnchorElement) : -1;
+
+  for (const el of [...box.children]) if (!keep.has(el)) el.remove();
+  let at = box.firstElementChild;
+  for (const el of cards) if (el === at) at = at.nextElementSibling; else box.insertBefore(el, at);
+
+  if (inView) scrollBy({ top: inView.el.getBoundingClientRect().top - inView.top, behavior: 'instant' });
+  if (state.searching && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    for (const [el, by] of seen.map(({ el, top }) => [el, top - el.getBoundingClientRect().top] as const)) {
+      if (Math.abs(by) > 1) el.animate([{ transform: `translateY(${by}px)` }, { transform: 'none' }], { duration: 400, easing: 'ease-out' });
+    }
+  }
+  if (card && nth >= 0 && document.activeElement !== focus) cards.find((el) => el.dataset.id === card.dataset.id)?.querySelectorAll('a')[nth]?.focus({ preventScroll: true });
+}
+
+/**
+ * New results wait while the visitor is busy in the list or the filters, so that nothing moves away under their finger
+ * or pointer: until they have rested for a moment, but not for ever.
+ */
+function whenAtRest(show: () => void): { soon(): void; now(): void; stop(): void } {
+  const REST = 900, LONGEST = 5000;
+  let busy = 0, pressed = false, asked = 0, timer: ReturnType<typeof setTimeout> | undefined;
+  const note = () => { busy = performance.now(); };
+  const area = $('.results-layout');
+  for (const e of ['pointermove', 'wheel', 'keydown', 'input']) area.addEventListener(e, note, { passive: true });
+  area.addEventListener('pointerdown', () => { pressed = true; note(); }, { passive: true });
+  for (const e of ['pointerup', 'pointercancel']) addEventListener(e, () => { if (pressed) note(); pressed = false; }, { passive: true });
+  addEventListener('scroll', note, { passive: true });
+  const stop = () => { clearTimeout(timer); timer = undefined; };
+  const now = () => { stop(); show(); };
+  const check = () => {
+    timer = undefined;
+    const t = performance.now(), rest = t - busy;
+    if (pressed || (busy && rest < REST && t - asked < LONGEST)) timer = setTimeout(check, Math.max(50, REST - rest)); else now();
+  };
+  return { soon() { if (!timer) { asked = performance.now(); check(); } }, now, stop };
 }
 
 /**
@@ -249,14 +306,17 @@ function askTeam(text = 'results.noPartner'): string {
 function renderProviders() {
   const r = state.resp!;
   $('[data-providers]').innerHTML = `<strong>${esc(t('results.providers'))}:</strong> ` + r.providers.map((p) =>
-    `<span title="${esc(p.error || '')}">${esc(p.provider_name)} ${p.status === 'ok' || p.status === 'cached' ? '✓ ' + p.count : '—'}</span>`).join('');
+    `<span title="${esc(p.error || '')}">${esc(p.provider_name)} ${p.status === 'searching' ? '… ' + (p.count || '') : p.status === 'ok' || p.status === 'cached' ? '✓ ' + p.count : '—'}</span>`).join('');
 }
 
 function renderLegTabs() {
   const r = state.resp!;
   const box = $('[data-leg-tabs]');
   if (!r.legs?.length) { box.innerHTML = ''; return; }
-  box.innerHTML = r.legs.map((l, i) => `<button type="button" class="chip ${i === state.leg ? 'on' : ''}" data-leg="${i}">${esc(t('results.leg', { n: i + 1 }))}: ${esc(l.leg.origin)} → ${esc(l.leg.destination)} · ${esc(dateLabel(l.leg.date, { day: 'numeric', month: 'short' }))}</button>`).join('');
+  const html = r.legs.map((l, i) => `<button type="button" class="chip ${i === state.leg ? 'on' : ''}" data-leg="${i}">${esc(t('results.leg', { n: i + 1 }))}: ${esc(l.leg.origin)} → ${esc(l.leg.destination)} · ${esc(dateLabel(l.leg.date, { day: 'numeric', month: 'short' }))}</button>`).join('');
+  if (drawn.get(box) === html) return;
+  drawn.set(box, html);
+  box.innerHTML = html;
   box.querySelectorAll<HTMLButtonElement>('[data-leg]').forEach((b) => b.addEventListener('click', () => { state.leg = Number(b.dataset.leg); renderLegTabs(); renderFilters(offersForView()); renderList(); }));
 }
 
@@ -277,24 +337,43 @@ export async function initResults() {
   // on phones, results come first; filters stay one tap away
   if (matchMedia('(max-width: 979px)').matches) $('[data-filters-box]').removeAttribute('open');
   for (const b of document.querySelectorAll<HTMLButtonElement>('[data-sort]')) b.addEventListener('click', () => { state.sort = b.dataset.sort as SortKey; renderList(); });
-  let current: AbortController | undefined;
-  const show = (r: SearchResponse) => { state.resp = r; renderProviders(); renderLegTabs(); renderFilters(offersForView()); renderList(); };
+  document.body.style.overflowAnchor = 'none'; // drawCards keeps the list in place itself, also in browsers that do not
+  let current: AbortController | undefined, newest: SearchResponse;
+  const status = $('[data-status]');
+  const updates = whenAtRest(() => { state.resp = newest; renderProviders(); renderLegTabs(); renderFilters(offersForView()); renderList(); });
+  const busy = (on: boolean, text = '') => { state.searching = on; $('.results-layout').classList.toggle('is-searching', on); status.textContent = text; };
   const run = async () => {
     current?.abort(); // e.g. the currency was changed while searching
-    const mine = (current = new AbortController());
-    state.leg = 0;
-    $('[data-list]').innerHTML = '<div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>';
-    $('[data-status]').textContent = t('results.searching');
-    try {
-      const all = await searchStream<SearchResponse>(buildQuery(p), (r) => { if (current === mine) { show(r); $('[data-status]').textContent = t('results.more'); } }, mine.signal);
+    updates.stop();
+    const mine = (current = new AbortController()), query = buildQuery(p);
+    let shown = false;
+    const show = (r: SearchResponse, last = false) => {
       if (current !== mine) return;
-      $('[data-status]').textContent = '';
-      show(all);
+      newest = r;
+      // this line is also what screen readers say: the list is too long to be read out each time it changes
+      if (last) busy(false, r.offers.length ? t('results.done', { n: r.offers.length }) : ''); else busy(true, t('results.more'));
+      if (shown) updates.soon(); else updates.now();
+      shown = true;
+    };
+    state.leg = 0;
+    state.resp = undefined;
+    filtersHtml = '';
+    $('[data-list]').innerHTML = SKELETON;
+    busy(true, t('results.searching'));
+    try {
+      const ask = () => searchStream<SearchResponse>(query, show, mine.signal);
+      // a lost connection, e.g. on a train: once more; the server has kept the results or is still searching
+      const all = await ask().catch(async (e) => {
+        if (current !== mine || (e as any).status) throw e;
+        await new Promise((r) => { setTimeout(r, 1000); });
+        return ask();
+      });
+      show(all, true);
     } catch (e) {
       if (current !== mine) return;
-      const body = (e as any).body;
-      $('[data-status]').textContent = '';
-      $('[data-list]').innerHTML = `<p class="notice">${esc(body?.issues?.[0]?.message || (e as Error).message || t('results.error'))}</p>`;
+      const text = (e as any).body?.issues?.[0]?.message || ((e as any).status && (e as Error).message) || t('results.error');
+      busy(false, shown ? text : ''); // what has come stays
+      if (!shown) $('[data-list]').innerHTML = `<p class="notice">${esc(text)}</p>`;
     }
   };
   await run();

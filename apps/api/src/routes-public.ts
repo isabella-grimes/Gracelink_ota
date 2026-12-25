@@ -4,7 +4,7 @@ import * as z from 'zod';
 import { CATEGORIES, GlobalVisaRequestSchema, PRIVATE_CONTENT_KEYS, PURPOSE_NAMES, ServiceRequestSchema, countryName, globalVisaMessage, offeredTo, publicGeneralServices, publicGlobalVisa, serviceMessage, type VisaSetup, leadDetails, leadReference, maskIqama, publicTamreerResult, publicVisaInfo, VisaCheckSchema, VisaRequestSchema, VisaSetupSchema, visaMessage, whatsappMessage, whatsappUrl, type SearchQuery } from '@gracelink/core';
 import type { AppContext } from './platform';
 import { buildAdapter, getAllContent, getContent, getConnector, getSettings, listConnectors, loadSecrets, now, postbackConfig } from './repo';
-import { loadOwnBooking, loadStoredOffer, makeContext, rateLimitAllow, routeOf, runSearch, writeProviderLogs } from './search';
+import { loadOwnBooking, loadStoredOffer, makeContext, MAX_SHARED, rateLimitAllow, routeOf, runSearch, sharedSearch, startSearch, writeProviderLogs } from './search';
 import { encryptSecret, hashIp, shortId, timingSafeEqual, visaTravellersAad } from './security';
 import { hasTamreerCredentials, tamreerCheck } from './tamreer';
 import { currentWeather } from './weather';
@@ -57,10 +57,11 @@ async function limitPublic(app: AppContext, c: any, bucket: string, perMinute: n
   return rateLimitAllow(app, `pub:${bucket}:${await hashIp(ip, app.env.IP_HASH_SALT)}`, perMinute, 60);
 }
 
-publicRoutes.post('/search', async (c) => {
-  const app = c.get('app');
+/** The search in a request, or the answer that says why it is not accepted. */
+async function readSearch(app: AppContext, c: Context<HEnv>): Promise<SearchQuery | Response> {
   const settings = await getSettings(app.db);
-  if (!(await limitPublic(app, c, 'search', settings.publicSearchPerMinute))) return c.json({ error: 'Too many searches, please wait a minute.' }, 429);
+  const tooMany = () => c.json({ error: 'Too many searches, please wait a minute.' }, 429);
+  if (!(await limitPublic(app, c, 'search_requests', settings.publicSearchPerMinute * 4))) return tooMany();
   let body: unknown;
   try { body = await c.req.json(); } catch { return c.json({ error: 'Invalid JSON' }, 400); }
   const parsed = SearchInput.safeParse(body);
@@ -75,7 +76,29 @@ publicRoutes.post('/search', async (c) => {
     currency,
     country: placeOf(app, c).country ?? undefined,
   };
-  logVisit(app, c, { kind: 'search', path: '/search/', detail: `${v.category}: ${v.category === 'flights' && v.tripType === 'multi' ? (v.legs ?? []).map((l) => `${l.origin}-${l.destination}`).join(', ') : v.location || routeOf(q)}`, locale: v.locale });
+  // joining a search that is already under way asks no partner anything: only new searches count towards the limit
+  if (!sharedSearch(app, q) && !(await limitPublic(app, c, 'search', settings.publicSearchPerMinute))) return tooMany();
+  return q;
+}
+
+/**
+ * Sent by the search form the moment Search is pressed: while the results page is still loading, partners are already
+ * searching, and that page's own request joins this one.
+ */
+publicRoutes.post('/search/start', async (c) => {
+  const app = c.get('app');
+  if (!app.searches || app.searches.size >= MAX_SHARED) return c.body(null, 204); // the results page starts it
+  const q = await readSearch(app, c);
+  if (q instanceof Response) return q;
+  app.defer(startSearch(app, q).result);
+  return c.body(null, 202);
+});
+
+publicRoutes.post('/search', async (c) => {
+  const app = c.get('app');
+  const q = await readSearch(app, c);
+  if (q instanceof Response) return q;
+  logVisit(app, c, { kind: 'search', path: '/search/', detail: `${q.category}: ${q.category === 'flights' && q.tripType === 'multi' ? (q.legs ?? []).map((l) => `${l.origin}-${l.destination}`).join(', ') : q.location || routeOf(q)}`, locale: q.locale });
   c.header('cache-control', 'no-store');
   if (!(c.req.header('accept') || '').includes('text/event-stream')) return c.json(await runSearch(app, q));
   // results as they come in: one "data:" line per update, the last one marked `done`

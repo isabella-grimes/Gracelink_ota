@@ -76,8 +76,8 @@ export async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 /**
- * Search whose results come in while slower partners are still answering: `onUpdate` gets what is
- * there so far, the returned promise the complete result.
+ * Search whose results come in while partners are still answering: `onUpdate` gets what is there so far, the
+ * returned promise the complete result. An error without `status` means that the connection was lost.
  */
 export async function searchStream<T>(query: unknown, onUpdate: (r: T) => void, signal?: AbortSignal): Promise<T> {
   const r = await fetch(api('/search'), { method: 'POST', headers: { 'content-type': 'application/json', accept: 'text/event-stream' }, body: JSON.stringify(query), signal });
@@ -98,7 +98,7 @@ export async function searchStream<T>(query: unknown, onUpdate: (r: T) => void, 
       text = text.slice(end + 2);
       if (!line.startsWith('data: ')) continue;
       const m = JSON.parse(line.slice(6)) as { done: boolean; result?: T; error?: string };
-      if (m.error || !m.result) throw new Error(m.error || t('results.error'));
+      if (m.error || !m.result) throw Object.assign(new Error(m.error || t('results.error')), { status: 500 });
       if (m.done) return m.result;
       onUpdate(m.result);
     }

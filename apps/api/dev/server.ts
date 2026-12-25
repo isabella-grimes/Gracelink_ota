@@ -27,7 +27,7 @@ if (!vars.ENCRYPTION_KEY) {
 const env = { ...vars, ENVIRONMENT: vars.ENVIRONMENT || 'development' } as unknown as Env;
 const db = new NodeDb(vars.SQLITE_FILE || join(import.meta.dirname, '..', 'dev.sqlite'));
 const cache = new MemoryCache();
-const ctx: AppContext = { db, cache, env, defer: (p) => { p.catch((e) => console.error('deferred task failed', e)); }, isDev: env.ENVIRONMENT === 'development' };
+const ctx: AppContext = { db, cache, env, defer: (p) => { p.catch((e) => console.error('deferred task failed', e)); }, isDev: env.ENVIRONMENT === 'development', searches: new Map() };
 
 const app = createApp(() => ctx);
 const port = Number(vars.PORT || 8787);
@@ -40,6 +40,9 @@ const mock = env.ENVIRONMENT === 'development' && vars.DEV_BOOKING_MOCK === 'tru
     })
   : null;
 if (mock) {
+  // to see how a slow search looks: DEV_LITEAPI_PACE=1500,2500,4000,8000 (when results arrive) and DEV_LITEAPI_MORE=60 (made-up flights and hotels)
+  if (vars.DEV_LITEAPI_PACE) mock.liteapi.pace = vars.DEV_LITEAPI_PACE.split(',').map(Number);
+  mock.liteapi.more = Number(vars.DEV_LITEAPI_MORE || 0);
   env.DEV_DUFFEL_BASE ||= mock.duffelBase;
   env.DEV_LITEAPI_BASE ||= mock.liteApiBase;
   env.DEV_VIATOR_BASE ||= mock.viatorBase;

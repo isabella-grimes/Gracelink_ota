@@ -115,6 +115,7 @@ const ctx: AppContext = {
   env,
   defer: (p) => { p.catch((e) => console.error('deferred task failed', e)); },
   isDev: env.ENVIRONMENT === 'development',
+  searches: new Map(),
   rebuildSite: SITE_DIR ? rebuildSite : undefined,
 };
 

@@ -6,6 +6,7 @@ export * from './mapping';
 export * from './parse-response';
 export * from './ssrf';
 export * from './http';
+export * from './sse';
 export * from './hash';
 export * from './connector-def';
 export * from './adapter';

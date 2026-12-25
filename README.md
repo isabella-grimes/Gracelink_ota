@@ -32,12 +32,35 @@ Browser ──► Cloudflare Pages (static pages + /admin)
                                                                               └─ Cloudflare Email Service (booking confirmations)
 ```
 
-- `POST /api/search` calls every enabled connector for the category in parallel, skips the ones that are slow, failing or rate-limited, converts currencies, merges duplicates (keeping the cheapest and listing the others as alternatives), caches the merged result and stores it for 6 hours so redirects can be rebuilt on the server.
+- `POST /api/search` calls every enabled connector for the category in parallel, skips the ones that are slow, failing or rate-limited, converts currencies, merges duplicates (keeping the cheapest and listing the others as alternatives), caches the merged result and stores it for 6 hours so redirects can be rebuilt on the server. The results page asks with `Accept: text/event-stream` and gets the results as they come in.
+- `POST /api/search/start` is sent the moment a visitor presses Search, while the results page is still loading. See [How fast a search is](#how-fast-a-search-is).
 - `GET /api/go/:searchId/:offerId` builds the partner deep link on the server with a fresh sub-ID, checks the host against the connector's allow-list, logs the click and answers with a 302. Failed redirects are logged and sent to `/redirect-error/`.
 - `GET|POST /api/postback/:connectorId/:token` receives conversion and commission postbacks and matches them to clicks by sub-ID.
 - `GET /api/checkout/quote` re-prices a GraceLink fare with the supplier; `POST /api/checkout/book` stores the passengers (encrypted) and opens a Stripe Checkout page; `POST /api/payments/stripe/webhook` moves the booking on once the card is authorised. See [Direct selling](#direct-selling-own-ota).
 - `POST /api/booking/lookup`, `POST /api/booking/pdf` and `POST /api/booking/invoice` let customers see their booking and download its confirmation and invoice as PDF, with their reference and email.
 - A cron trigger every 15 minutes updates connector health, finishes bookings whose webhook never came, expires unpaid checkouts, erases passport details after the retention period and prunes old logs.
+
+### How fast a search is
+
+Almost all of the waiting is for the partner: a full LiteAPI flight search took 4 to 14 seconds in December 2026, GraceLink's own server adds about 0.2 seconds. So the site does this:
+
+- **It starts at once.** Pressing Search starts the search on the server while the results page is still loading, and the page then joins it. This works on your own server; on Cloudflare one request cannot wait for the work of another, so there the results page starts the search.
+- **It shows results as they come in.** Partners are asked at the same time, and each one's results appear as soon as they are there. LiteAPI sends its flights and hotels in parts, and each part is shown when it arrives. A line above the list says that more results are coming. New results wait while the visitor is scrolling, pointing or filtering, and what they are looking at stays in its place.
+- **Equal searches are shared.** Visitors who search for the same thing at the same time share one search (own server), and finished results are kept for 10 minutes (**Settings → Search cache**). Results that broke off half-way are shown, but not kept.
+- **It loads the scripts of a page in one go** (`apps/web/preload-scripts.mjs`), which saves a phone several trips to the server.
+
+**Where to see it:** in the admin panel under **Logs**, the LiteAPI requests say how live results went:
+
+| Note behind `flight_rates` or `hotel_rates` | Meaning |
+|---|---|
+| `live, first results after 2.1 s` | LiteAPI sent its results in parts; the first ones came after this time |
+| `in one piece, to check the live results` | Sent together with a live request, to see whether live results work with your account. This happens once for flights and once for hotels each time the server has been started |
+| `in one piece, live results are off for now` | Only the answer in one piece had results. Live results are tried again after 6 hours |
+| `in one piece, live results failed` | The live answer broke down, so the same search was sent again the other way |
+
+LiteAPI sends the names and photos of hotels only at the end of a live answer. So that hotels can be shown earlier, their names are asked for separately (`hotel_names`, free of charge) and kept for a week, or until the server is started again.
+
+If searches are still slow, look at the time of the first results in the log and ask LiteAPI support about it. For hotels you can also shorten **LiteAPI search time** on the LiteAPI hotels page: LiteAPI then answers sooner, with the rates it has by then.
 
 ## Local development
 
@@ -55,7 +78,7 @@ npm run mock --workspace apps/api   # optional: fake hotel partner on :8790 (nee
 #   it also mocks Tamreer (Muqeem visa checks): set DEV_TAMREER_BASE=http://localhost:8790 in apps/api/.dev.vars, then use App ID TestApp1 / App Key test-app-key-123
 ```
 
-To try direct booking without real Duffel, LiteAPI, Viator or Stripe accounts, set `DEV_ALLOW_PRIVATE_NETWORK=true` and `DEV_BOOKING_MOCK=true` in `apps/api/.dev.vars`. The dev API then serves a fake Duffel, LiteAPI, Viator and Stripe under `/__mock`. In the admin panel, save the Duffel token `duffel_test_localmock` (Booking suppliers → Duffel), the LiteAPI key `sand_localmock` (Booking suppliers → LiteAPI), the Viator key `viator-localmock-0001` (Booking suppliers → Viator; its card form comes from Viator's own server and refuses the fake booking, so the last step only works in the automated tests) and the Stripe secret key `sk_test_localmock1234` (set `DEV_MOCK_LITEAPI_KEY=prod_localmock` to act like a live LiteAPI key) with any webhook secret of the form `whsec_` plus 10 characters (Payments). Then switch on online booking under Selling & pricing. The fake Stripe page has a "Pay" button that confirms at once. The mock only runs when `ENVIRONMENT=development`.
+To try direct booking without real Duffel, LiteAPI, Viator or Stripe accounts, set `DEV_ALLOW_PRIVATE_NETWORK=true` and `DEV_BOOKING_MOCK=true` in `apps/api/.dev.vars`. The dev API then serves a fake Duffel, LiteAPI, Viator and Stripe under `/__mock`. In the admin panel, save the Duffel token `duffel_test_localmock` (Booking suppliers → Duffel), the LiteAPI key `sand_localmock` (Booking suppliers → LiteAPI), the Viator key `viator-localmock-0001` (Booking suppliers → Viator; its card form comes from Viator's own server and refuses the fake booking, so the last step only works in the automated tests) and the Stripe secret key `sk_test_localmock1234` (set `DEV_MOCK_LITEAPI_KEY=prod_localmock` to act like a live LiteAPI key) with any webhook secret of the form `whsec_` plus 10 characters (Payments). Then switch on online booking under Selling & pricing. The fake Stripe page has a "Pay" button that confirms at once. The mock only runs when `ENVIRONMENT=development`. To see how results come in, set `DEV_LITEAPI_PACE=1500,2500,4000` (the fake LiteAPI sends its results in parts, after this many milliseconds) and `DEV_LITEAPI_MORE=60` (that many more flights and hotels).
 
 Open http://localhost:4321/admin/, enter the `SETUP_TOKEN` from `.dev.vars`, and create the super admin.
 
@@ -352,6 +375,7 @@ Good to know:
 - **Money (LiteAPI takes the card):** the card form opens on GraceLink's checkout, inside a frame from Stripe. Your markup rules are not added; the price already contains your commission. A hotel whose price would be below LiteAPI's public minimum is left out, so if few hotels appear, raise the commission. LiteAPI ignores the commission % for flights unless flight margins are switched on for your account, and may add its own payment fee, which the customer sees before paying. The books show the commission as *Commission receivable (LiteAPI)* until you record the payout. If LiteAPI does not state a commission, nothing is posted.
 - **Price floor:** with "Never sell below LiteAPI's suggested selling price" on, a hotel is never sold below that price, even if your markup is lower.
 - **Fees at the hotel:** taxes the guest pays on arrival are shown in results, at checkout and on the booking.
+- **Live results:** flights and hotels appear on the page while LiteAPI is still searching. See [How fast a search is](#how-fast-a-search-is).
 - **Flight payment mode:** leave it on *Automatic* unless LiteAPI support says your account needs another setting.
 - **Not covered yet:** hotel searches with children (LiteAPI needs their ages) and multi-city flights. LiteAPI does not list e-ticket numbers, so the airline reference is shown instead.
 - This is separate from the [LiteAPI hotels](#liteapi-hotels) partner connection, which sends travellers to LiteAPI's own booking site. Switch on one of the two for hotels, otherwise the same hotel can appear twice.

@@ -1,6 +1,7 @@
 /** Search form: category tabs, visa and general services, autocomplete combobox, travellers popover, multi-city legs, validation. */
 import { exactCountry, findCountries } from '@gracelink/core/countries';
 import { addDays, esc, getJson, isoDate, locale, localeHref, t } from './common';
+import { startSearch } from './search-query';
 import { serviceHref, type VisaInfo } from './services';
 
 type Place = { code: string; name: string; city?: string; country?: string; type: string };
@@ -301,6 +302,7 @@ export function initSearchForm() {
       if (cat === 'hotels') out.set('guests', $<HTMLSelectElement>('select[name="guests"]').value);
       else if (cat === 'tours') out.set('guests', `${$<HTMLSelectElement>('select[name="pax"]').value}:1`);
     }
+    startSearch(out);
     location.href = form.getAttribute('action') + '?' + out.toString();
   });
 }

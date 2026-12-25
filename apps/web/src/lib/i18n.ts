@@ -151,7 +151,7 @@ const en = {
   'bk.status.failed.s': 'Not booked', 'bk.status.expired.s': 'Payment time ran out',
   'bk.explain.failed.s': 'This booking could not be completed. If your bank shows a hold for this payment, it is released automatically within a few days.',
   'bk.explain.waiting.s': 'This booking is still being confirmed. This can take a few hours. We will email you.',
-  'results.more': 'More partners are still answering…',
+  'results.more': 'More results are still coming in…', 'results.done': 'Search complete: {n} results',
   'bk.explain.waiting.h': 'The hotel is still confirming this booking. This can take a few hours. Your card is on hold, not charged, and we will email you.',
   'terms.title': 'Booking terms',
   // tours booked on this site; keys ending in .t replace the flight wording
@@ -327,7 +327,7 @@ const ar: Record<Key, string> = {
   'bk.status.failed.s': 'لم يتم الحجز', 'bk.status.expired.s': 'انتهت مهلة الدفع',
   'bk.explain.failed.s': 'تعذّر إتمام هذا الحجز. إذا ظهر مبلغ محجوز لدى البنك لهذه العملية فسيُلغى تلقائياً خلال بضعة أيام.',
   'bk.explain.waiting.s': 'ما زال هذا الحجز قيد التأكيد، وقد يستغرق ذلك بضع ساعات، وسنراسلك بالبريد الإلكتروني.',
-  'results.more': 'ما زال بعض الشركاء يرسلون نتائجهم…',
+  'results.more': 'ما زالت النتائج تصل…', 'results.done': 'اكتمل البحث: {n} نتيجة',
   'bk.explain.waiting.h': 'ما زال الفندق يؤكد هذا الحجز، وقد يستغرق ذلك بضع ساعات. المبلغ محجوز على بطاقتك ولم يُخصم، وسنراسلك بالبريد الإلكتروني.',
   'terms.title': 'شروط الحجز',
   'results.directNote.t': 'يبيعها شريك الجولات لدينا · دفع آمن بالبطاقة · التذكرة بالبريد',

@@ -19,10 +19,14 @@
  * GraceLink's own pricing rules add the markup. When the traveller pays LiteAPI, the margin sent with
  * the search is GraceLink's commission and the price is final. Test mode: a key starting "sand_" or "sandbox_" uses the sandbox, where nothing is booked or charged.
  * Personal data is sent only when booking and never logged.
+ *
+ * Search results are shown as they come in: LiteAPI sends them as an event stream (flights with
+ * "Accept: text/event-stream", hotels with "stream": true). See `liveOrWhole` for the safety net.
  */
 import type { AdapterContext, ClickContext, HealthResult, NormalizeResult, ProviderAdapter, RawResult } from '../adapter';
 import { offerId } from '../adapter';
 import { HttpError, type SafeResponse } from '../http';
+import { sseReader } from '../sse';
 import type { NormalizedOffer, SearchQuery } from '../schema';
 import { occupancies } from '../template';
 import { FALLBACK_PLACES } from '../places';
@@ -101,6 +105,7 @@ export const LITEAPI_HOTELS_DEFAULTS: LiteApiHotelsConfig = {
 /** LiteAPI offer ids are long opaque tokens (often 600+ characters). */
 const OFFER_ID = /^[A-Za-z0-9_=+/.~-]{1,6000}$/;
 const BOOKING_ID = /^[A-Za-z0-9_-]{1,80}$/;
+const HOTEL_ID = /^[A-Za-z0-9_-]{1,40}$/;
 const TRANSACTION_ID = /^[A-Za-z0-9_-]{4,200}$/;
 export const LITEAPI_PUBLISHABLE_KEY = /^pk_(test|live)_[A-Za-z0-9]{10,300}$/;
 /** currencies GraceLink can charge by card (Admin → Selling narrows this further) */
@@ -158,6 +163,9 @@ export function hotelPlace(q: Pick<SearchQuery, 'destination' | 'location'>): Re
 }
 
 // ---------------- shared by flights and hotels ----------------
+
+/** how long live results stay off when only the answer in one piece had results */
+const LIVE_OFF_SECONDS = 6 * 3600;
 
 abstract class LiteApiBase {
   abstract readonly supplier: string;
@@ -220,34 +228,120 @@ abstract class LiteApiBase {
 
   protected currencyFor(q: SearchQuery): string { return CARD_CURRENCIES.has(q.currency) ? q.currency : this.common.fallbackCurrency; }
 
-  protected send(ctx: AdapterContext, method: 'GET' | 'POST' | 'PUT', url: string, label: string, body?: unknown): Promise<SafeResponse> {
+  protected send(ctx: AdapterContext, method: 'GET' | 'POST' | 'PUT', url: string, label: string, body?: unknown, opts: { accept?: string; onText?: (piece: string) => boolean; /** for the log */ note?: string } = {}): Promise<SafeResponse> {
     const key = ctx.secrets.api_key;
     if (!key) throw new HttpError('LiteAPI key is not set (Admin → Booking suppliers → LiteAPI)');
-    const headers: Record<string, string> = { 'x-api-key': key, accept: 'application/json' };
+    const headers: Record<string, string> = { 'x-api-key': key, accept: opts.accept ?? 'application/json' };
     if (body !== undefined) headers['content-type'] = 'application/json';
-    return ctx.fetch({ url, method, headers, body: body === undefined ? undefined : JSON.stringify(body) }, label);
+    const at = ctx.exchanges?.length;
+    const answer = ctx.fetch({ url, method, headers, body: body === undefined ? undefined : JSON.stringify(body), ...(opts.onText ? { onText: opts.onText } : {}) }, label);
+    if (opts.note && ctx.exchanges?.[at]) ctx.exchanges[at].note = opts.note;
+    return answer;
   }
 
   protected json(res: SafeResponse): any { try { return JSON.parse(res.text); } catch { return null; } }
 
+  private textOf(e: any): string {
+    return plainText(typeof e === 'string' ? e : [e.message, e.description].filter((x: unknown) => typeof x === 'string' && x).join(': '), 300);
+  }
+
   /** LiteAPI's error from a response: { error: { code, message, description } }. */
   protected errorOf(res: SafeResponse): { code?: string; message: string } | null {
     const e = this.json(res)?.error;
-    if (e) {
-      const text = typeof e === 'string' ? e : [e.message, e.description].filter((x: unknown) => typeof x === 'string' && x).join(': ');
-      return { code: e.code != null ? String(e.code) : undefined, message: plainText(text || `HTTP ${res.status}`, 300) };
-    }
+    if (e) return { code: e.code != null ? String(e.code) : undefined, message: this.textOf(e) || `HTTP ${res.status}` };
     return res.status >= 400 ? { message: `LiteAPI HTTP ${res.status}` } : null;
   }
 
-  protected async call(ctx: AdapterContext, method: 'GET' | 'POST' | 'PUT', url: string, label: string, body?: unknown): Promise<any> {
-    const res = await this.send(ctx, method, url, label, body);
+  protected async call(ctx: AdapterContext, method: 'GET' | 'POST' | 'PUT', url: string, label: string, body?: unknown, note?: string): Promise<any> {
+    return this.parsed(await this.send(ctx, method, url, label, body, { note }));
+  }
+
+  /** The JSON of an answer; throws LiteAPI's own error. */
+  protected parsed(res: SafeResponse): any {
     const e = this.errorOf(res);
     if (res.status === 401 || res.status === 403) throw new HttpError(`LiteAPI refused this request (HTTP ${res.status})${e ? `: ${e.message}` : ''}. Check the API key and that this product is switched on in your LiteAPI account.`, res.status, res);
     if (e) throw new HttpError(e.message, res.status, res);
     const j = this.json(res);
     if (!j) throw new HttpError('LiteAPI sent an answer that could not be read', res.status, res);
     return j;
+  }
+
+  /**
+   * Sends a search and reads its answer while it arrives. `take` gets each message of the event stream and says whether
+   * it had results and whether it was the last one. Never throws: after a timeout or a lost connection, what had come
+   * still counts (`cut`). `answer` is set when LiteAPI sent one piece of JSON instead, such as an error.
+   */
+  protected async listen(ctx: AdapterContext, url: string, label: string, accept: string, body: unknown, take: (event: string, x: any) => { results: boolean; last?: boolean }): Promise<{ answer?: SafeResponse; error?: Error; cut?: Error }> {
+    let json: boolean | undefined, over = false, any = false, error: Error | undefined;
+    const started = Date.now(), at = ctx.exchanges?.length;
+    const reader = sseReader(({ event, data }) => {
+      if (over) return;
+      if (data.trim() === '[DONE]') { over = true; return; }
+      try {
+        const x = JSON.parse(data);
+        const e = x?.error ?? (event === 'error' ? x : null);
+        if (e) error = Object.assign(new HttpError(this.textOf(e) || 'LiteAPI could not finish this search'), { code: String(e.code ?? '') });
+        const { results, last } = take(event, x);
+        if (results && !any && ctx.exchanges?.[at]) ctx.exchanges[at].note = `live, first results after ${((Date.now() - started) / 1000).toFixed(1)} s`;
+        any ||= results;
+        over = !!last;
+      } catch { error ??= new HttpError('LiteAPI sent an answer that could not be read'); }
+    });
+    try {
+      const answer = await this.send(ctx, 'POST', url, label, body, {
+        accept, note: 'live',
+        onText: (piece) => {
+          if (json === undefined && piece.trim()) json = /^[[{]/.test(piece.trimStart());
+          if (!json) reader.push(piece);
+          return over;
+        },
+      });
+      if (json || !answer.text.trim()) return { answer };
+      reader.end();
+      return answer.status >= 400 && !error ? { error: new HttpError(`LiteAPI HTTP ${answer.status}`, answer.status) } : { error };
+    } catch (e) {
+      return { cut: e as Error };
+    }
+  }
+
+  abstract normalize(raw: RawResult, q: SearchQuery): NormalizeResult;
+
+  /**
+   * Results as LiteAPI sends them (`live`), with the answer in one piece (`whole`) as the safety net. Until live results
+   * have been seen to work with this account, and again after three empty answers in a row, both are asked for at once.
+   * When only the answer in one piece has results, live results are left out for some hours.
+   */
+  protected async liveOrWhole(q: SearchQuery, ctx: AdapterContext, onBatch: (soFar: RawResult) => void, live: (onBatch: (soFar: RawResult) => void) => Promise<{ raw: RawResult; error?: Error }>, whole: (note?: string) => Promise<RawResult>): Promise<RawResult> {
+    const any = (raw?: RawResult) => !!raw && this.normalize(raw, q).offers.length > 0;
+    const key = `live:${this.id}`;
+    const state = await ctx.cache.get(key); // null: not seen yet; "off"; "0", "1", "2"…: works, this many empty answers in a row
+    const save = (v: string) => ctx.cache.put(key, v, v === 'off' ? LIVE_OFF_SECONDS : 30 * 86400).catch(() => {});
+    const listen = (got: typeof onBatch) => live(got).catch((error: Error) => ({ raw: { payloads: [] } as RawResult, error }));
+    if (state === 'off') return whole('in one piece, live results are off for now');
+
+    if (state && Number(state) < 3) {
+      const { raw, error } = await listen(onBatch);
+      if (any(raw)) { if (state !== '0') await save('0'); return raw; }
+      if (!error) { await save(String(Number(state) + 1)); return raw; }
+      const status = (error as HttpError).status;
+      if (status && status < 500) throw error; // a clear no, the other way would get it as well
+      const all = await whole('in one piece, live results failed');
+      if (any(all)) await save('off');
+      return all;
+    }
+
+    let came = false, wholeFirst = false;
+    const listening = listen((raw) => { came ||= any(raw); if (!wholeFirst) onBatch(raw); });
+    const all = await whole('in one piece, to check the live results').then((raw) => ({ raw, error: undefined }), (error: Error) => ({ raw: undefined, error }));
+    if (!came && any(all.raw)) { wholeFirst = true; onBatch(all.raw!); }
+    // live results get a little longer to show that they work
+    const r = await (all.raw ? Promise.race([listening, new Promise<undefined>((done) => { setTimeout(done, 3000); })]) : listening);
+    came ||= any(r?.raw);
+    if (came || (state && all.raw && !wholeFirst)) await save('0');
+    else if (wholeFirst) await save('off');
+    if (all.raw && (wholeFirst || !r || r.raw.incomplete || !any(r.raw))) return all.raw;
+    if (r && came) return r.raw;
+    throw all.error;
   }
 
   protected async health(ctx: AdapterContext, path: string): Promise<HealthResult> {
@@ -321,11 +415,11 @@ export class LiteApiFlightsAdapter extends LiteApiBase implements ProviderAdapte
 
   healthCheck(ctx: AdapterContext): Promise<HealthResult> { return this.health(ctx, '/data/flights/airlines/iatas/BA'); }
 
-  async search(q: SearchQuery, ctx: AdapterContext): Promise<RawResult> {
+  async search(q: SearchQuery, ctx: AdapterContext, onBatch?: (soFar: RawResult) => void): Promise<RawResult> {
     const legs = [{ origin: q.origin, destination: q.destination, date: q.departDate, direction: 'OUTBOUND' }];
     if (this.hosted) this.publishableKey(ctx); // no offers that could not be paid
     if (q.returnDate) legs.push({ origin: q.destination, destination: q.origin, date: q.returnDate, direction: 'INBOUND' });
-    const j = await this.call(ctx, 'POST', `${this.apiBase}/flights/rates`, 'flight_rates', {
+    const body = {
       legs, adults: q.adults, children: q.children, infants: q.infants,
       ...(q.children ? { childrenAges: Array(q.children).fill(this.cfg.childAge) } : {}),
       ...(q.infants ? { infantAges: Array(q.infants).fill(this.cfg.infantAge) } : {}),
@@ -334,9 +428,36 @@ export class LiteApiFlightsAdapter extends LiteApiBase implements ProviderAdapte
       ...(!this.hosted ? { margin: { rateSearch: 0, seats: 0, bags: 0, penalties: 0 } } : this.cfg.marginPercent != null ? { margin: { rateSearch: this.cfg.marginPercent } } : {}),
       filters: { maxStops: this.cfg.maxStops, showCheapestOfferOnly: true },
       sort: { sortBy: 'price', sortOrder: 'asc' },
+    };
+    const url = `${this.apiBase}/flights/rates`;
+    const whole = async (note?: string) => this.fromAnswer(await this.call(ctx, 'POST', url, 'flight_rates', body, note), ctx);
+    return onBatch ? this.liveOrWhole(q, ctx, onBatch, (got) => this.live(ctx, url, body, got), whole) : whole();
+  }
+
+  private fromAnswer(j: any, ctx: AdapterContext): RawResult {
+    return { payloads: [{ journeys: list(j.data).flatMap((d) => list(d?.journeys)).slice(0, this.cfg.offerLimit), sandbox: this.sandbox(ctx) }] };
+  }
+
+  /** The same search as an event stream: one message for each airline system that has answered, then "rates-complete". */
+  private async live(ctx: AdapterContext, url: string, body: unknown, onBatch: (soFar: RawResult) => void): Promise<{ raw: RawResult; error?: Error }> {
+    const found = new Map<string, any>();
+    const price = (j: any) => Number((list(j?.offers)[0] ?? j?.cheapestOffer)?.pricing?.display?.total) || Infinity;
+    const soFar = (): RawResult => ({ payloads: [{ journeys: [...found.values()].sort((a, b) => price(a) - price(b)).slice(0, this.cfg.offerLimit), sandbox: this.sandbox(ctx) }] });
+    const { answer, error, cut } = await this.listen(ctx, url, 'flight_rates', 'text/event-stream', body, (event, x) => {
+      const journeys = list(x?.data).flatMap((d) => list(d?.journeys));
+      const last = event === 'rates-complete';
+      if (last && journeys.length) found.clear(); // a full list at the end replaces the early ones; an empty one does not
+      for (const j of journeys) {
+        // the same journey can come from several airline systems: the cheaper one counts
+        const id = String(j?.journeyKey || list(j?.segments).map((s) => s?.segmentKey || `${s?.departureTime}${s?.carrier?.marketingCode}${s?.flight?.marketingNumber}`).join('|'));
+        const old = found.get(id);
+        if (!old || price(j) <= price(old)) found.set(id, j);
+      }
+      if (journeys.length) onBatch(soFar());
+      return { results: journeys.length > 0, last };
     });
-    const journeys = list(j.data).flatMap((d) => list(d?.journeys)).slice(0, this.cfg.offerLimit);
-    return { payloads: [{ journeys, sandbox: this.sandbox(ctx) }] };
+    if (answer) { try { return { raw: this.fromAnswer(this.parsed(answer), ctx) }; } catch (e) { return { raw: { payloads: [] }, error: e as Error }; } }
+    return { raw: { ...soFar(), ...(cut ? { incomplete: true } : {}) }, error: cut ?? error };
   }
 
   normalize(raw: RawResult, q: SearchQuery): NormalizeResult {
@@ -601,15 +722,21 @@ export class LiteApiHotelsAdapter extends LiteApiBase implements ProviderAdapter
 
   healthCheck(ctx: AdapterContext): Promise<HealthResult> { return this.health(ctx, '/data/currencies'); }
 
-  async search(q: SearchQuery, ctx: AdapterContext): Promise<RawResult> {
+  async search(q: SearchQuery, ctx: AdapterContext, onBatch?: (soFar: RawResult) => void): Promise<RawResult> {
     const place = hotelPlace(q);
     if (!place) return { payloads: [] };
     if (this.hosted) this.publishableKey(ctx); // no offers that could not be paid
-    const res = await this.send(ctx, 'POST', `${this.apiBase}/hotels/rates`, 'hotel_rates', {
+    const url = `${this.apiBase}/hotels/rates`;
+    const body = {
       ...place, checkin: q.departDate, checkout: q.returnDate, occupancies: occupancies(q), currency: this.currencyFor(q),
       guestNationality: /^[A-Z]{2}$/.test(q.country || '') && !['XX', 'T1'].includes(q.country!) ? q.country : this.cfg.guestNationality,
       ...(!this.hosted ? { margin: 0 } : this.cfg.marginPercent != null ? { margin: this.cfg.marginPercent } : {}), maxRatesPerHotel: 1, limit: this.cfg.hotelLimit, timeout: this.cfg.supplierTimeoutSec, includeHotelData: true,
-    });
+    };
+    const whole = async (note?: string) => this.fromAnswer(await this.send(ctx, 'POST', url, 'hotel_rates', body, { note }), ctx);
+    return onBatch ? this.liveOrWhole(q, ctx, onBatch, (got) => this.live(ctx, url, { ...body, stream: true }, JSON.stringify(place), got), whole) : whole();
+  }
+
+  private fromAnswer(res: SafeResponse, ctx: AdapterContext): RawResult {
     const err = this.errorOf(res);
     // 2001: no availability for these dates, which is an answer and not a failure
     if (err?.code === '2001' || res.status === 204) return { payloads: [] };
@@ -617,6 +744,60 @@ export class LiteApiHotelsAdapter extends LiteApiBase implements ProviderAdapter
     const j = this.json(res);
     if (!j) throw new HttpError('LiteAPI sent an answer that could not be read', res.status, res);
     return { payloads: [{ data: list(j.data), hotels: list(j.hotels), sandbox: this.sandbox(ctx) || j.sandbox === true }] };
+  }
+
+  /**
+   * The same search as an event stream: prices of some hotels in each message, all names and photos at the very end, then
+   * "[DONE]". So that hotels can be shown at once, their names come from LiteAPI's hotel list, which is kept for a week
+   * for each place.
+   */
+  private async live(ctx: AdapterContext, url: string, body: unknown, place: string, onBatch: (soFar: RawResult) => void): Promise<{ raw: RawResult; error?: Error }> {
+    const key = `hotels:${place}`;
+    const known = new Map<string, any>(Object.entries(JSON.parse((await ctx.cache.get(key)) || '{}')));
+    const found = new Map<string, any>(), asked = new Set<string>();
+    let sandbox = this.sandbox(ctx), learned = false, over = false, asking: Promise<void> | undefined, request: AdapterContext['exchanges'][number] | undefined;
+    const price = (rt: any) => Number(rt?.offerRetailRate?.amount) || Infinity;
+    const soFar = (): RawResult => ({ payloads: [{ data: [...found.values()], hotels: [...found.keys()].flatMap((id) => known.get(id) ?? []), sandbox }] });
+    const learn = (hotels: any[]) => {
+      for (const h of hotels) {
+        if (!HOTEL_ID.test(h?.id) || !h.name) continue;
+        // the hotel list and the search answer spell some fields differently
+        known.set(h.id, {
+          id: h.id, name: h.name, stars: h.stars, rating: h.rating, review_count: h.review_count ?? h.reviewCount, address: h.address, city_name: h.city_name ?? h.city,
+          latitude: h.latitude, longitude: h.longitude, main_photo: h.main_photo || h.thumbnail,
+        });
+        learned = true;
+      }
+    };
+    const askNames = () => {
+      const ids = [...found.keys()].filter((id) => !known.has(id) && !asked.has(id) && HOTEL_ID.test(id)).slice(0, 200);
+      if (over || asking || !ids.length || asked.size >= 1000) return;
+      for (const id of ids) asked.add(id);
+      const at = ctx.exchanges?.length;
+      asking = this.call(ctx, 'GET', `${this.apiBase}/data/hotels?hotelIds=${ids.join(',')}&limit=${ids.length}`, 'hotel_names')
+        .then((j) => { learn(list(j.data)); if (!over) onBatch(soFar()); }, () => { /* the names still come at the end */ })
+        .finally(() => { asking = undefined; askNames(); });
+      request = ctx.exchanges?.[at];
+    };
+    const { answer, error, cut } = await this.listen(ctx, url, 'hotel_rates', '*/*', body, (_event, x) => {
+      const rates = list(x?.rates ?? x?.data).filter((h) => h?.hotelId && list(h.roomTypes).length);
+      sandbox ||= x?.sandbox === true;
+      for (const h of rates) {
+        const id = String(h.hotelId), old = found.get(id);
+        found.set(id, { ...h, roomTypes: [...list(old?.roomTypes), ...h.roomTypes].sort((a, b) => price(a) - price(b)).slice(0, 1) });
+      }
+      learn(list(x?.hotels));
+      if (rates.length || list(x?.hotels).length) onBatch(soFar());
+      if (rates.length) askNames();
+      return { results: rates.length > 0 };
+    });
+    while (asking && [...found.keys()].some((id) => !known.has(id))) await asking; // broken off before the names came
+    over = true;
+    if (asking && request) request.unneeded = true;
+    if (learned) await ctx.cache.put(key, JSON.stringify(Object.fromEntries([...known].slice(-500))), 7 * 86400).catch(() => {});
+    if (answer) { try { return { raw: this.fromAnswer(answer, ctx) }; } catch (e) { return { raw: { payloads: [] }, error: e as Error }; } }
+    const none = (error as { code?: string } | undefined)?.code === '2001'; // no availability for these dates
+    return { raw: { ...soFar(), ...(cut ? { incomplete: true } : {}) }, error: cut ?? (none ? undefined : error) };
   }
 
   normalize(raw: RawResult, q: SearchQuery): NormalizeResult {

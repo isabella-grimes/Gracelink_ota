@@ -223,6 +223,23 @@ describe('merge & sort', () => {
     expect(sv119.alternatives?.[0]).toMatchObject({ provider_id: 'p1', price: 375 });
     expect(sortOffers(merged, 'fastest')[0].id).toBe('c');
   });
+
+  it('shows every connection of the same first flight, and still finds the same trip at two partners', () => {
+    const tk = { category: 'flights' as const, airline: 'TK', flight_number: 'TK1980', depart_at: '2027-01-15T16:40:00', origin: 'LON', destination: 'JED', currency: 'GBP', provider_id: 'p1', provider_name: 'P1' };
+    const via = (id: string, price: number, arrive_at: string, o: object = {}) => ({ ...tk, id, price, stops: 1, arrive_at, ...o });
+    const merge = (...lists: any[][]) => mergeOffers(lists, { displayCurrency: 'GBP', rates: {}, priority: {} });
+    // the quick connection costs 5 pounds more than the slow one: both are choices
+    expect(merge([via('slow', 400, '2027-01-16T14:20:00'), via('quick', 405, '2027-01-16T03:50:00')]).map((o) => o.id)).toEqual(['slow', 'quick']);
+    // the same trip from two partners is one card with an alternative, whatever way they write the time
+    const [one, ...rest] = merge([via('a', 400, '2027-01-16T03:50:00')], [via('b', 390, '2027-01-16T03:50:00+03:00', { provider_id: 'p2', provider_name: 'P2' })]);
+    expect(rest).toEqual([]);
+    expect(one).toMatchObject({ id: 'b', alternatives: [{ provider_id: 'p1', offer_id: 'a' }] });
+    // on the way back as well
+    const back = { stops: 0, return_depart_at: '2027-01-22T09:00:00', return_stops: 1 };
+    expect(merge([via('x', 500, '2027-01-15T22:35:00', { ...back, return_arrive_at: '2027-01-22T18:00:00' }), via('y', 510, '2027-01-15T22:35:00', { ...back, return_arrive_at: '2027-01-23T07:00:00' })])).toHaveLength(2);
+    // a non-stop flight is known by its number and time; not every partner sends when it lands
+    expect(merge([via('n', 300, '2027-01-15T22:35:00', { stops: 0 })], [{ ...tk, id: 'm', price: 310, provider_id: 'p2' }])).toHaveLength(1);
+  });
 });
 
 describe('hash + masking', () => {

@@ -1,4 +1,5 @@
 import { defineConfig } from 'astro/config';
+import preloadScripts from './preload-scripts.mjs';
 
 // Preview builds: Cloudflare Pages builds of any branch other than the production branch
 // (PRODUCTION_BRANCH, default "main") are kept out of search engines. SITE_NOINDEX=1 forces the
@@ -16,6 +17,7 @@ export default defineConfig({
   devToolbar: { enabled: false },
   trailingSlash: 'ignore',
   build: { inlineStylesheets: 'auto' },
+  integrations: [preloadScripts()],
   vite: {
     server: {
       // local dev: forward /api to the API (npm run dev:api → :8787)

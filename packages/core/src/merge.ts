@@ -22,8 +22,12 @@ export function dedupeKey(o: NormalizedOffer): string {
   // GraceLink's own fares stay visible even when a partner sells the same flight
   if (o.own_booking?.kind === 'own_fare') return 'OWN|' + o.id;
   switch (o.category) {
-    case 'flights':
-      return ['F', o.airline, (o.flight_number || '').replace(/\s/g, ''), minuteKey(o.depart_at), o.origin, o.destination, minuteKey(o.return_depart_at)].join('|').toUpperCase();
+    case 'flights': {
+      // trips that begin on the same plane can go on in different ways: with a connection, the arrival tells them apart
+      const connection = (stops?: number, arrive?: string) => (stops ? `${stops}>${minuteKey(arrive)}` : '');
+      return ['F', o.airline, (o.flight_number || '').replace(/\s/g, ''), minuteKey(o.depart_at), o.origin, o.destination, connection(o.stops, o.arrive_at),
+        minuteKey(o.return_depart_at), connection(o.return_stops, o.return_arrive_at)].join('|').toUpperCase();
+    }
     case 'hotels': {
       const name = (o.hotel_name || o.title || '').toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]/g, '');
       const geo = o.lat != null && o.lng != null ? `${o.lat.toFixed(3)},${o.lng.toFixed(3)}` : (o.city || '').toLowerCase();

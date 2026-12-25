@@ -87,6 +87,11 @@ export interface AppContext {
   defer(p: Promise<unknown>): void;
   isDev: boolean;
   /**
+   * Self-hosted server only: searches under way, so that equal ones are shared (search.ts). Absent on
+   * Cloudflare, where one request cannot wait for the work of another.
+   */
+  searches?: Map<string, import('./search').SharedSearch>;
+  /**
    * Self-hosted server only (server/geo-ip.ts): approximate place of an IP address, from a database
    * file on this server. Absent on Cloudflare, where the request already carries it.
    */

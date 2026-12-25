@@ -14,3 +14,6 @@ DEV_ALLOW_PRIVATE_NETWORK=false
 # LiteAPI and Stripe served by the dev API under /__mock. Needs DEV_ALLOW_PRIVATE_NETWORK=true. In the admin panel use
 # Duffel token duffel_test_localmock, LiteAPI key sand_localmock, Stripe secret key sk_test_localmock1234 and any webhook secret (whsec_ + 10 characters).
 # DEV_BOOKING_MOCK=true
+# The fake LiteAPI sends its search results in parts after this many milliseconds, with this many more flights and hotels.
+# DEV_LITEAPI_PACE=1500,2500,4000
+# DEV_LITEAPI_MORE=60
