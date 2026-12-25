@@ -216,11 +216,11 @@ The recommended home is **Cloudflare on gracelinktravel.com**, described below. 
 **On your own Linux server** (like labayak.com), one command installs everything, including Docker:
 
 ```bash
-git clone https://github.com/isabella-grimes/Gracelink_ota.git && cd Gracelink_ota
+git clone --branch main https://github.com/isabella-grimes/Gracelink_ota.git && cd Gracelink_ota
 sudo deploy/server/install.sh test.gracelinktravel.com --test     # a test server; drop --test for the real site
 ```
 
-See [deploy/server/README.md](deploy/server/README.md) for DNS, updates, back-ups and connecting your APIs. Booking confirmation emails need Cloudflare Email Service, so on your own server they are not sent (the booking's history says so) until another email sender is added.
+See [deploy/server/README.md](deploy/server/README.md) for DNS, updates, back-ups and connecting your APIs. Configure SMTP for booking notifications when self-hosting.
 
 ### 1. Backend: Cloudflare Worker + D1
 

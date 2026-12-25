@@ -131,9 +131,9 @@ export function SalesOverview() {
                   <div class="kpi"><span>Sales</span><strong>{money(t.sales, t.currency)}</strong><small>{t.bookings} bookings · {t.passengers} travellers</small></div>
                   <div class="kpi"><span>Gross margin</span><strong>{money(t.margin, t.currency)}</strong><small>{t.sales ? pct(t.margin / t.sales) : '—'} of sales</small></div>
                   <div class="kpi"><span>VAT in margin</span><strong>{money(t.vat, t.currency)}</strong><small>payable to HMRC</small></div>
-                  <div class="kpi"><span>Card fees</span><strong>{money(t.fees, t.currency)}</strong><small>charged by Stripe</small></div>
+                  <div class="kpi"><span>Card fees</span><strong>{t.fees == null ? '—' : money(t.fees, t.currency)}</strong><small>charged by Stripe</small></div>
                   <div class="kpi"><span>Refunds</span><strong>{money(refund?.amount ?? 0, t.currency)}</strong><small>{refund?.n ?? 0} refunds</small></div>
-                  <div class="kpi"><span>Net margin</span><strong>{money(t.margin - t.vat - t.fees, t.currency)}</strong><small>margin − VAT − card fees</small></div>
+                  <div class="kpi"><span>Net margin</span><strong>{t.fees == null ? '—' : money(t.margin - t.vat - t.fees, t.currency)}</strong><small>margin − VAT − card fees</small></div>
                 </div>
               </section>
             );
@@ -178,6 +178,7 @@ export function SalesOverview() {
 // ---------------- bookings ----------------
 
 export function Bookings({ query }: { query: URLSearchParams }) {
+  const sandbox = query.get('mode') === 'test';
   const [status, setStatus] = useState(query.get('status') || '');
   const [q, setQ] = useState('');
   const [from, setFrom] = useState(daysAgo(89));
@@ -187,14 +188,15 @@ export function Bookings({ query }: { query: URLSearchParams }) {
   const a = useAsync<void>();
   const load = () => a.run(async () => {
     const p = new URLSearchParams({ from, to, page: String(page) });
+    if (sandbox) p.set('mode', 'test');
     if (status) p.set('status', status);
     if (q.trim()) p.set('q', q.trim());
     setD(await get('/bookings?' + p));
   });
-  useEffect(() => { load(); }, [status, from, to, page]);
+  useEffect(() => { load(); }, [status, from, to, page, sandbox]);
   return (
     <div>
-      <header class="ph"><div><h1>Bookings</h1><p class="muted">Every checkout on the site, from payment to ticket or room.</p></div></header>
+      <header class="ph"><div><h1>{sandbox ? 'Test bookings' : 'Bookings'}</h1><p class="muted">Every checkout on the site, from payment to ticket or room.</p></div></header>
       <MoneyAlerts alerts={d?.alerts} />
       {d && (
         <div class="seg-tabs" role="tablist">

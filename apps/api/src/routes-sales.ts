@@ -136,16 +136,16 @@ const BOOKING_LIST_COLS = 'pay_mode, id, ref, status, category, supplier, test_m
 salesRoutes.get('/bookings', async (c) => {
   const app = c.get('app');
   const r = range(c, 90);
-  const where: string[] = ['created_at>=?', 'created_at<?'];
-  const params: unknown[] = [r.fromMs, r.toMs];
+  const where: string[] = ['created_at>=?', 'created_at<?', 'test_mode=?'];
+  const params: unknown[] = [r.fromMs, r.toMs, reportMode(c)];
   const status = c.req.query('status');
   if (status && /^[a-z_]{3,30}$/.test(status)) { where.push('status=?'); params.push(status); }
   const q = (c.req.query('q') || '').trim().slice(0, 80);
   if (q) { where.push('(ref LIKE ? OR email LIKE ? OR lead_name LIKE ? OR supplier_ref LIKE ?)'); const like = `%${q.replace(/[%_]/g, '')}%`; params.push(like, like, like, like); }
   const page = Math.max(1, Math.min(1000, Number(c.req.query('page')) || 1));
   const rows = await app.db.all(`SELECT ${BOOKING_LIST_COLS} FROM bookings WHERE ${where.join(' AND ')} ORDER BY created_at DESC LIMIT 51 OFFSET ?`, ...params, (page - 1) * 50);
-  const counts = await app.db.all<{ status: string; n: number }>("SELECT status, COUNT(*) AS n FROM bookings GROUP BY status");
-  return c.json({ bookings: rows.slice(0, 50), more: rows.length > 50, page, counts: Object.fromEntries(counts.map((x) => [x.status, x.n])), alerts: await moneyAlerts(app), range: { from: r.from, to: r.to } });
+  const counts = await app.db.all<{ status: string; n: number }>("SELECT status, COUNT(*) AS n FROM bookings WHERE test_mode=? GROUP BY status", reportMode(c));
+  return c.json({ bookings: rows.slice(0, 50), more: rows.length > 50, page, counts: Object.fromEntries(counts.map((x) => [x.status, x.n])), alerts: await moneyAlerts(app, reportMode(c)), range: { from: r.from, to: r.to } });
 });
 
 async function bookingDetail(app: AppContext, b: BookingRow, role: Role) {
@@ -258,6 +258,8 @@ salesRoutes.get('/bookings/:id/pdf', async (c) => {
 
 // ---------------- invoices ----------------
 
+// Reports default to real money. Sandbox reports require an explicit selection.
+const reportMode = (c: Context) => c.req.query('mode') === 'test' ? 1 : 0;
 const INVOICE_LIMIT = 1000, JOURNAL_LIMIT = 5000;
 
 salesRoutes.get('/invoices', async (c) => {
@@ -265,8 +267,8 @@ salesRoutes.get('/invoices', async (c) => {
   const r = range(c, 90);
   const kind = c.req.query('kind');
   const rows = await app.db.all(`SELECT i.id, i.number, i.kind, i.issued_on, i.currency, i.total_minor, i.vat_minor, i.voided_at, i.customer_name, i.customer_email, b.ref AS booking_ref, b.id AS booking_id
-    FROM invoices i LEFT JOIN bookings b ON b.id=i.booking_id WHERE i.issued_on>=? AND i.issued_on<=? ${kind === 'invoice' || kind === 'credit_note' ? 'AND i.kind=?' : ''} ORDER BY i.issued_on DESC, i.number DESC LIMIT ${INVOICE_LIMIT}`,
-  ...[r.from, r.to, ...(kind === 'invoice' || kind === 'credit_note' ? [kind] : [])]);
+    FROM invoices i LEFT JOIN bookings b ON b.id=i.booking_id WHERE COALESCE(b.test_mode,0)=? AND i.issued_on>=? AND i.issued_on<=? ${kind === 'invoice' || kind === 'credit_note' ? 'AND i.kind=?' : ''} ORDER BY i.issued_on DESC, i.number DESC LIMIT ${INVOICE_LIMIT}`,
+  ...[reportMode(c), r.from, r.to, ...(kind === 'invoice' || kind === 'credit_note' ? [kind] : [])]);
   if (c.req.query('format') === 'csv') {
     const esc = (v: unknown) => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
     const csv = ['Number,Type,Issued,Customer,Email,Booking,Currency,Total,VAT,Status', ...rows.map((x: any) => [x.number, x.kind, x.issued_on, x.customer_name, x.customer_email, x.booking_ref, x.currency, fromMinor(x.total_minor, x.currency), fromMinor(x.vat_minor, x.currency), x.voided_at ? 'void' : ''].map(esc).join(','))].join('\r\n') + '\r\n';
@@ -322,8 +324,10 @@ salesRoutes.put('/accounting/accounts/:code', role('manager'), async (c) => {
   return c.json({ accounts: await accounts(app) });
 });
 
-async function ledger(app: AppContext, from: string, to: string): Promise<LedgerLine[]> {
-  return app.db.all<LedgerLine>('SELECT account, debit, credit, currency, date FROM journal_lines WHERE date>=? AND date<=?', from, to);
+async function ledger(app: AppContext, mode: number, from: string, to: string): Promise<LedgerLine[]> {
+  return app.db.all<LedgerLine>(`SELECT l.account, l.debit, l.credit, l.currency, l.date FROM journal_lines l
+    JOIN journal_entries e ON e.id=l.entry_id LEFT JOIN bookings b ON b.id=e.booking_id
+    WHERE COALESCE(b.test_mode,0)=? AND l.date>=? AND l.date<=?`, mode, from, to);
 }
 
 salesRoutes.get('/accounting/journal', async (c) => {
@@ -332,8 +336,8 @@ salesRoutes.get('/accounting/journal', async (c) => {
   const account = c.req.query('account');
   const rows = await app.db.all<any>(`SELECT e.id AS entry_id, e.date, e.kind, e.memo, e.booking_id, e.reverses, e.created_by, l.line, l.account, a.name AS account_name, l.debit, l.credit, l.currency, l.memo AS line_memo, b.ref AS booking_ref
     FROM journal_entries e JOIN journal_lines l ON l.entry_id=e.id LEFT JOIN accounts a ON a.code=l.account LEFT JOIN bookings b ON b.id=e.booking_id
-    WHERE e.date>=? AND e.date<=? ${account && /^\d{4}$/.test(account) ? 'AND e.id IN (SELECT entry_id FROM journal_lines WHERE account=?)' : ''} ORDER BY e.date DESC, e.created_at DESC, e.id, l.line LIMIT ${JOURNAL_LIMIT}`,
-  ...[r.from, r.to, ...(account && /^\d{4}$/.test(account) ? [account] : [])]);
+    WHERE COALESCE(b.test_mode,0)=? AND e.date>=? AND e.date<=? ${account && /^\d{4}$/.test(account) ? 'AND e.id IN (SELECT entry_id FROM journal_lines WHERE account=?)' : ''} ORDER BY e.date DESC, e.created_at DESC, e.id, l.line LIMIT ${JOURNAL_LIMIT}`,
+  ...[reportMode(c), r.from, r.to, ...(account && /^\d{4}$/.test(account) ? [account] : [])]);
   if (c.req.query('format') === 'csv') {
     c.header('content-type', 'text/csv; charset=utf-8');
     c.header('content-disposition', `attachment; filename="gracelink-journal-${r.from}-to-${r.to}.csv"`);
@@ -399,8 +403,8 @@ salesRoutes.get('/accounting/reports', async (c) => {
   const app = c.get('app');
   const r = range(c, 31);
   const accs = await accounts(app);
-  const period = await ledger(app, r.from, r.to);
-  const toDate = await ledger(app, '0000-01-01', r.to); // balance sheet accounts: everything up to the end date
+  const period = await ledger(app, reportMode(c), r.from, r.to);
+  const toDate = await ledger(app, reportMode(c), '0000-01-01', r.to); // balance sheet accounts: everything up to the end date
   const report = { range: { from: r.from, to: r.to }, accounts: accs, profitAndLoss: profitAndLoss(period, accs), trialBalance: trialBalance(toDate), vat: vatReport(period) };
   if (c.req.query('format') === 'pdf') return sendPdf(c, await (await pdfDocs()).accountingPdf(report, (await getSellSetup(app.db)).company), `gracelink-accounts-${r.from}-to-${r.to}`);
   return c.json(report);
@@ -411,17 +415,17 @@ salesRoutes.get('/accounting/reports', async (c) => {
 salesRoutes.get('/sales/summary', async (c) => {
   const app = c.get('app');
   const r = range(c, 30);
-  const span = [r.fromMs, r.toMs];
+  const span = [reportMode(c), r.fromMs, r.toMs];
   const [totals, statuses, daily, routes, airlines, hotels, suppliers, refunds, started] = await Promise.all([
-    app.db.all("SELECT currency, COUNT(*) AS bookings, SUM(passenger_count) AS passengers, SUM(sell_minor) AS sales, SUM(supplier_minor) AS cost, SUM(sell_minor - supplier_minor) AS margin, SUM(vat_minor) AS vat, SUM(COALESCE(fee_minor,0)) AS fees FROM bookings WHERE status IN ('confirmed','cancelled') AND confirmed_at>=? AND confirmed_at<? GROUP BY currency", ...span),
-    app.db.all('SELECT status, COUNT(*) AS n FROM bookings WHERE created_at>=? AND created_at<? GROUP BY status', ...span),
-    app.db.all("SELECT strftime('%Y-%m-%d', confirmed_at/1000, 'unixepoch') AS day, currency, COUNT(*) AS bookings, SUM(sell_minor) AS sales, SUM(sell_minor - supplier_minor) AS margin FROM bookings WHERE status IN ('confirmed','cancelled') AND confirmed_at>=? AND confirmed_at<? GROUP BY day, currency ORDER BY day", ...span),
-    app.db.all("SELECT json_extract(offer,'$.origin') || '-' || json_extract(offer,'$.destination') AS route, currency, COUNT(*) AS bookings, SUM(sell_minor) AS sales, SUM(sell_minor - supplier_minor) AS margin FROM bookings WHERE category='flights' AND status IN ('confirmed','cancelled') AND confirmed_at>=? AND confirmed_at<? GROUP BY route, currency ORDER BY bookings DESC LIMIT 15", ...span),
-    app.db.all("SELECT COALESCE(json_extract(offer,'$.airline_name'), json_extract(offer,'$.airline')) AS airline, currency, COUNT(*) AS bookings, SUM(sell_minor) AS sales FROM bookings WHERE category='flights' AND status IN ('confirmed','cancelled') AND confirmed_at>=? AND confirmed_at<? GROUP BY airline, currency ORDER BY bookings DESC LIMIT 15", ...span),
-    app.db.all("SELECT json_extract(offer,'$.hotel_name') AS hotel, currency, COUNT(*) AS bookings, SUM(sell_minor) AS sales, SUM(sell_minor - supplier_minor) AS margin FROM bookings WHERE category='hotels' AND status IN ('confirmed','cancelled') AND confirmed_at>=? AND confirmed_at<? GROUP BY hotel, currency ORDER BY bookings DESC LIMIT 15", ...span),
-    app.db.all("SELECT supplier, currency, COUNT(*) AS bookings, SUM(sell_minor) AS sales, SUM(sell_minor - supplier_minor) AS margin FROM bookings WHERE status IN ('confirmed','cancelled') AND confirmed_at>=? AND confirmed_at<? GROUP BY supplier, currency", ...span),
-    app.db.all("SELECT currency, COUNT(*) AS n, SUM(amount_minor) AS amount FROM payments WHERE kind='refund' AND status IN ('succeeded','pending') AND created_at>=? AND created_at<? GROUP BY currency", ...span),
-    app.db.first<{ n: number }>('SELECT COUNT(*) AS n FROM bookings WHERE created_at>=? AND created_at<?', ...span),
+    app.db.all("SELECT currency, COUNT(*) AS bookings, SUM(passenger_count) AS passengers, SUM(sell_minor) AS sales, SUM(supplier_minor) AS cost, SUM(sell_minor - supplier_minor) AS margin, SUM(vat_minor) AS vat, CASE WHEN SUM(CASE WHEN fee_minor>0 AND fee_currency IS NOT currency THEN 1 ELSE 0 END)=0 THEN SUM(COALESCE(fee_minor,0)) END AS fees FROM bookings WHERE test_mode=? AND status IN ('confirmed','cancelled') AND confirmed_at>=? AND confirmed_at<? GROUP BY currency", ...span),
+    app.db.all('SELECT status, COUNT(*) AS n FROM bookings WHERE test_mode=? AND created_at>=? AND created_at<? GROUP BY status', ...span),
+    app.db.all("SELECT strftime('%Y-%m-%d', confirmed_at/1000, 'unixepoch') AS day, currency, COUNT(*) AS bookings, SUM(sell_minor) AS sales, SUM(sell_minor - supplier_minor) AS margin FROM bookings WHERE test_mode=? AND status IN ('confirmed','cancelled') AND confirmed_at>=? AND confirmed_at<? GROUP BY day, currency ORDER BY day", ...span),
+    app.db.all("SELECT json_extract(offer,'$.origin') || '-' || json_extract(offer,'$.destination') AS route, currency, COUNT(*) AS bookings, SUM(sell_minor) AS sales, SUM(sell_minor - supplier_minor) AS margin FROM bookings WHERE test_mode=? AND category='flights' AND status IN ('confirmed','cancelled') AND confirmed_at>=? AND confirmed_at<? GROUP BY route, currency ORDER BY bookings DESC LIMIT 15", ...span),
+    app.db.all("SELECT COALESCE(json_extract(offer,'$.airline_name'), json_extract(offer,'$.airline')) AS airline, currency, COUNT(*) AS bookings, SUM(sell_minor) AS sales FROM bookings WHERE test_mode=? AND category='flights' AND status IN ('confirmed','cancelled') AND confirmed_at>=? AND confirmed_at<? GROUP BY airline, currency ORDER BY bookings DESC LIMIT 15", ...span),
+    app.db.all("SELECT json_extract(offer,'$.hotel_name') AS hotel, currency, COUNT(*) AS bookings, SUM(sell_minor) AS sales, SUM(sell_minor - supplier_minor) AS margin FROM bookings WHERE test_mode=? AND category='hotels' AND status IN ('confirmed','cancelled') AND confirmed_at>=? AND confirmed_at<? GROUP BY hotel, currency ORDER BY bookings DESC LIMIT 15", ...span),
+    app.db.all("SELECT supplier, currency, COUNT(*) AS bookings, SUM(sell_minor) AS sales, SUM(sell_minor - supplier_minor) AS margin FROM bookings WHERE test_mode=? AND status IN ('confirmed','cancelled') AND confirmed_at>=? AND confirmed_at<? GROUP BY supplier, currency", ...span),
+    app.db.all("SELECT currency, COUNT(*) AS n, SUM(amount_minor) AS amount FROM payments WHERE booking_id IN (SELECT id FROM bookings WHERE test_mode=?) AND kind='refund' AND status IN ('succeeded','pending') AND created_at>=? AND created_at<? GROUP BY currency", ...span),
+    app.db.first<{ n: number }>('SELECT COUNT(*) AS n FROM bookings WHERE test_mode=? AND created_at>=? AND created_at<?', ...span),
   ]);
   const confirmed = (statuses as { status: string; n: number }[]).filter((s) => s.status === 'confirmed' || s.status === 'cancelled').reduce((a, s) => a + s.n, 0);
   const summary = { range: { from: r.from, to: r.to }, totals, statuses, daily, routes, airlines, hotels, suppliers, refunds, checkouts: started?.n ?? 0, conversion: started?.n ? confirmed / started.n : null };
@@ -429,5 +433,5 @@ salesRoutes.get('/sales/summary', async (c) => {
     const named = (suppliers as { supplier: string }[]).map((x) => ({ ...x, supplier: SUPPLIER_CATALOG.find((s) => s.id === x.supplier)?.name ?? x.supplier }));
     return sendPdf(c, await (await pdfDocs()).salesPdf({ ...summary, suppliers: named } as unknown as SalesSummary, (await getSellSetup(app.db)).company), `gracelink-sales-${r.from}-to-${r.to}`);
   }
-  return c.json({ ...summary, alerts: await moneyAlerts(app) });
+  return c.json({ ...summary, alerts: await moneyAlerts(app, reportMode(c)) });
 });

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Deploy or update GraceLink on this server: get the latest code, rebuild, restart.
-#   ./deploy.sh            pull the current branch (fast-forward only; main if it was deleted on GitHub), build and start
+#   ./deploy.sh            fast-forward main from origin/main, build and start
 #   ./deploy.sh --no-pull  build and start what is checked out
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -14,16 +14,10 @@ if [[ "${1:-}" != "--no-pull" ]] && git -C ../.. rev-parse --git-dir >/dev/null 
   # run git as the owner of the checkout (git refuses a repository owned by someone else, e.g. under sudo)
   owner="$(stat -c %U ../.. 2>/dev/null || echo "$USER")"
   repo() { if [[ $EUID -eq 0 && "$owner" != root ]]; then sudo -u "$owner" git -C ../.. "$@"; else git -C ../.. "$@"; fi; }
-  repo fetch --prune
-  branch="$(repo symbolic-ref --short -q HEAD || true)"
-  # the branch was merged and deleted on GitHub: carry on with main
-  if [[ -n "$branch" && "$branch" != main ]] && ! repo rev-parse -q --verify "refs/remotes/origin/$branch" >/dev/null \
-    && repo rev-parse -q --verify refs/remotes/origin/main >/dev/null; then
-    echo "The branch $branch no longer exists on GitHub: switching to main."
-    repo checkout main
-    repo branch -q --set-upstream-to=origin/main main
-  fi
-  repo pull --ff-only
+  [[ "$(repo branch --show-current)" == main ]] || { echo "Select main before deploying, or use --no-pull for an intentional local build."; exit 1; }
+  repo fetch origin main
+  repo merge --ff-only FETCH_HEAD
+  [[ "$(repo rev-parse HEAD)" == "$(repo rev-parse FETCH_HEAD)" ]] || { echo "Local main is ahead of origin/main. Review it before deploying."; exit 1; }
 fi
 
 echo "Building and starting (the first build takes a few minutes)..."

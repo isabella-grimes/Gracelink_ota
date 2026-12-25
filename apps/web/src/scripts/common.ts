@@ -110,3 +110,15 @@ export async function searchStream<T>(query: unknown, onUpdate: (r: T) => void, 
 export const isoDate = (d: Date) => d.toISOString().slice(0, 10);
 export const addDays = (iso: string, n: number) => isoDate(new Date(Date.parse(iso + 'T12:00:00Z') + n * 86400000));
 export const localeHref = (path: string) => (locale() === 'ar' ? '/ar' + path : path);
+
+// Keep a random key for retries of the same form, without persisting traveller data.
+export function checkoutHeaders() {
+  let previous = '', key = '';
+  return (body: string) => {
+    if (body !== previous) {
+      key = Array.from(crypto.getRandomValues(new Uint8Array(24)), n => n.toString(16).padStart(2, '0')).join('');
+      previous = body;
+    }
+    return { 'content-type': 'application/json', 'idempotency-key': key };
+  };
+}

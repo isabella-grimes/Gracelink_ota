@@ -40,7 +40,7 @@ export interface BookingRow {
   id: string; ref: string; status: BookingStatus; category: string; connector_id: string; supplier: string; test_mode: number;
   search_id: string | null; offer_id: string | null; supplier_offer_id: string; supplier_order_id: string | null; supplier_ref: string | null;
   offer: string; summary: string; passengers_enc: string | null; passenger_count: number; lead_name: string; email: string; phone: string;
-  currency: string; sell_minor: number; supplier_minor: number; supplier_currency: string; markup_minor: number; vat_minor: number; fee_minor: number | null;
+  currency: string; sell_minor: number; supplier_minor: number; supplier_currency: string; markup_minor: number; vat_minor: number; fee_minor: number | null; fee_currency: string | null;
   rule_id: string | null; stripe_session_id: string | null; stripe_payment_intent: string | null; access_hash: string; tickets: string | null;
   conditions: string | null; error: string | null; first_departure: string | null; last_departure: string | null; pii_purged_at: number | null;
   expires_at: number; created_at: number; updated_at: number; confirmed_at: number | null; cancelled_at: number | null;
@@ -270,7 +270,9 @@ export type CheckoutStart = { ref: string; token: string } & ({ url: string } | 
 export async function startCheckout(app: AppContext, input: BookInputT): Promise<CheckoutStart> {
   const q = await quoteInternal(app, input.s, input.o, true);
   const { quote, supplier } = q;
-  if (!supplier.hosted && !(await stripeStatus(app)).ready) throw new CheckoutError('Online payment is not available right now.', 503, 'payments_off');
+  if (supplier.test_mode !== q.stored.direct?.test_mode) throw new CheckoutError('This offer has changed. Please search again.', 409, 'offer_gone');
+  const payments = supplier.hosted ? null : await stripeStatus(app);
+  if (payments && (!payments.ready || payments.mode !== (supplier.test_mode ? 'test' : 'live'))) throw new CheckoutError('Online payment is not available right now.', 503, 'payments_off');
   if (quote.sell_minor !== input.expected.amount_minor || quote.currency !== input.expected.currency) {
     throw new CheckoutError('The price has changed. Please check the new price.', 409, 'price_changed', { quote });
   }
@@ -317,7 +319,7 @@ export async function startCheckout(app: AppContext, input: BookInputT): Promise
       metadata: { booking_id: id, ref },
       success_url: `${siteUrl(app)}${prefix}/booking/?ref=${ref}&paid=1`,
       cancel_url: `${siteUrl(app)}${prefix}/checkout/?s=${encodeURIComponent(input.s)}&o=${encodeURIComponent(input.o)}&cancelled=1`,
-    }, `cs-${id}`);
+    }, `cs-${id}`, supplier.test_mode);
   } catch (e) {
     const b = await getBooking(app, id);
     if (b) await moveBooking(app, b, 'failed', { error: `Payment page could not be created: ${(e as Error).message}`.slice(0, 500) });
@@ -377,10 +379,10 @@ export async function advanceBooking(app: AppContext, bookingId: string, actor =
   let b = await getBooking(app, bookingId);
   if (!b) return null;
   if ((b.status === 'awaiting_payment' || b.status === 'expired') && b.stripe_session_id) {
-    const cs = await stripe<CheckoutSession>(app, 'GET', `/v1/checkout/sessions/${b.stripe_session_id}`);
+    const cs = await stripe<CheckoutSession>(app, 'GET', `/v1/checkout/sessions/${b.stripe_session_id}`, {}, undefined, !!b.test_mode);
     if (cs.status === 'expired' && b.status === 'awaiting_payment') { await moveBooking(app, b, 'expired', {}, actor, 'customer did not pay in time'); return b; }
     if (cs.status !== 'complete' || !cs.payment_intent || !STRIPE_ID.test(cs.payment_intent)) return b;
-    const pi = await stripe<PaymentIntent>(app, 'GET', `/v1/payment_intents/${cs.payment_intent}`);
+    const pi = await stripe<PaymentIntent>(app, 'GET', `/v1/payment_intents/${cs.payment_intent}`, {}, undefined, !!b.test_mode);
     if (pi.status === 'requires_capture' && pi.amount_capturable === b.sell_minor && pi.currency.toUpperCase() === b.currency) {
       if (await moveBooking(app, b, 'authorized', { stripe_payment_intent: pi.id }, actor, 'card authorised')) {
         await app.db.run('INSERT INTO payments(id,booking_id,provider,kind,status,amount_minor,currency,provider_ref,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)',
@@ -418,7 +420,7 @@ async function releaseAndFail(app: AppContext, b: BookingRow, reason: string, ac
   let released = false;
   if (b.stripe_payment_intent && STRIPE_ID.test(b.stripe_payment_intent)) {
     try {
-      await stripe(app, 'POST', `/v1/payment_intents/${b.stripe_payment_intent}/cancel`, {}, `cancel-${b.id}`);
+      await stripe(app, 'POST', `/v1/payment_intents/${b.stripe_payment_intent}/cancel`, {}, `cancel-${b.id}`, !!b.test_mode);
       released = true;
       await app.db.run("UPDATE payments SET status='released', updated_at=? WHERE booking_id=? AND kind='charge'", now(), b.id);
     } catch (e) {
@@ -442,6 +444,11 @@ async function orderPaidToSupplier(app: AppContext, b: BookingRow, actor: string
   let paid: { prebook_id: string; transaction_id: string; token?: string };
   try {
     sup = await supplierFor(app, b.connector_id);
+    const test = sup.adapter.isSandbox?.(sup.ctx);
+    if (sup.adapter.supplier !== b.supplier || test !== !!b.test_mode) {
+      await moveBooking(app, b, 'needs_attention', { error: 'Supplier environment changed during payment. Check supplier before retrying.' }, actor);
+      return;
+    }
     if (b.category === 'tours') tour = await readTour(app, b); else people = await readPassengers(app, b);
     const { prebook_id, transaction_id } = JSON.parse(b.pay_session!);
     paid = { prebook_id, transaction_id, ...(payToken ? { token: payToken } : {}) };
@@ -463,6 +470,11 @@ async function orderWithSupplier(app: AppContext, b: BookingRow, actor: string, 
     // nothing was ordered yet: release the card and tell the customer
     const msg = e instanceof SupplierRefusedError ? e.message : `We could not reach the ${who(b.category)} to confirm this price.`;
     await releaseAndFail(app, b, msg, actor);
+    return;
+  }
+  if (current.test_mode !== !!b.test_mode || current.hosted) {
+    sup.flush();
+    await releaseAndFail(app, b, 'Supplier payment settings changed. Please search again.', actor);
     return;
   }
   if (current.currency !== b.supplier_currency || current.amount_minor > b.supplier_minor) {
@@ -631,7 +643,7 @@ export async function captureAndConfirm(app: AppContext, b: BookingRow, actor: s
   let pi: PaymentIntent;
   try {
     if (!b.stripe_payment_intent || !STRIPE_ID.test(b.stripe_payment_intent)) throw new StripeError('No card authorisation on this booking', 0);
-    pi = await stripe<PaymentIntent>(app, 'POST', `/v1/payment_intents/${b.stripe_payment_intent}/capture`, { expand: ['latest_charge.balance_transaction'] }, `capture-${b.id}`);
+    pi = await stripe<PaymentIntent>(app, 'POST', `/v1/payment_intents/${b.stripe_payment_intent}/capture`, { expand: ['latest_charge.balance_transaction'] }, `capture-${b.id}`, !!b.test_mode);
   } catch (e) {
     const why = e instanceof StripeError || e instanceof StripeUnknownError ? e.message : String(e);
     if (b.status === 'booking') await moveBooking(app, b, 'needs_attention', { error: `${issued(b.category)} but the card could not be charged: ${why}`.slice(0, 500) }, actor);
@@ -644,7 +656,7 @@ export async function captureAndConfirm(app: AppContext, b: BookingRow, actor: s
   }
   const fee = stripeFee(pi);
   await app.db.run("UPDATE payments SET status='captured', fee_minor=?, updated_at=? WHERE booking_id=? AND kind='charge'", fee?.amount ?? null, now(), b.id);
-  const ok = await moveBooking(app, b, 'confirmed', { confirmed_at: now(), fee_minor: fee?.amount ?? null, error: null }, actor, `${issued(b.category).toLowerCase()} and payment taken`);
+  const ok = await moveBooking(app, b, 'confirmed', { confirmed_at: now(), fee_minor: fee?.amount ?? null, fee_currency: fee?.currency ?? null, error: null }, actor, `${issued(b.category).toLowerCase()} and payment taken`);
   if (ok) {
     if (fee) await bookingEvent(app, b.id, 'system', 'payment', `Card fee ${fromMinor(fee.amount, fee.currency)} ${fee.currency}`, { fee_currency: fee.currency });
     await finalizeConfirmed(app, b, fee);
@@ -654,8 +666,9 @@ export async function captureAndConfirm(app: AppContext, b: BookingRow, actor: s
 
 /** Invoice, journal entries and the confirmation email for a confirmed booking (each done once). */
 export async function finalizeConfirmed(app: AppContext, b: BookingRow, fee?: { amount: number; currency: string } | null) {
+  if (!fee && b.fee_minor && b.fee_currency) fee = { amount: b.fee_minor, currency: b.fee_currency };
   const date = new Date(b.confirmed_at ?? now()).toISOString().slice(0, 10);
-  const emailed = () => app.db.first('SELECT 1 AS x FROM booking_events WHERE booking_id=? AND type=? AND message LIKE ?', b.id, 'email', 'Confirmation%');
+  const emailed = () => app.db.first('SELECT 1 AS x FROM booking_events WHERE booking_id=? AND type=? AND message LIKE ?', b.id, 'email', 'Confirmation sent');
   if (b.pay_mode === 'supplier') {
     // the supplier is the seller on the customer's statement: GraceLink books its commission and issues no invoice
     if (b.commission_minor) await postJournal(app, commissionEntry(date, b.commission_minor, b.currency, { booking_id: b.id, memo: `Commission on booking ${b.ref}` }), `sale:${b.id}`);
@@ -735,7 +748,7 @@ export async function issueInvoice(app: AppContext, b: BookingRow, setup: SellSe
   checkInvoice(doc);
   const id = shortId('inv');
   try {
-    const number = await nextNumberedInsert(app, 'invoice', setup.invoices.prefix, issuedOn, { id, booking_id: b.id, credits_id: null, currency: b.currency, total: b.sell_minor, vat, name: b.lead_name, email: b.email, doc, by: 'system' });
+    const number = await nextNumberedInsert(app, 'invoice', (b.test_mode ? 'TEST-' : '') + setup.invoices.prefix, issuedOn, { id, booking_id: b.id, credits_id: null, currency: b.currency, total: b.sell_minor, vat, name: b.lead_name, email: b.email, doc, by: 'system' });
     await bookingEvent(app, b.id, 'system', 'invoice', `Invoice ${number} issued`);
     return { id, number };
   } catch (e) {
@@ -769,7 +782,7 @@ export async function refundCustomer(app: AppContext, b: BookingRow, amount: num
   let refund: StripeRefund;
   try {
     // the metadata lets the webhook finish the bookkeeping if this request dies half way
-    refund = await stripe<StripeRefund>(app, 'POST', '/v1/refunds', { payment_intent: b.stripe_payment_intent, amount, reason: 'requested_by_customer', metadata: { booking_id: b.id, ref: b.ref, note: reason.slice(0, 300), by: user.id } }, `refund-${b.id}-${n}-${amount}`);
+    refund = await stripe<StripeRefund>(app, 'POST', '/v1/refunds', { payment_intent: b.stripe_payment_intent, amount, reason: 'requested_by_customer', metadata: { booking_id: b.id, ref: b.ref, note: reason.slice(0, 300), by: user.id } }, `refund-${b.id}-${n}-${amount}`, !!b.test_mode);
   } catch (e) {
     if (e instanceof StripeUnknownError) throw new CheckoutError('Stripe did not answer, so the refund may or may not have been made. Wait a minute and reload this booking before trying again.', 503, 'unknown');
     throw e;
@@ -819,7 +832,7 @@ async function recordRefund(app: AppContext, b: BookingRow, r: StripeRefund, rea
   let number = (await existing())?.number;
   if (!number) {
     try {
-      number = await nextNumberedInsert(app, 'credit_note', setup.invoices.creditPrefix, date, { id: cnId, booking_id: b.id, credits_id: inv?.id ?? null, currency: b.currency, total: r.amount, vat: shownVat, name: b.lead_name, email: b.email, doc, by: by.email });
+      number = await nextNumberedInsert(app, 'credit_note', (b.test_mode ? 'TEST-' : '') + setup.invoices.creditPrefix, date, { id: cnId, booking_id: b.id, credits_id: inv?.id ?? null, currency: b.currency, total: r.amount, vat: shownVat, name: b.lead_name, email: b.email, doc, by: by.email });
     } catch (e) {
       number = (await existing())?.number; // another worker issued it
       if (!number) throw e;
@@ -1057,15 +1070,37 @@ export async function sendBookingEmail(app: AppContext, b: BookingRow, kind: 'co
     : [`We could not complete your booking ${b.summary}.`, b.pay_mode === 'supplier' ? notCharged(b) : `Your card was not charged; the hold on your card has been released.`, b.error ? `Reason: ${b.error}` : '', `If you need help, reply to this email or contact us on WhatsApp.`];
   const text = ['GraceLink Travel', '', ...lines.filter(Boolean), '', 'GraceLink Travel & Tourism'].join('\n');
   const html = `<div style="font-family:Arial,sans-serif;max-width:560px;color:#141a2e"><h2 style="color:#0e1735">GraceLink Travel</h2>${lines.filter(Boolean).map((l) => `<p>${escHtml(l)}</p>`).join('')}<p style="color:#5d6578;font-size:12px">GraceLink Travel &amp; Tourism</p></div>`;
+  // Persist before delivery so a process restart does not lose the notice.
+  await app.db.run('INSERT OR IGNORE INTO mail_retries(booking_id,kind,due_at) VALUES(?,?,?)', b.id, kind, now() + 900_000);
   try {
     await binding.send({ from: { email: from, name: 'GraceLink Travel' }, to: b.email, subject, text, html });
-    await bookingEvent(app, b.id, 'system', 'email', `${EMAIL_NAME[kind]} sent`);
-  } catch (e) {
-    await bookingEvent(app, b.id, 'system', 'email', `Email failed: ${String((e as { code?: string }).code || (e as Error).message)}`);
+  } catch {
+    await bookingEvent(app, b.id, 'system', 'email', 'Email failed: check delivery settings');
+    return;
   }
+  await app.db.run('DELETE FROM mail_retries WHERE booking_id=? AND kind=?', b.id, kind);
+  await bookingEvent(app, b.id, 'system', 'email', `${EMAIL_NAME[kind]} sent`);
 }
 
 // ---------------- scheduled work ----------------
+
+export async function retryMail(app: AppContext) {
+  if (!app.env.EMAIL || !app.env.EMAIL_FROM) return;
+  const t = now();
+  const rows = await app.db.all<{ booking_id: string; kind: keyof typeof EMAIL_NAME }>(
+    'SELECT booking_id,kind FROM mail_retries WHERE due_at<=? AND attempts<4 ORDER BY due_at LIMIT 10', t);
+  for (const { booking_id: id, kind } of rows) {
+    const claim = await app.db.run('UPDATE mail_retries SET attempts=attempts+1,due_at=? WHERE booking_id=? AND kind=? AND due_at<=? AND attempts<4', t + 900_000, id, kind, t);
+    if (!claim.changes) continue;
+    const b = await getBooking(app, id);
+    if (!b || b.status !== (kind === 'pending' ? 'booking' : kind)) {
+      await app.db.run('DELETE FROM mail_retries WHERE booking_id=? AND kind=?', id, kind);
+      continue;
+    }
+    const invoice = await app.db.first<{ number: string }>("SELECT number FROM invoices WHERE booking_id=? AND kind='invoice'", id);
+    await sendBookingEmail(app, b, kind, invoice?.number);
+  }
+}
 
 export async function bookingHousekeeping(app: AppContext) {
   const t = now();
@@ -1092,7 +1127,7 @@ export async function bookingHousekeeping(app: AppContext) {
     await moveBooking(app, b, 'needs_attention', { error: `Ordering with the ${who(b.category)} did not finish. Check the supplier for an order with this reference.` }, 'cron');
   }
   // confirmed bookings missing their invoice or journal (e.g. a crash after capture)
-  for (const b of await app.db.all<BookingRow>("SELECT * FROM bookings WHERE status='confirmed' AND pay_mode='own' AND (NOT EXISTS (SELECT 1 FROM invoices i WHERE i.booking_id=bookings.id AND i.kind='invoice') OR NOT EXISTS (SELECT 1 FROM journal_entries j WHERE j.source_key='sale:'||bookings.id)) LIMIT 10")) {
+  for (const b of await app.db.all<BookingRow>("SELECT * FROM bookings WHERE status='confirmed' AND pay_mode='own' AND (NOT EXISTS (SELECT 1 FROM invoices i WHERE i.booking_id=bookings.id AND i.kind='invoice') OR NOT EXISTS (SELECT 1 FROM journal_entries j WHERE j.source_key='sale:'||bookings.id) OR NOT EXISTS (SELECT 1 FROM journal_entries j WHERE j.source_key='cost:'||bookings.id) OR (fee_minor>0 AND fee_currency IS NOT NULL AND NOT EXISTS (SELECT 1 FROM journal_entries j WHERE j.source_key='fee:'||bookings.id))) LIMIT 10")) {
     try { await finalizeConfirmed(app, b); } catch (e) { console.error('finalize failed', b.id, e); }
   }
   for (const b of await app.db.all<BookingRow>("SELECT * FROM bookings WHERE status='confirmed' AND pay_mode='supplier' AND commission_minor>0 AND NOT EXISTS (SELECT 1 FROM journal_entries j WHERE j.source_key='sale:'||bookings.id) LIMIT 10")) {

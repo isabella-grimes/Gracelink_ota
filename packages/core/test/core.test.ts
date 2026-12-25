@@ -252,3 +252,17 @@ describe('hash + masking', () => {
     expect(maskUrl('https://x.com/a?token=abc&q=1', {})).toBe('https://x.com/a?token=***&q=1');
   });
 });
+
+describe('commercially different offers', () => {
+  const opts = { displayCurrency: 'SAR', rates: {}, priority: {} };
+  const base = { id: 'a', provider_id: 'one', provider_name: 'One', price: 1000, currency: 'SAR' };
+  it('preserves baggage choices on the same flight while removing equivalent offers', () => {
+    const flight = { ...base, category: 'flights' as const, origin: 'JED', destination: 'DAC', flight_number: '123', baggage: 'none' };
+    const bag = { ...flight, id: 'b', price: 1100, baggage: '30kg' };
+    expect(mergeOffers([[flight, bag, { ...bag, id: 'c', price: 1200 }]], opts).map(o => o.id)).toEqual(['a', 'b']);
+  });
+  it('preserves different hotel meal plans', () => {
+    const room = { ...base, category: 'hotels' as const, hotel_name: 'Demo', board: 'Room only' };
+    expect(mergeOffers([[room, { ...room, id: 'b', board: 'Breakfast' }]], opts)).toHaveLength(2);
+  });
+});

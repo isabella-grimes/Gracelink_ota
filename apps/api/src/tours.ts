@@ -55,7 +55,7 @@ async function openTour(app: AppContext, s: string, o: string): Promise<OpenTour
   try {
     const x = await supplierFor(app, sup.connector_id, 25_000);
     flush = x.flush;
-    if (!isTourSupplier(x.adapter)) throw new SupplierRefusedError('This tour cannot be booked here.', 'not_bookable');
+    if (!isTourSupplier(x.adapter) || x.adapter.isSandbox?.(x.ctx) !== stored.offer.direct?.test_mode) throw new SupplierRefusedError('This tour cannot be booked here.', 'not_bookable');
     const details = await x.adapter.getTour(sup.supplier_offer_id, x.ctx);
     return { setup, offer: stored.offer, date: stored.query.departDate, adults: stored.query.adults, adapter: x.adapter, code: sup.supplier_offer_id, currency, details, ctx: x.ctx, flush };
   } catch (e) { flush(); throw supplierProblem(e); }

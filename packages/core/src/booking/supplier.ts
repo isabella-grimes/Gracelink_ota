@@ -13,7 +13,7 @@ import type { ContactInput, GuestInput, PassengerInput } from './types';
 export interface HostedPayment {
   prebook_id: string;
   transaction_id: string;
-  /** Stripe client secret of this one payment: only for the paying customer's browser; never stored or logged */
+  /** Stripe client secret of this one payment: only for the paying customer's browser; only held in the short-lived encrypted retry cache */
   client_secret: string;
   /** the supplier's Stripe publishable key (public) */
   publishable_key: string;
@@ -125,6 +125,7 @@ export class SupplierRefusedError extends Error {
 }
 
 export interface BookingSupplier {
+  isSandbox?(ctx: AdapterContext): boolean;
   readonly supplier: string;
   /** time allowed for re-pricing and booking calls, when longer than for a search */
   readonly bookingTimeoutMs?: number;
@@ -147,7 +148,7 @@ export interface BookingSupplier {
 export interface TourHold {
   cart_ref: string;
   booking_ref: string;
-  /** opens the supplier's card form for this one payment: only for the paying customer's browser; never stored or logged */
+  /** opens the supplier's card form for this one payment: only for the paying customer's browser; only held in the short-lived encrypted retry cache */
   session_token: string;
   amount_minor: number;
   currency: string;

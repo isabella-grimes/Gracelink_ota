@@ -26,12 +26,15 @@ export function dedupeKey(o: NormalizedOffer): string {
       // trips that begin on the same plane can go on in different ways: with a connection, the arrival tells them apart
       const connection = (stops?: number, arrive?: string) => (stops ? `${stops}>${minuteKey(arrive)}` : '');
       return ['F', o.airline, (o.flight_number || '').replace(/\s/g, ''), minuteKey(o.depart_at), o.origin, o.destination, connection(o.stops, o.arrive_at),
-        minuteKey(o.return_depart_at), connection(o.return_stops, o.return_arrive_at)].join('|').toUpperCase();
+        o.stop_airports, o.operated_by, o.return_airline, o.return_flight_number,
+        minuteKey(o.return_depart_at), connection(o.return_stops, o.return_arrive_at), o.return_stop_airports, o.return_operated_by,
+        o.cabin, o.baggage, o.direct?.refundable ?? o.own_booking?.refundable, o.direct?.changeable, o.direct?.test_mode ?? false].join('|').toUpperCase();
     }
     case 'hotels': {
       const name = (o.hotel_name || o.title || '').toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]/g, '');
       const geo = o.lat != null && o.lng != null ? `${o.lat.toFixed(3)},${o.lng.toFixed(3)}` : (o.city || '').toLowerCase();
-      return ['H', name, geo, o.check_in, o.check_out].join('|');
+      return ['H', name, geo, o.check_in, o.check_out, o.rooms, o.guests, o.room_name, o.board,
+        o.direct?.refundable ?? o.own_booking?.refundable, o.direct?.free_cancel_until ?? o.own_booking?.free_cancel_until, o.direct?.test_mode ?? false].join('|');
     }
     default:
       return [o.category, (o.title || '').toLowerCase().trim(), (o.location || '').toLowerCase(), o.provider_offer_id && !o.title ? o.provider_offer_id : ''].join('|');

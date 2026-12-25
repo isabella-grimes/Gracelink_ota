@@ -148,7 +148,7 @@ What was tested: a real price-calendar widget in the protected frame looks the s
   - **Language:** fare rules, hotel rules and baggage text come from the supplier in English only.
   - **Airline cancellation and refunds are separate steps:** cancelling with the airline or hotel shows the supplier's refund quote; refunding the customer is a second step where staff choose the amount, and it issues a credit note.
   - **Currencies:** customers are charged in the fare's own currency, and only currencies with 2 decimals can be charged.
-  - **Emails:** sent only on Cloudflare (Email Service). On a self-hosted server the booking history records that the email was not sent.
+  - **Emails** use Cloudflare Email Service or the optional self-hosted SMTP binding (see deploy/server/README.md).
   - **Tours (Viator):** texts are in English only; pickup places without a name are not offered, so a few tours cannot be booked here; Apple Pay and Google Pay are not built. Viator pays refunds and the commission; the payout is recorded in the books by hand.
   - **Cars:** not sold directly yet; they still use partners or WhatsApp requests.
 - **Visitor log and CRM:** IP addresses, approximate places and customer records are personal data under UK GDPR. The log is kept 30 days by default, the terms page describes it, and contacts can be erased; the wording and retention need your adviser's approval. Places are approximate.

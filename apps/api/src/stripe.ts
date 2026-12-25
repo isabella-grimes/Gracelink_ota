@@ -42,9 +42,12 @@ function base(app: AppContext): string {
   return app.isDev && app.env.DEV_STRIPE_BASE ? app.env.DEV_STRIPE_BASE.replace(/\/$/, '') : STRIPE_API;
 }
 
-export async function stripe<T = any>(app: AppContext, method: 'GET' | 'POST', path: string, params: Record<string, any> = {}, idempotencyKey?: string): Promise<T> {
+export async function stripe<T = any>(app: AppContext, method: 'GET' | 'POST', path: string, params: Record<string, any> = {}, idempotencyKey?: string, testMode?: boolean): Promise<T> {
   const key = await getAppSecret(app, STRIPE_SECRETS.secretKey);
   if (!key) throw new StripeError('Card payments are not set up (Admin → Payments)', 0, 'not_configured');
+  if (testMode !== undefined && stripeKeyMode(key) !== (testMode ? 'test' : 'live')) {
+    throw new StripeError('Payment and supplier environments differ', 0, 'environment_mismatch');
+  }
   const qs = stripeForm(params);
   const url = base(app) + path + (method === 'GET' && qs ? `?${qs}` : '');
   const headers: Record<string, string> = { authorization: `Bearer ${key}`, 'stripe-version': STRIPE_VERSION, accept: 'application/json' };

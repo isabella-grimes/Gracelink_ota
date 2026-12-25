@@ -142,6 +142,7 @@ export class ViatorAdapter implements ProviderAdapter, BookingSupplier, TourSupp
     this.base = base ?? (cfg.environment === 'live' ? VIATOR_LIVE : VIATOR_SANDBOX);
   }
 
+  isSandbox() { return this.sandbox; }
   private get sandbox(): boolean { return this.cfg.environment !== 'live'; }
 
   allowedRedirectHosts(): string[] { return []; } // booked on GraceLink's own page, never redirected

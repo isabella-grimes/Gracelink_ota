@@ -6,7 +6,8 @@ import type { AppContext } from './platform';
 import { publicRoutes } from './routes-public';
 import { adminRoutes, runHealthCheck } from './routes-admin';
 import { checkoutRoutes } from './routes-checkout';
-import { bookingHousekeeping } from './booking';
+import { checkOperations } from './operations';
+import { bookingHousekeeping, retryMail } from './booking';
 import { syncCrm } from './crm';
 import { pruneVisits } from './visitor';
 import { VisaSetupSchema } from '@gracelink/core';
@@ -53,7 +54,7 @@ export function createApp(getApp: (c: any) => AppContext) {
     const env = c.get('app').env;
     const origins = (env.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean);
     if (!origins.length) return next();
-    return cors({ origin: origins, credentials: true, allowHeaders: ['content-type', 'x-csrf-token'], allowMethods: ['GET', 'POST', 'PUT', 'DELETE'], maxAge: 600 })(c, next);
+    return cors({ origin: origins, credentials: true, allowHeaders: ['content-type', 'x-csrf-token', 'idempotency-key'], allowMethods: ['GET', 'POST', 'PUT', 'DELETE'], maxAge: 600 })(c, next);
   });
 
   // Request size limits (also bounds the work zod does on untrusted input)
@@ -86,6 +87,8 @@ export async function scheduled(app: AppContext) {
   await ensureSeed(app);
   const settings = await getSettings(app.db);
   try { await bookingHousekeeping(app); } catch (e) { console.error('booking housekeeping failed', e); }
+  try { await retryMail(app); } catch { console.error('Mail retries failed'); }
+  try { await checkOperations(app); } catch { console.error('Operations check failed'); }
   const since = now() - 30 * 60_000;
   const stats = await app.db.all<{ connector_id: string; calls: number; errors: number; avg_ms: number }>(
     'SELECT connector_id, COUNT(*) AS calls, SUM(CASE WHEN error IS NOT NULL OR status>=400 THEN 1 ELSE 0 END) AS errors, AVG(duration_ms) AS avg_ms FROM provider_logs WHERE created_at>? GROUP BY connector_id', since);
@@ -108,6 +111,7 @@ export async function scheduled(app: AppContext) {
   try { await syncCrm(app); } catch (e) { console.error('CRM update failed', e); }
   const cutoff = now() - settings.logRetentionDays * 86400_000;
   await app.db.batch([
+    { sql: 'DELETE FROM checkout_attempts WHERE expires_at<?', params: [now()] },
     { sql: 'DELETE FROM provider_logs WHERE created_at<?', params: [cutoff] },
     { sql: 'DELETE FROM search_results WHERE expires_at<?', params: [now()] },
     { sql: 'DELETE FROM rate_counters WHERE expires_at<?', params: [now()] },

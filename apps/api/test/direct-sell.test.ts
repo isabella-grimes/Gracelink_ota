@@ -7,7 +7,7 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { signStripePayload } from '@gracelink/core';
 import { createApp } from '../src/app';
-import { bookingHousekeeping } from '../src/booking';
+import { bookingHousekeeping, retryMail, sendBookingEmail, getBooking } from '../src/booking';
 import { MemoryCache, type AppContext, type Env } from '../src/platform';
 import { NodeDb } from '../dev/node-db';
 import { createBookingMock } from '../dev/mock-booking';
@@ -104,6 +104,7 @@ beforeAll(async () => {
   expect((await call('POST', '/api/admin/setup', { setupToken: 'setup-xyz', email: 'owner@gracelink.example', password: 'correct horse battery staple' })).status).toBe(200);
   ({ cookie, csrf } = await login('owner@gracelink.example', 'correct horse battery staple'));
 });
+const count = async (sql: string, ...p: unknown[]) => (await db.first<{ n: number }>(`SELECT COUNT(*) AS n FROM ${sql}`, ...p))!.n;
 
 describe('direct selling: setup', () => {
   it('connects Duffel with an encrypted token', async () => {
@@ -224,8 +225,25 @@ describe('direct selling: customer journey', () => {
     expect(await db.first<{ n: number }>('SELECT COUNT(*) AS n FROM bookings')).toEqual({ n: 0 });
   });
 
+  it('blocks a live Stripe key paired with a sandbox offer before booking', async () => {
+    await call('PUT', '/api/admin/payments/stripe', { secretKey: 'sk_live_51AbCdEfGhIjKl' });
+    try {
+      const r = await call('POST', '/api/checkout/book', { s: searchId, o: offer.id, expected: { amount_minor: 24700, currency: 'GBP' }, passengers: [adult()], contact, accept_terms: true }, { auth: false, headers: { 'cf-connecting-ip': '198.51.100.95' } });
+      expect(r.json.code).toBe('payments_off');
+      expect(await count('bookings')).toBe(0);
+    } finally {
+      await call('PUT', '/api/admin/payments/stripe', { secretKey: 'sk_test_51AbCdEfGhIjKl' });
+    }
+  });
+
   it('creates the booking and a Stripe Checkout page with manual capture', async () => {
-    const r = await call('POST', '/api/checkout/book', { s: searchId, o: offer.id, expected: { amount_minor: 24700, currency: 'GBP' }, passengers: [adult()], contact, accept_terms: true }, { auth: false });
+    const body = { s: searchId, o: offer.id, expected: { amount_minor: 24700, currency: 'GBP' }, passengers: [adult()], contact, accept_terms: true };
+    const opts = { auth: false, headers: { 'idempotency-key': 'a'.repeat(48), 'cf-connecting-ip': '198.51.100.96' } };
+    const r = await call('POST', '/api/checkout/book', body, opts);
+    expect((await call('POST', '/api/checkout/book', body, opts)).json).toEqual(r.json);
+    expect((await call('POST', '/api/checkout/book', { ...body, locale: 'ar' }, opts)).status).toBe(409);
+    expect(await count('bookings')).toBe(1);
+    expect((await db.first<any>('SELECT response_enc FROM checkout_attempts')).response_enc).not.toContain(r.json.token);
     expect(r.status, r.text).toBe(200);
     booking = r.json;
     expect(booking.ref).toMatch(/^GL[A-Z0-9]{8}$/);
@@ -265,7 +283,7 @@ describe('direct selling: customer journey', () => {
     expect(capture).toBeTruthy();
     expect(await db.first('SELECT status, fee_minor FROM payments WHERE booking_id=?', bookingId)).toEqual({ status: 'captured', fee_minor: Math.round(24700 * 0.015) + 20 });
     const inv = (await db.first<any>("SELECT * FROM invoices WHERE booking_id=? AND kind='invoice'", bookingId))!;
-    expect(inv.number).toBe(`GLT-${new Date().getFullYear()}-000001`);
+    expect(inv.number).toBe(`TEST-GLT-${new Date().getFullYear()}-000001`);
     expect(inv).toMatchObject({ total_minor: 24700, vat_minor: 367, currency: 'GBP' });
     const kinds = (await db.all<{ kind: string }>('SELECT kind FROM journal_entries WHERE booking_id=? ORDER BY kind', bookingId)).map((k) => k.kind);
     expect(kinds).toEqual(['cost', 'fee', 'sale']);
@@ -308,7 +326,7 @@ describe('direct selling: customer journey', () => {
   const paper = (path: string, form: Record<string, string>, ip = '198.51.100.41') => app.request(path, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'cf-connecting-ip': ip }, body: new URLSearchParams(form).toString() });
 
   it('gives the customer the invoice and the confirmation as PDF files', async () => {
-    const number = `GLT-${new Date().getFullYear()}-000001`;
+    const number = `TEST-GLT-${new Date().getFullYear()}-000001`;
     const r = await paper('/api/booking/invoice', { ref: booking.ref, token: booking.token });
     expect(r.status).toBe(200);
     expect(r.headers.get('content-type')).toBe('application/pdf');
@@ -335,7 +353,7 @@ describe('direct selling: customer journey', () => {
       }
     }
     expect((await paper('/api/booking/pdf', { ref: booking.ref, token: booking.token }, '198.51.100.42')).status).toBe(429);
-    for (const path of [`/bookings/${bookingId}/pdf`, '/invoices?format=pdf', '/sales/summary?format=pdf', '/accounting/reports?format=pdf', '/accounting/journal?format=pdf']) {
+    for (const path of [`/bookings/${bookingId}/pdf`, '/invoices?mode=test&format=pdf', '/sales/summary?mode=test&format=pdf', '/accounting/reports?mode=test&format=pdf', '/accounting/journal?mode=test&format=pdf']) {
       expect((await call('GET', `/api/admin${path}`, undefined, { auth: false })).status, path).toBe(401);
     }
   });
@@ -347,29 +365,29 @@ describe('direct selling: customer journey', () => {
       expect(r.headers.get('content-type')).toBe('application/pdf');
       return { name: r.headers.get('content-disposition'), text: (await pdfText(await r.arrayBuffer())).text };
     };
-    const inv = (await call('GET', '/api/admin/invoices')).json.invoices[0];
+    const inv = (await call('GET', '/api/admin/invoices?mode=test')).json.invoices[0];
     expect((await pdf(`/invoices/${inv.id}/pdf`)).text).toContain(inv.number);
     expect((await pdf(`/bookings/${bookingId}/pdf`)).text).toContain(booking.ref);
-    const list = await pdf('/invoices?format=pdf');
+    const list = await pdf('/invoices?mode=test&format=pdf');
     expect(list.name).toMatch(/^attachment; filename="gracelink-invoices-\d{4}-\d\d-\d\d-to-\d{4}-\d\d-\d\d\.pdf"$/);
-    expect(list.text).toContain(inv.number);
-    const sales = await pdf('/sales/summary?format=pdf');
+    expect(list.text.replace(/\s/g, '')).toContain(inv.number);
+    const sales = await pdf('/sales/summary?mode=test&format=pdf');
     for (const t of ['Sales report', '£247.00', '£22.00', 'Duffel']) expect(sales.text).toContain(t);
-    expect((await pdf('/accounting/reports?format=pdf')).text).toContain('Trial balance');
-    expect((await pdf('/accounting/journal?format=pdf')).text).toContain(booking.ref);
+    expect((await pdf('/accounting/reports?mode=test&format=pdf')).text).toContain('Trial balance');
+    expect((await pdf('/accounting/journal?mode=test&format=pdf')).text).toContain(booking.ref);
     expect((await call('GET', '/api/admin/invoices/nope/pdf')).status).toBe(404);
     expect((await call('GET', '/api/admin/bookings/nope/pdf')).status).toBe(404);
   });
 
   it('shows the booking to staff with the passport masked, and accounts that balance', async () => {
-    const list = await call('GET', '/api/admin/bookings');
+    const list = await call('GET', '/api/admin/bookings?mode=test');
     expect(list.json.bookings[0]).toMatchObject({ ref: booking.ref, status: 'confirmed' });
     const d = await call('GET', `/api/admin/bookings/${bookingId}`);
     expect(d.json.booking.passengers[0].passport.number).toBe('••••4567');
     expect(d.text).not.toContain('P1234567');
     expect(d.text).not.toContain('access_hash');
     expect(d.json.booking.invoices).toHaveLength(1);
-    const rep = await call('GET', '/api/admin/accounting/reports');
+    const rep = await call('GET', '/api/admin/accounting/reports?mode=test');
     const tb = rep.json.trialBalance as any[];
     for (const cur of new Set(tb.map((r) => r.currency))) {
       const rows = tb.filter((r) => r.currency === cur);
@@ -379,11 +397,31 @@ describe('direct selling: customer journey', () => {
     // margin 2200 − VAT 367 − card fee 391 = 1442
     expect(pl.profit).toBe(2200 - 367 - (Math.round(24700 * 0.015) + 20));
     expect(rep.json.vat.find((v: any) => v.currency === 'GBP')).toMatchObject({ payable: 367 });
-    const csv = await call('GET', '/api/admin/accounting/journal?format=csv');
+    const csv = await call('GET', '/api/admin/accounting/journal?mode=test&format=csv');
     expect(csv.headers.get('content-type')).toContain('text/csv');
     expect(csv.text.split('\r\n')[0]).toBe('Entry,Date,Type,Description,Account code,Account,Debit,Credit,Currency,Reference');
-    const sum = await call('GET', '/api/admin/sales/summary');
+    const sum = await call('GET', '/api/admin/sales/summary?mode=test');
     expect(sum.json.totals[0]).toMatchObject({ currency: 'GBP', bookings: 1, sales: 24700, margin: 2200 });
+  });
+
+  it('excludes test sales, invoices and journals from default production reports', async () => {
+    expect((await call('GET', '/api/admin/sales/summary')).json).toMatchObject({ totals: [], checkouts: 0 });
+    expect((await call('GET', '/api/admin/invoices')).json.invoices).toEqual([]);
+    expect((await call('GET', '/api/admin/accounting/journal?format=csv')).text).not.toContain(booking.ref);
+    expect((await call('GET', '/api/admin/accounting/reports')).json.profitAndLoss).toEqual([]);
+    await db.run("UPDATE bookings SET fee_currency='SAR' WHERE id=?", bookingId);
+    expect((await call('GET', '/api/admin/sales/summary?mode=test')).json.totals[0].fees).toBeNull();
+    await db.run("UPDATE bookings SET fee_currency='GBP' WHERE id=?", bookingId);
+  });
+
+  it('retries failed confirmation delivery only once after recovery', async () => {
+    const mail = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(undefined);
+    const instance = { ...ctx, env: { ...env, EMAIL: { send: mail } } };
+    await sendBookingEmail(instance, (await getBooking(ctx, bookingId))!, 'confirmed');
+    await db.run('UPDATE mail_retries SET due_at=0');
+    await Promise.all([retryMail(instance), retryMail(instance)]);
+    expect(mail).toHaveBeenCalledTimes(2);
+    expect(await count('mail_retries')).toBe(0);
   });
 
   it('refunds part of the payment with a credit note, never more than was paid', async () => {
@@ -396,14 +434,14 @@ describe('direct selling: customer journey', () => {
 
     const r = await call('POST', `/api/admin/bookings/${bookingId}/refund`, { amount: '60.00', reason: 'Seat not as booked' });
     expect(r.status, r.text).toBe(200);
-    expect(r.json.result.credit_note).toBe(`GLTCN-${new Date().getFullYear()}-000001`);
+    expect(r.json.result.credit_note).toBe(`TEST-GLTCN-${new Date().getFullYear()}-000001`);
     expect(r.json.booking.refunded_minor).toBe(6000);
     expect((await call('POST', `/api/admin/bookings/${bookingId}/refund`, { amount: '187.01', reason: 'too much' })).status).toBe(400);
     expect((await call('POST', `/api/admin/bookings/${bookingId}/refund`, { amount: '-1', reason: 'negative' })).status).toBe(400);
-    const cn = await call('GET', '/api/admin/invoices?kind=credit_note');
+    const cn = await call('GET', '/api/admin/invoices?mode=test&kind=credit_note');
     expect(cn.json.invoices).toHaveLength(1);
     const html = await call('GET', `/api/admin/invoices/${cn.json.invoices[0].id}/html`);
-    expect(html.text).toContain(`GLT-${new Date().getFullYear()}-000001`); // the credit note names the invoice it credits
+    expect(html.text).toContain(`TEST-GLT-${new Date().getFullYear()}-000001`); // the credit note names the invoice it credits
   });
 
   it('cancels the airline booking and records the airline refund', async () => {
@@ -480,7 +518,7 @@ describe('direct selling: when things go wrong', () => {
     await bookingHousekeeping(ctx);
     await flush();
     expect(await status(b.id)).toBe('confirmed');
-    expect(await db.first<{ number: string }>("SELECT number FROM invoices WHERE booking_id=? AND kind='invoice'", b.id)).toEqual({ number: `GLT-${new Date().getFullYear()}-000002` });
+    expect(await db.first<{ number: string }>("SELECT number FROM invoices WHERE booking_id=? AND kind='invoice'", b.id)).toEqual({ number: `TEST-GLT-${new Date().getFullYear()}-000002` });
   });
 
   it('turns selling off cleanly: no bookable fares, no new checkouts', async () => {
@@ -499,7 +537,6 @@ describe('Stripe: refunds made elsewhere, failed refunds and chargebacks', () =>
   const event = (type: string, object: any, created = Math.floor(Date.now() / 1000)) => stripeWebhook({ id: `evt_${++evtSeq}`, type, created, livemode: false, data: { object } });
   const refundObj = (id: string, amount: number, status = 'succeeded', over: any = {}) => ({ id, object: 'refund', amount, currency: 'gbp', payment_intent: intent, status, metadata: {}, ...over });
   const detail = async () => (await call('GET', `/api/admin/bookings/${b.id}`)).json.booking;
-  const count = async (sql: string, ...p: unknown[]) => (await db.first<{ n: number }>(`SELECT COUNT(*) AS n FROM ${sql}`, ...p))!.n;
   /** what the books say is in the Stripe account from this booking */
   const clearing = async () => (await db.first<{ s: number }>("SELECT SUM(l.debit-l.credit) AS s FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id WHERE e.booking_id=? AND l.account='1100'", b.id))!.s;
   let paidIn = 0;
@@ -534,11 +571,11 @@ describe('Stripe: refunds made elsewhere, failed refunds and chargebacks', () =>
     const cn = d.invoices.find((i: any) => i.kind === 'credit_note');
     expect(cn.voided_at).toBeGreaterThan(0);
     expect((await call('GET', `/api/admin/invoices/${cn.id}/html`)).text).toContain('VOID since');
-    expect((await call('GET', '/api/admin/invoices?format=csv')).text).toMatch(new RegExp(`${cn.number}.*,void`));
+    expect((await call('GET', '/api/admin/invoices?mode=test&format=csv')).text).toMatch(new RegExp(`${cn.number}.*,void`));
     expect(await clearing()).toBe(paidIn);
     expect(d.events.filter((e: any) => /FAILED/.test(e.message))).toHaveLength(1);
-    expect((await call('GET', '/api/admin/bookings')).json.alerts.refunds).toMatchObject([{ booking_id: b.id, amount_minor: 2500 }]);
-    expect((await call('GET', '/api/admin/sales/summary')).json.alerts.refunds).toHaveLength(1);
+    expect((await call('GET', '/api/admin/bookings?mode=test')).json.alerts.refunds).toMatchObject([{ booking_id: b.id, amount_minor: 2500 }]);
+    expect((await call('GET', '/api/admin/sales/summary?mode=test')).json.alerts.refunds).toHaveLength(1);
   });
 
   it('refunding again clears the alert; an out-of-date screen cannot refund twice', async () => {
@@ -547,7 +584,7 @@ describe('Stripe: refunds made elsewhere, failed refunds and chargebacks', () =>
     const r = await call('POST', `/api/admin/bookings/${b.id}/refund`, { amount: '25.00', reason: 'second try', seen: 0 });
     expect(r.status, r.text).toBe(200);
     expect(r.json.booking.refunded_minor).toBe(2500);
-    expect((await call('GET', '/api/admin/bookings')).json.alerts.refunds).toEqual([]);
+    expect((await call('GET', '/api/admin/bookings?mode=test')).json.alerts.refunds).toEqual([]);
     // Stripe's own event about it changes nothing
     const before = [await count('invoices'), await count('journal_entries'), await count('payments')];
     await event('refund.created', mock.state.refunds.get(r.json.result.refund_id));
@@ -558,9 +595,9 @@ describe('Stripe: refunds made elsewhere, failed refunds and chargebacks', () =>
     const notes = await count("invoices WHERE kind='credit_note'");
     await event('refund.failed', refundObj('re_neverok', 1000, 'failed'));
     expect(await count("invoices WHERE kind='credit_note'")).toBe(notes);
-    expect((await call('GET', '/api/admin/bookings')).json.alerts.refunds).toHaveLength(1);
+    expect((await call('GET', '/api/admin/bookings?mode=test')).json.alerts.refunds).toHaveLength(1);
     expect((await call('POST', `/api/admin/bookings/${b.id}/refund-handled`)).status).toBe(200);
-    expect((await call('GET', '/api/admin/bookings')).json.alerts.refunds).toEqual([]);
+    expect((await call('GET', '/api/admin/bookings?mode=test')).json.alerts.refunds).toEqual([]);
   });
 
   it('finishes our own refund from the webhook when the request died, under the right name and reason', async () => {
@@ -579,7 +616,7 @@ describe('Stripe: refunds made elsewhere, failed refunds and chargebacks', () =>
     await bookingHousekeeping(ctx);
     expect(await count("journal_entries WHERE source_key='refund_failed:re_half'")).toBe(1);
     expect(await count("invoices WHERE id='inv_re_half' AND voided_at IS NOT NULL")).toBe(1);
-    const report = await call('GET', '/api/admin/accounting/reports');
+    const report = await call('GET', '/api/admin/accounting/reports?mode=test');
     expect(report.status).toBe(200);
     const sums = await db.all<{ d: number; c: number }>('SELECT SUM(debit) AS d, SUM(credit) AS c FROM journal_lines GROUP BY currency');
     expect(sums.every((s) => s.d === s.c)).toBe(true);
@@ -603,17 +640,17 @@ describe('Stripe: refunds made elsewhere, failed refunds and chargebacks', () =>
     const due = t + 7 * 86400;
     const dispute = (st: string) => ({ id: 'du_test0001', object: 'dispute', amount: b.sell, currency: 'gbp', payment_intent: intent, reason: 'product_not_received', status: st, evidence_details: { due_by: due } });
     expect((await event('charge.dispute.created', dispute('needs_response'), t)).status).toBe(200);
-    const list = await call('GET', '/api/admin/bookings');
+    const list = await call('GET', '/api/admin/bookings?mode=test');
     expect(list.json.alerts.disputes).toMatchObject([{ id: 'du_test0001', ref: b.ref, due_by: due * 1000, live: 0, reason: 'product_not_received' }]);
     expect((await detail()).events.some((e: any) => /disputed the card payment .*reply in Stripe before/.test(e.message))).toBe(true);
     await event('charge.dispute.closed', dispute('lost'), t + 100);
     await event('charge.dispute.updated', dispute('under_review'), t + 50); // older event, delivered late
     const d = await detail();
     expect(d.disputes).toMatchObject([{ status: 'lost' }]);
-    expect((await call('GET', '/api/admin/sales/summary')).json.alerts.disputes).toEqual([]);
+    expect((await call('GET', '/api/admin/sales/summary?mode=test')).json.alerts.disputes).toEqual([]);
     // a dispute on a payment that is not a booking still shows
     await event('charge.dispute.created', { ...dispute('needs_response'), id: 'du_test0002', payment_intent: 'pi_elsewhere' }, t);
-    expect((await call('GET', '/api/admin/bookings')).json.alerts.disputes).toMatchObject([{ id: 'du_test0002', booking_id: null, ref: null }]);
+    expect((await call('GET', '/api/admin/bookings?mode=test')).json.alerts.disputes).toMatchObject([{ id: 'du_test0002', booking_id: null, ref: null }]);
     await event('charge.dispute.closed', { ...dispute('won'), id: 'du_test0002', payment_intent: 'pi_elsewhere' }, t + 1);
   });
 
@@ -675,7 +712,7 @@ describe('accounting tools', () => {
 
   it('exports invoices as CSV, safe for spreadsheets', async () => {
     await db.run("UPDATE invoices SET customer_name='=HYPERLINK(\"x\")' WHERE kind='invoice'");
-    const r = await call('GET', '/api/admin/invoices?format=csv');
+    const r = await call('GET', '/api/admin/invoices?mode=test&format=csv');
     expect(r.headers.get('content-disposition')).toMatch(/attachment; filename="gracelink-invoices-/);
     expect(r.text).toContain(`'=HYPERLINK`);
     expect(r.text).not.toMatch(/,=HYPERLINK/);

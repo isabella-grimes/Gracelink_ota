@@ -1,4 +1,5 @@
 /** Public checkout for directly sold offers, the customer's booking page, and the Stripe webhook. */
+import { checkoutAttempt } from './checkout-attempt';
 import { Hono } from 'hono';
 import { verifyStripeSignature, VIATOR_PAYMENT_TOKEN } from '@gracelink/core';
 import * as z from 'zod';
@@ -54,7 +55,7 @@ checkoutRoutes.post('/checkout/book', async (c) => {
   if (!p.success) return c.json({ error: 'Please check the form', code: 'invalid', issues: p.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })) }, 400);
   c.header('cache-control', 'no-store');
   try {
-    const r = await startCheckout(app, p.data);
+    const r = await checkoutAttempt(app, c.req.header('idempotency-key'), p.data, () => startCheckout(app, p.data));
     logVisit(app, c, { kind: 'checkout', path: '/checkout/', detail: r.ref, locale: p.data.locale });
     return c.json(r);
   } catch (e) { return fail(c, e); }
@@ -88,7 +89,8 @@ checkoutRoutes.post('/checkout/tour/book', async (c) => {
   if (!p.success) return c.json({ error: 'Please check the form', code: 'invalid', issues: p.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })) }, 400);
   c.header('cache-control', 'no-store');
   try {
-    const r = await startTourCheckout(app, p.data, pageOrigin(app, c.req.header('origin')));
+    const origin = pageOrigin(app, c.req.header('origin'));
+    const r = await checkoutAttempt(app, c.req.header('idempotency-key'), { origin, tour: p.data }, () => startTourCheckout(app, p.data, origin));
     logVisit(app, c, { kind: 'checkout', path: '/tour/', detail: r.ref, locale: p.data.locale });
     return c.json(r);
   } catch (e) { return fail(c, e); }

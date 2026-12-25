@@ -158,7 +158,7 @@ describe('LiteAPI hotels', () => {
     const logs = JSON.stringify(await db.all('SELECT * FROM provider_logs'));
     expect(logs).not.toContain(KEY);
     expect(logs).not.toContain('adam.khan@example.com');
-    const sum = await call('GET', '/api/admin/sales/summary');
+    const sum = await call('GET', '/api/admin/sales/summary?mode=test');
     expect(sum.json.hotels[0]).toMatchObject({ hotel: 'Mock Creek Hotel', bookings: 1 });
     expect(sum.json.routes).toEqual([]);
   });
@@ -310,7 +310,7 @@ describe('LiteAPI flights', () => {
   });
 
   it('keeps the accounts balanced', async () => {
-    const tb = (await call('GET', '/api/admin/accounting/reports')).json.trialBalance as any[];
+    const tb = (await call('GET', '/api/admin/accounting/reports?mode=test')).json.trialBalance as any[];
     expect(tb.reduce((a, r) => a + r.debit - r.credit, 0)).toBe(0);
   });
 });

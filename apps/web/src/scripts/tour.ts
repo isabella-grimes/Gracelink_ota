@@ -12,7 +12,7 @@ import {
   type AnswerProblem, type Asked, type GivenAnswer, type GivenAnswers, type PaxProblem, type TourDetails, type TourLanguage, type TourPax, type TourSlot,
 } from '@gracelink/core/tour';
 import { completeBooking, countryOptions, EMAIL, moneyExact, PHONE, rememberBooking, setErr, termsHref } from './checkout';
-import { esc, getJson, localeHref, money, t } from './common';
+import { checkoutHeaders, esc, getJson, localeHref, money, t } from './common';
 import { choiceHtml, durationText, en, extrasText, languageName, pointsHtml } from './tour-view';
 
 interface Page { tour: TourDetails; currency: string; from: number; date?: string; adults: number; test_mode: boolean; terms_url: string }
@@ -299,6 +299,7 @@ export function initTour() {
 
   const value = (name: string) => (form.querySelector<HTMLInputElement>(`[name="${name}"]`)!.value || '').trim().replace(/\s+/g, ' ');
 
+  const attempt = checkoutHeaders();
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     if (!slot || !asked) return;
@@ -327,10 +328,11 @@ export function initTour() {
     const amount = slot.amount_minor!;
     busy(form, true, t('tp.holding'));
     try {
-      const hold = await getJson<Hold>('/checkout/tour/book', { method: 'POST', body: JSON.stringify({
+      const payload = JSON.stringify({
         s, o, date: asked.date, pax: asked.pax, option: slot.option, ...(slot.start_time ? { start_time: slot.start_time } : {}), ...(lang ? { language: { type: lang.type, language: lang.language } } : {}),
         expected: { amount_minor: amount, currency: page.currency }, booker, contact: { email, phone }, answers, accept_terms: true, locale: document.documentElement.lang === 'ar' ? 'ar' : 'en',
-      }) });
+      });
+      const hold = await getJson<Hold>('/checkout/tour/book', { method: 'POST', headers: attempt(payload), body: payload });
       rememberBooking(hold.ref, hold.token);
       payHere(hold, email);
     } catch (e: any) {
