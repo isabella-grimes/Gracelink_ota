@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { createApp, scheduled } from '../src/app';
 import { MemoryCache, type AppContext, type Env } from '../src/platform';
 import { NodeDb } from '../dev/node-db';
+import { pdfText } from './pdf-text';
 import { mockHotels, mockLiteapiRates, mockTamreer, TAMREER_MOCK_CREDS } from '../dev/mock-provider';
 
 const KEY = Buffer.alloc(32, 7).toString('base64');
@@ -735,9 +736,9 @@ describe('Tamreer visa checks (Muqeem Visa Validity Portal)', () => {
     expect(tamreerCalls).toHaveLength(0);
   });
 
-  it('offers a limited public check that hides personal details', async () => {
+  it('offers a limited public check that hides personal details when the full report is off', async () => {
     expect((await call('GET', '/api/visa', undefined, { auth: false })).json.check).toBeNull();
-    await setTamreer({ publicCheck: true, perVisitorPerHour: 3 });
+    await setTamreer({ publicCheck: true, publicReport: false, perVisitorPerHour: 3 });
     expect((await call('GET', '/api/visa', undefined, { auth: false })).json.check).toEqual({ followUpService: 'extend_exit_reentry' });
     expect((await call('POST', '/api/visa/check', erCheck, { auth: false, ...ip(40) })).status).toBe(400); // no consent
     expect((await call('POST', '/api/visa/check', { ...erCheck, consent: true, website: 'x' }, { auth: false, ...ip(40) })).status).toBe(400);
@@ -748,11 +749,58 @@ describe('Tamreer visa checks (Muqeem Visa Validity Portal)', () => {
     expect(r.text).not.toContain('Mohammed');
     expect(r.text).not.toContain('CC1234567');
     expect(r.text).not.toContain('1980-01-01');
+    expect(r.json.code).toBeUndefined();
     const miss = await call('POST', '/api/visa/check', { ...erCheck, crossValue: 'ZZ9999999', consent: true }, { auth: false, ...ip(40) });
     expect(miss.json.result).toMatchObject({ found: false, permittedToEnter: false });
     expect((await call('POST', '/api/visa/check', { ...erCheck, consent: true }, { auth: false, ...ip(40) })).status).toBe(200); // 3rd this hour
     expect((await call('POST', '/api/visa/check', { ...erCheck, consent: true }, { auth: false, ...ip(40) })).status).toBe(429); // 4th
     expect((await call('POST', '/api/visa/check', { ...erCheck, consent: true }, { auth: false, ...ip(41) })).status).toBe(200);
+  });
+
+  it('gives a visitor the full report and its PDF, made only from what Tamreer answered', async () => {
+    await setTamreer({ publicReport: true, perVisitorPerHour: 5 });
+    const mine = { kind: 'er', base: 'iqamaNumber', number: '2000000001', crossCheckBy: 'passportNumber', crossValue: 'AA1234561', consent: true };
+    const r = await call('POST', '/api/visa/check', mine, { auth: false, ...ip(43) });
+    expect(r.status).toBe(200);
+    expect(r.headers.get('cache-control')).toBe('no-store');
+    expect(r.json.report).toMatchObject({ permitted: true, reference: expect.stringMatching(/^VC[0-9A-Z]{10}$/), test: { en: 'TEST DATA: not a real visa' } });
+    expect(r.json.report.rows.slice(0, 4).map((x: any) => x.value.en)).toEqual(['2000000001', '10002', 'AHMED OMAR', 'AA1234561']);
+    expect(r.json.report.offices.map((o: any) => o.name.en)).toEqual(['United Kingdom', 'Saudi Arabia']);
+    expect(r.json.code).not.toContain('AHMED');
+    expect(await db.first('SELECT id FROM visa_checks WHERE id=?', r.json.report.reference.toLowerCase())).toBeTruthy();
+
+    const pdf = (code: unknown) => app.request('/api/visa/report', { method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.43' }, body: JSON.stringify({ code }) });
+    const ok = await pdf(r.json.code);
+    expect([ok.status, ok.headers.get('content-type'), ok.headers.get('cache-control')]).toEqual([200, 'application/pdf', 'no-store']);
+    expect(ok.headers.get('content-disposition')).toBe(`attachment; filename="GraceLink-visa-report-${r.json.report.reference}.pdf"`);
+    const read = await pdfText(await ok.arrayBuffer());
+    expect(read.pages).toHaveLength(1);
+    for (const t of ['Permitted to Enter', 'AHMED OMAR', 'AA1234561', '1452-03-01', 'not a government document']) expect(read.text.replace(/\s+/g, ' ')).toContain(t);
+
+    // changed, made up or too old
+    const changed = r.json.code.slice(0, -6) + (r.json.code.endsWith('AAAAAA') ? 'BBBBBB' : 'AAAAAA');
+    for (const bad of [changed, 'v1:x:y', '', JSON.stringify({ until: 9e15, report: r.json.report }), { a: 1 }]) expect((await pdf(bad)).status).toBe(410);
+    const later = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31 * 60_000);
+    try { expect((await pdf(r.json.code)).status).toBe(410); } finally { later.mockRestore(); }
+
+    // nothing found: no report
+    const miss = await call('POST', '/api/visa/check', { ...mine, crossValue: 'ZZ9999999' }, { auth: false, ...ip(43) });
+    expect([miss.json.result.found, miss.json.report, miss.json.code]).toEqual([false, undefined, undefined]);
+    // the team gets the same report
+    const staff = await call('POST', '/api/admin/tamreer/check', erCheck);
+    expect(staff.json.report).toMatchObject({ permitted: false, verdict: { en: 'Not Permitted to Enter' } });
+    expect((await pdf(staff.json.code)).status).toBe(200);
+  });
+
+  it('stops guessing the second detail of one number, from any address', async () => {
+    const guess = (n: number, value: string) => call('POST', '/api/visa/check', { kind: 'er', base: 'visaNumber', number: '10002', crossCheckBy: 'iqamaExpiryDate', crossValue: value, consent: true }, { auth: false, ...ip(n) });
+    for (let i = 0; i < 6; i++) expect((await guess(50 + i, `2030-12-0${i + 1}`)).json.result.found).toBe(false);
+    tamreerCalls.length = 0;
+    const last = await guess(60, '2030-12-28'); // the right one, too late
+    expect(last.status).toBe(429);
+    expect(last.text).not.toContain('AHMED');
+    expect(tamreerCalls).toHaveLength(0);
+    expect(JSON.stringify(await db.all('SELECT key FROM rate_counters'))).not.toContain('10002');
   });
 
   it('logs checks with only the last 4 digits, and stops at the daily limit', async () => {

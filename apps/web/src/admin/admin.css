@@ -21,6 +21,7 @@ h1 { font-size: 1.5rem; margin: .2rem 0; }
 h2 { font-size: 1.1rem; margin: 0 0 .6rem; }
 h3 { font-size: .95rem; margin: .8rem 0 .4rem; display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
 code, .mono { font-family: var(--mono); font-size: .86em; }
+p code { overflow-wrap: anywhere; }
 .small :is(code, .mono), :is(code, .mono).small { font-size: .94em; }
 pre { font-family: var(--mono); font-size: 12px; background: #f6f7fa; border: 1px solid var(--line); border-radius: 8px; padding: .6rem; overflow: auto; max-height: 320px; white-space: pre-wrap; word-break: break-all; }
 pre.resp { background: #fbfaf5; }

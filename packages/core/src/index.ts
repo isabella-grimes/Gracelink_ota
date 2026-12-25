@@ -28,4 +28,5 @@ export * from './countries';
 export * from './global-visa';
 export * from './visa-purposes';
 export * from './tamreer';
+export * from './visa-report';
 export * from './booking';

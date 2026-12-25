@@ -22,6 +22,7 @@ import { crmRoutes } from './routes-crm';
 import { twoStepRoutes } from './routes-two-step';
 import { CHALLENGE_SECONDS, isRequired, openChallenge, takeTry, turnOff, twoStepState, useCode } from './two-step';
 import { maskIp } from './visitor';
+import { makeReport } from './visa-report';
 import { deleteAppSecret, setAppSecret, TAMREER_SECRETS, tamreerCheck, tamreerHints, tamreerSignIn } from './tamreer';
 
 type Role = 'super_admin' | 'manager' | 'viewer';
@@ -669,7 +670,7 @@ adminRoutes.post('/tamreer/check', role('manager'), async (c) => {
   if (!p.success) return c.json({ error: 'Please check the details', issues: issues(p.error) }, 400);
   const out = await tamreerCheck(app, s, p.data, { source: 'staff', userId: c.get('user').id });
   if (!out.ok) return c.json({ ok: false, error: out.error.message }, out.error.kind === 'invalid' ? 400 : out.error.kind === 'limit' ? 429 : 502);
-  return c.json({ ok: true, result: out.result });
+  return c.json({ ok: true, result: out.result, ...(await makeReport(app, out, s.environment)) });
 });
 
 adminRoutes.get('/tamreer/checks', async (c) => {

@@ -133,7 +133,7 @@ What was tested: a real price-calendar widget in the protected frame looks the s
   - **Test sign-in:** a probe without keys showed only the production sign-in answering publicly, so test checks sign in there; this can be switched in the admin.
   - **Not-found answer:** the guide doesn't show it; `success: false` is treated as "not found".
   - **Token fields:** the guide spells them two ways (`expireIn`/`expiresIn`, `Id_token`/`id_token`); both are accepted.
-  - **Cost and terms:** each check is billed (published fees from SAR 3.00 to SAR 0.50 per check plus VAT, "subject to final approval"), and Tamreer names airlines and ground handlers as its users. Public checks are therefore off by default, limited per visitor and per day, and show no name, passport or birth date. The check log stores only the last 4 digits.
+  - **Cost and terms:** each check is billed (published fees from SAR 3.00 to SAR 0.50 per check plus VAT, "subject to final approval"), and Tamreer names airlines and ground handlers as its users. Public checks are therefore off by default, limited per visitor, per number (6 a day) and per day. A visitor who gives two matching details sees every detail of the visa and can download or print a GraceLink report; an admin switch limits this to the decision, status, type and dates. The check log stores only the last 4 digits, and reports are not stored.
   - **Bot protection:** public checks use rate limits and a honeypot field; adding Cloudflare Turnstile would harden them further.
   - **Muqeem main API:** sold by Elm/Rabet for the sponsor's own passport operations; not used here.
 - The public site is pre-rendered: CMS changes go live after **Rebuild site** (Pages deploy hook, Git integration). Prices refresh in the browser.
