@@ -13,7 +13,8 @@
  * - reduced motion, Data Saver or no IntersectionObserver: the still banner stays, nothing loads
  *   (decided before the first paint by the inline script in Journey.astro).
  */
-import { createSpaceScene, type SpaceScene } from './space-scene';
+import { createSpaceScene, type End, type SpaceScene } from './space-scene';
+import { atRest } from './landing';
 import { currentSky } from './sky';
 
 /** Scroll used by the landing, in screen heights. The story itself takes --screens screens (Journey.astro, global.css). */
@@ -55,8 +56,12 @@ export function initJourney(root: HTMLElement): void {
     return run > 0 ? Math.min(1, Math.max(0, -r.top / run)) : 0;
   };
 
-  /** how far the picture slides up, as a share of its height */
-  const slideShare = () => (parseFloat(root.dataset.slide || '0') || 0) / Math.max(1, pin.offsetHeight);
+  /** What can be seen of the picture at the end of the page: `boxAt` is the box's top edge in it, once it has slid up. */
+  let end: End | undefined;
+  const endNow = (boxAt: number): End => {
+    const rest = atRest(box!), h = Math.max(1, pin.offsetHeight), from = Math.max(0, boxAt - rest.top);
+    return { from: from / h, to: (boxAt + rest.horizon) / h, moon: { x: rest.moon.x / root.offsetWidth, y: (boxAt + rest.moon.y) / h, r: rest.moon.r / h } };
+  };
 
   /** The part of the picture that shows above the search box now, as shares of its height: where planes and birds can be seen. */
   const viewNow = (): [top: number, bottom: number] => {
@@ -86,9 +91,11 @@ export function initJourney(root: HTMLElement): void {
       const r = root.getBoundingClientRect();
       const b = box.getBoundingClientRect(), screenTop = r.top + (r.height - pin.offsetHeight), footAtEnd = b.bottom - screenTop;
       slide = Math.min(slide, Math.max(0, pin.offsetHeight - footAtEnd - BELOW_BOX));
+      const next = endNow(b.top - screenTop + slide), was = end;
+      if (!was || ([[was.from, next.from], [was.to, next.to], ...(['x', 'y', 'r'] as const).map((k) => [was.moon[k], next.moon[k]])]).some(([a, b]) => Math.abs(a - b) > 0.002)) { end = next; scene?.setEnd(end); }
     }
     // the sea below (scripts/coast.ts) starts where the picture ends once it has slid up
-    if (root.dataset.slide !== slide.toFixed(0)) { root.dataset.slide = slide.toFixed(0); scene?.setSlide(slideShare()); root.dispatchEvent(new Event('journey-slide')); }
+    if (root.dataset.slide !== slide.toFixed(0)) { root.dataset.slide = slide.toFixed(0); root.dispatchEvent(new Event('journey-slide')); }
     stage.style.transform = land > 0 ? `translate3d(0, ${(-slide * land).toFixed(1)}px, 0)` : '';
     if (bar) bar.style.transform = `scaleX(${story})`;
     scene?.setView(...viewNow());
@@ -104,7 +111,7 @@ export function initJourney(root: HTMLElement): void {
     scene = createSpaceScene(canvas, {
       best: new URLSearchParams(location.search).has('space-stills'),
       sky: currentSky(),
-      slide: slideShare(),
+      end,
       onReady: () => root.classList.add('ready'),
     });
     if (!scene) return;
@@ -127,5 +134,6 @@ export function initJourney(root: HTMLElement): void {
 
   addEventListener('scroll', schedule, { passive: true });
   addEventListener('resize', schedule, { passive: true });
+  new ResizeObserver(schedule).observe(document.body); // the search box and what follows it can change their height
   update();
 }

@@ -10,6 +10,7 @@
  * picture; without WebGL2 the plain colours in global.css stay.
  */
 import { VERTEX, NOISE, RIPPLES, SEA, WAVES } from './coast-shader';
+import { atRest, screenNow, seaHeight } from './landing';
 import { beat, clockChip, middle, pace } from './pace';
 import { airOf, currentSky, type Sky } from './sky';
 
@@ -18,10 +19,8 @@ const START_PIXELS = 2_000_000;   // drawn at first
 const MAX_PIXELS = 8_300_000;     // about a 4K screen
 const MIN_PIXELS = 350_000;
 const FAST = 8, SLOW = 15;        // ms the graphics chip may take (with the sky's picture before it) before this one gets sharper, or coarser
-const HAZE = 150;                 // px over which the sky picture turns into haze
-const MIN_SEA = 40, MAX_SEA = 640; // px between the search box and the footer
+const HAZE = 150;                 // px over which the sky picture turns into haze, at most (half of the sky there is)
 const BEACH = 104;                // px of beach between the shoreline and the footer
-const BEHIND = 0.42;              // the horizon lies behind the search box, this share of its height from the top
 const BREAKERS = 0.12;            // breakers coming in per second
 const NOISE_SIZE = { mouse: 2048, touch: 1024 }, RIPPLE_SIZE = { mouse: 512, touch: 256 }; // px; a finger's screen is a smaller one
 
@@ -72,22 +71,14 @@ function lookOf(s: Sky): number[] {
   return [...colours.flat(), ...sand, ...glint, shine, wave, air.rain, air.snow, air.fog, 0.05 * air.wind, moonlit, height];
 }
 
-/** The sea is only as tall as leaves the whole search box on the screen, between the header and the shore, at the
- *  end of the page; on screens too small for that it is a narrow strip. */
-function fitSea(root: HTMLElement, card: Element | null | undefined, footer: Element): void {
-  const header = document.querySelector<HTMLElement>('.site-header')?.offsetHeight ?? 64;
-  // (the document's height, not the window's: that one changes as a phone's address bar comes and goes)
-  const room = document.documentElement.clientHeight - header - 20 - (card?.getBoundingClientRect().height ?? 0) - footer.getBoundingClientRect().height;
-  root.style.minHeight = `${Math.round(Math.min(MAX_SEA, Math.max(MIN_SEA, room)))}px`;
-}
-
 export function initCoast(root: HTMLElement): void {
   const canvas = root.querySelector<HTMLCanvasElement>('.coast-canvas');
   const footer = document.querySelector<HTMLElement>('.site-footer');
   const landing = document.querySelector<HTMLElement>('.journey-landing');
   const card = landing?.querySelector<HTMLElement>('.search-card');
   if (!canvas || !footer || !landing) return;
-  const fit = () => fitSea(root, card, footer);
+  // only as tall as leaves the whole search box on the screen, between the header and the shore, at the end of the page
+  const fit = () => { root.style.minHeight = `${seaHeight(screenNow(), card?.getBoundingClientRect().height ?? 0, footer.getBoundingClientRect().height)}px`; };
   fit();
   const sizes = new ResizeObserver(fit);
   for (const el of [card, footer]) if (el) sizes.observe(el);
@@ -143,20 +134,20 @@ export function initCoast(root: HTMLElement): void {
   // for testing: ?tide=0..1 starts that far between two breakers
   let tide = 3 + Number(/[?&]tide=(0?\.\d+)/.exec(location.search)?.[1] ?? 0.62);
   let full = false;                // every pixel of the screen is drawn
-  let geo = { w: 0, h: 0, horizon: 0, sea: 1, foot: 0 };
+  let geo = { w: 0, h: 0, horizon: 0, sea: 1, foot: 0, moon: 0 };
   const slow: number[] = [], busy: number[] = [];
 
   /** Place the picture: from the foot of the sky picture (at the end of its slide) to the end of the page. */
   const layout = () => {
     const at = (el: Element) => { const r = el.getBoundingClientRect(); return { top: r.top + scrollY, bottom: r.bottom + scrollY }; };
-    const own = at(root), foot = at(footer), box = at(card ?? landing);
+    const own = at(root), foot = at(footer), box = at(card ?? landing), rest = atRest(card ?? landing);
     const live = !!journey?.classList.contains('is-live');
     // behind the glass box, but never below the end of the sky picture
     const skyEnd = live ? at(journey!).bottom - (parseFloat(journey!.dataset.slide || '0') || 0) : Infinity;
-    const level = Math.min(skyEnd, box.top + (box.bottom - box.top) * BEHIND);
-    const top = level - HAZE, horizon = HAZE;
+    const level = Math.min(skyEnd, box.top + rest.horizon);
+    const horizon = Math.min(HAZE, Math.max(48, rest.sky / 2)), top = level - horizon;
     const w = root.clientWidth, h = Math.round(foot.bottom - top);
-    geo = { w, h, horizon, sea: Math.max(160, own.bottom - BEACH - top - horizon), foot: foot.top - top };
+    geo = { w, h, horizon, sea: Math.max(90, own.bottom - BEACH - level), foot: foot.top - top, moon: rest.moon.x - w / 2 };
     canvas.style.top = `${(top - own.top).toFixed(1)}px`;
     canvas.style.height = `${h}px`;
     const px = Math.min(devicePixelRatio || 1, 2, Math.sqrt(pixels / (w * h)), 4096 / Math.max(w, h));
@@ -176,7 +167,7 @@ export function initCoast(root: HTMLElement): void {
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.uniform2f(U('uSize'), geo.w, geo.h);
     gl.uniform1f(U('uPx'), canvas.height / geo.h);
-    gl.uniform1f(U('uFade'), HAZE - 6);
+    gl.uniform1f(U('uFade'), geo.horizon - 6);
     gl.uniform1f(U('uHorizon'), geo.horizon);
     gl.uniform1f(U('uSea'), geo.sea);
     gl.uniform1f(U('uFoot'), geo.foot);
@@ -188,7 +179,7 @@ export function initCoast(root: HTMLElement): void {
     gl.uniform3f(U('uFall'), look[23], look[24], look[25]);
     gl.uniform1f(U('uSlant'), look[26]);
     // ahead and to the left the Sun, to the right, under its picture in the sky, the Moon
-    const side = (0.28 * geo.w * look[27] - Math.min(0.5 * geo.sea, 0.2 * geo.w) * (1 - look[27])) / geo.sea, up = Math.tan(look[28]);
+    const side = (geo.moon * look[27] - Math.min(0.5 * geo.sea, 0.2 * geo.w) * (1 - look[27])) / geo.sea, up = Math.tan(look[28]);
     const far = Math.hypot(side, up, 1);
     gl.uniform3f(U('uLight'), side / far, up / far, 1 / far);
     gl.drawArrays(gl.TRIANGLES, 0, 3);

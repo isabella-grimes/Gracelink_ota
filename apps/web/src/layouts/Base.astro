@@ -57,6 +57,10 @@ const org = {
   <meta property="og:locale" content={locale === 'ar' ? 'ar_SA' : 'en_GB'} />
   <meta name="twitter:card" content="summary" />
   <meta name="theme-color" content="#0e1735" />
+  <!-- iPhones and iPads zoom into the page when a box with small text is tapped. This stops that; zooming with two fingers still works. -->
+  <script is:inline>
+    if (/iP(hone|od|ad)/.test(navigator.userAgent) || (/Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1)) document.querySelector('meta[name="viewport"]').content += ', maximum-scale=1';
+  </script>
   <!-- Day or night theme, from whether the Sun is up where the visitor is. Runs before the first paint, so the page never
        flashes the wrong colours. The location is, in order: the one Cloudflare gave on an earlier visit (kept a week in
        localStorage, see the script at the end of the page), the main city of the visitor's time zone, or a rough guess

@@ -89,10 +89,11 @@ const SUN_ANGLE_NIGHT: Keys = [[0.21, 20], [0.34, 62], [0.45, 100], [0.58, 112],
 const SUN_AROUND: Keys = [[0, 0], [0.15, -10], [0.3, -70], [0.45, -90], [0.74, -60]];
 /** Share of the night track that ends with the Sun this many degrees above the horizon. */
 const sunBlend = (height: number) => (38 - Math.min(60, Math.max(-48, height))) / 86;
-/** The Moon at the end of the dive: x as a share of half the screen; y from the top of the screen, as a share of its
- *  height, once the picture has slid up behind the search box; radius in units of half the screen's shorter side.
- *  Chosen for the picture (bigger than the real one, always up at night); its shape is the real phase of the day. */
-const MOON = { wide: { x: 0.56, y: 0.2, r: 0.1 }, tall: { x: 0.5, y: 0.23, r: 0.15 } };
+/** What can be seen of the picture at the end of the page (scripts/landing.ts), as shares of its height from its top:
+ *  the sky, from and to; and the Moon: its middle (across, as a share of the width) and its radius. The Moon is
+ *  placed for the picture (bigger than the real one, always up at night); its shape is the real phase of the day. */
+export interface End { from: number; to: number; moon: { x: number; y: number; r: number } }
+const END: End = { from: 0.2, to: 0.6, moon: { x: 0.78, y: 0.4, r: 0.045 } };
 /** How bright the picture is made, over the scroll; and, down in the air, by the Sun's height in degrees: like the eye, the
  *  picture gets used to the dusk, though not all the way. */
 const EXPOSURE: Keys = [[0, 26], [0.12, 20], [0.3, 8], [0.45, 7], [0.62, 6], [0.72, 6.5], [0.86, 8.5], [1, 8.5]];
@@ -160,7 +161,7 @@ function moonOf(m: Sky['moon'] = { angle: 180, lit: 1, lat: 51.5 }): { lit: numb
 }
 
 /** Everything the shader needs for scroll position t on a screen of aspect ratio w/h. */
-function frameAt(t: number, aspect: number, spin = 0, night = 0, slide = 0): Frame {
+function frameAt(t: number, aspect: number, spin = 0, night = 0, last = END): Frame {
   const halfW = Math.max(aspect, 1), halfH = Math.max(1 / aspect, 1);
   const wide = smooth(0.8, 1.25, aspect);
   const mix = (a: Keys, b: Keys) => track(b, t) + (track(a, t) - track(b, t)) * wide;
@@ -191,9 +192,8 @@ function frameAt(t: number, aspect: number, spin = 0, night = 0, slide = 0): Fra
   const sunUp = Math.min(1, Math.max(-1, dot(sun, up))), sunHeight = Math.asin(sunUp) / DEG;
 
   // the Moon stands still in the sky: it comes down into the picture as the camera tilts up; the stars do the same
-  const m = (k: 'x' | 'y' | 'r') => MOON.tall[k] + (MOON.wide[k] - MOON.tall[k]) * wide;
   const end = (k: Keys) => k[k.length - 1][1], topAtEnd = (end(TALL.top) + (end(WIDE.top) - end(TALL.top)) * wide) * halfH;
-  const moonAt: V3 = [m('x') * halfW, (1 - 2 * (m('y') + slide)) * halfH + top - topAtEnd, m('r')];
+  const moonAt: V3 = [(2 * last.moon.x - 1) * halfW, (1 - 2 * last.moon.y) * halfH + top - topAtEnd, 2 * last.moon.r * halfH];
   const tilt = Math.min(0.25, Math.atan(top / F) - Math.atan(topAtEnd / F)) * smooth(0.5, 0.74, t);
 
   const deep = 1 - smooth(0.002, 0.02, height);
@@ -204,7 +204,7 @@ function frameAt(t: number, aspect: number, spin = 0, night = 0, slide = 0): Fra
 }
 
 // ---------- shooting stars ----------
-/** A shooting star: where it starts (shares of the visible sky), its slope, its length, and how long it lasts, in seconds. */
+/** A shooting star: where it starts (shares of the sky that can be seen), its slope, its length, and how long it lasts, in seconds. */
 interface Meteor { x: number; y: number; down: number; to: number; run: number; lasts: number; age: number }
 /** For testing: ?meteor=0..1 holds one that far along its way. */
 const HOLD_METEOR = typeof location === 'undefined' ? null : /[?&]meteor=(0?\.\d+)/.exec(location.search);
@@ -212,13 +212,13 @@ const HOLD_METEOR = typeof location === 'undefined' ? null : /[?&]meteor=(0?\.\d
 function newMeteor(): Meteor {
   const to = Math.random() < 0.5 ? -1 : 1, lasts = 0.7 + 0.7 * Math.random();
   // it crosses the middle of the screen's width rather than leaving it
-  return { x: to > 0 ? 0.08 + 0.45 * Math.random() : 0.47 + 0.45 * Math.random(), y: 0.12 + 0.16 * Math.random(), down: 0.25 + 0.4 * Math.random(), to, run: 0.5 + 0.45 * Math.random(), lasts, age: HOLD_METEOR ? Number(HOLD_METEOR[1]) * lasts : 0 };
+  return { x: to > 0 ? 0.08 + 0.45 * Math.random() : 0.47 + 0.45 * Math.random(), y: 0.05 + 0.45 * Math.random(), down: 0.25 + 0.4 * Math.random(), to, run: 0.5 + 0.45 * Math.random(), lasts, age: HOLD_METEOR ? Number(HOLD_METEOR[1]) * lasts : 0 };
 }
 
 /** The streak on screen now: its head, the end of its tail, and its brightness. */
-function meteorAt(m: Meteor, aspect: number, slide: number): { line: V4; glow: number } {
+function meteorAt(m: Meteor, aspect: number, end: End): { line: V4; glow: number } {
   const halfW = Math.max(aspect, 1), halfH = Math.max(1 / aspect, 1), t = m.age / m.lasts;
-  const long = Math.hypot(1, m.down), x0 = (2 * m.x - 1) * halfW, y0 = (1 - 2 * (m.y + slide)) * halfH;
+  const long = Math.hypot(1, m.down), x0 = (2 * m.x - 1) * halfW, y0 = (1 - 2 * (end.from + (end.to - end.from) * m.y)) * halfH;
   const at = (s: number): [number, number] => [x0 + (m.to * m.run * s) / long, y0 - (m.down * m.run * s) / long];
   return { line: [...at(t), ...at(Math.max(0, t - 0.42))] as V4, glow: smooth(0, 0.12, t) * (1 - smooth(0.6, 1, t)) };
 }
@@ -255,8 +255,8 @@ export interface SpaceOptions {
   best?: boolean;
   /** The sky at the end of the dive (default: day, a few clouds). */
   sky?: Sky;
-  /** How far the picture slides up at the end, as a share of its height (places the Moon clear of the header). */
-  slide?: number;
+  /** see setEnd */
+  end?: End;
   /** see setView */
   view?: { top: number; bottom: number };
 }
@@ -265,8 +265,8 @@ export interface SpaceScene {
   /** Scroll position through the story, 0..1. The picture eases towards it. */
   setProgress(t: number, immediate?: boolean): void;
   setVisible(visible: boolean): void;
-  /** How far the picture slides up at the end, as a share of its height. */
-  setSlide(share: number): void;
+  /** What can be seen of the picture at the end of the page, and where the Moon stands in it. */
+  setEnd(end: End): void;
   /** Which part of the picture's height can be seen now, above the search box (shares, from its top): planes and birds keep to it. */
   setView(top: number, bottom: number): void;
   /** The Sun's height, the Moon and the weather at the end of the dive; changes over a couple of seconds. */
@@ -403,7 +403,7 @@ export function createSpaceScene(canvas: HTMLCanvasElement, opts: SpaceOptions =
   let quality = 1;                       // steps down if frames take too long
   let most = 1, settling = false, beats = 0; // the quality that was not too much; timing the graphics chip; pictures since the start
   const slow: number[] = [], glide: number[] = [], chip: number[] = [];
-  let aspect = 1, slide = opts.slide ?? 0, view = opts.view ?? { top: 0, bottom: 0.5 }, half = 0;
+  let aspect = 1, end = opts.end ?? END, view = opts.view ?? { top: 0, bottom: 0.5 }, half = 0;
   let life: SkyLife | null = null;       // airliners and birds, once loaded
   let kept = { w: 0, h: 0, fbo: null as WebGLFramebuffer | null, tex: null as WebGLTexture | null, full: false }; // the sky without them
   let smoothLife = true, late = 0;       // off if the device cannot draw them more often than the sky; how many flights that happened in
@@ -506,7 +506,7 @@ export function createSpaceScene(canvas: HTMLCanvasElement, opts: SpaceOptions =
   const moonDirection = (fr: Frame): V3 => norm([fr.moonAt[0] / F, fr.moonAt[1] / F, -1]);
   /** What the planes and birds need to know about the picture they fly through. */
   const lifeFrame = (): LifeFrame => {
-    const fr = frameAt(1, aspect, 0, night, slide);
+    const fr = frameAt(1, aspect, 0, night, end);
     return { w: canvas.width, h: canvas.height, f: F, up: fr.up, sun: fr.sun, moon: moonDirection(fr), moonLit: moon.lit, night, air, view, dot: density, amount: smooth(0.9, 0.97, shown), hold: shown < 1 || shown !== target };
   };
   /** A texture as big as the canvas for the sky by itself (and, as its opacity, how much cloud there is). */
@@ -536,7 +536,7 @@ export function createSpaceScene(canvas: HTMLCanvasElement, opts: SpaceOptions =
    *  every frame of the screen takes the same time and what flies moves evenly. The sky itself moves too slowly to tell. */
   const draw = (half = -1) => {
     const w = canvas.width, h = canvas.height;
-    const fr = frameAt(shown, aspect, spin, night, slide);
+    const fr = frameAt(shown, aspect, spin, night, end);
     air3d.update(fr.height, fr.sunUp, fr.gain);
     gl.useProgram(prog);
     clouds(fr);
@@ -572,7 +572,7 @@ export function createSpaceScene(canvas: HTMLCanvasElement, opts: SpaceOptions =
     gl.uniform1f(U.slant, 0.05 * air.wind);
     gl.uniform4f(U.moon, fr.moonAt[0], fr.moonAt[1], fr.moonAt[2], moon.lit);
     gl.uniform4fv(U.moonTurn, moon.turn);
-    const m = meteor && meteorAt(meteor, aspect, slide);
+    const m = meteor && meteorAt(meteor, aspect, end);
     gl.uniform1f(U.meteorGlow, m ? m.glow * low * smooth(0.6, 0.95, night) : 0);
     if (m) gl.uniform4fv(U.meteor, m.line);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -727,7 +727,7 @@ export function createSpaceScene(canvas: HTMLCanvasElement, opts: SpaceOptions =
     },
     setVisible(v) { visible = v; last = 0; if (v) { if (ready) draw(); kick(); } },
     setView(top, bottom) { view = { top, bottom }; },
-    setSlide(share) { if (share !== slide) { slide = share; if (ready && visible) draw(); } },
+    setEnd(next) { end = next; if (ready && visible) draw(); },
     setSky(s) {
       nightTarget = sunBlend(s.height);
       if (nightTarget > 0.5 && ready) loadMoon();

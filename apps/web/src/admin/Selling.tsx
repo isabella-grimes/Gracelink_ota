@@ -227,7 +227,7 @@ export function Selling({ tab, user }: { tab?: string; user: User }) {
       )}
 
       {manager && t !== 'booking' && (
-        <div class="savebar"><div class="row">
+        <div class={dirty || saved ? 'savebar' : 'savebar idle'}><div class="row">
           {saved && !dirty ? <span class="okmsg">{saved}</span> : <span class={dirty ? 'dirty' : 'muted'}>{dirty ? 'Unsaved changes' : 'No changes'}</span>}
           <button class="b ghost" disabled={!dirty || a.busy} onClick={() => { setS(d.setup); setSaved(''); }}>Discard</button>
           <button class="b primary" disabled={!dirty || a.busy} onClick={() => save()}>Save</button>

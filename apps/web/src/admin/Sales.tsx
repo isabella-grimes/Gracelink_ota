@@ -5,6 +5,7 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { BASE, can, get, post, put, type User } from './api';
+import { DailyBars } from './DailyBars';
 import { Badge, ErrorBox, Field, fmtDate, pct, Select, Text, useAsync } from './ui';
 
 // ---------------- helpers ----------------
@@ -51,52 +52,6 @@ function Range({ from, to, setFrom, setTo, children }: { from: string; to: strin
       </div>
       {children}
     </div>
-  );
-}
-
-/** Daily bars for one measure in one currency (single series, one axis). */
-function DailyBars({ rows, label, currency }: { rows: { day: string; value: number }[]; label: string; currency: string }) {
-  const [hover, setHover] = useState<number | null>(null);
-  const W = 520, H = 160, padL = 52, padB = 20, padT = 10;
-  const max = Math.max(1, ...rows.map((r) => r.value));
-  const nice = (() => { const p = 10 ** Math.floor(Math.log10(max)); const m = max / p; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p; })();
-  const bw = (W - padL) / Math.max(1, rows.length);
-  const barW = Math.max(2, Math.min(22, bw - 2));
-  const y = (v: number) => padT + (H - padT - padB) * (1 - v / nice);
-  const fmt = (v: number) => money(v, currency).replace(/\.00$/, '');
-  const h = hover !== null ? rows[hover] : null;
-  return (
-    <figure class="chart">
-      <figcaption>{label}</figcaption>
-      {rows.length === 0 ? <p class="muted">No sales in this period.</p> : (
-        <div class="chart-wrap">
-          <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${label} per day`} onMouseLeave={() => setHover(null)}>
-            {[0, 0.5, 1].map((f) => (
-              <g>
-                <line x1={padL} x2={W} y1={y(nice * f)} y2={y(nice * f)} class="gridline" />
-                <text x={padL - 6} y={y(nice * f) + 4} class="axis" text-anchor="end">{fmt(nice * f)}</text>
-              </g>
-            ))}
-            {rows.map((d, i) => {
-              const x = padL + i * bw + (bw - barW) / 2;
-              const top = y(d.value), base = H - padB;
-              const r = Math.min(4, barW / 2, base - top);
-              const path = d.value > 0 ? `M${x},${base} V${top + r} Q${x},${top} ${x + r},${top} H${x + barW - r} Q${x + barW},${top} ${x + barW},${top + r} V${base} Z` : '';
-              return (
-                <g onMouseEnter={() => setHover(i)}>
-                  <rect x={padL + i * bw} y={padT} width={bw} height={H - padT - padB} fill="transparent" />
-                  {path && <path d={path} class={'bar' + (hover === i ? ' hot' : '')} />}
-                </g>
-              );
-            })}
-            <line x1={padL} x2={W} y1={H - padB} y2={H - padB} class="base" />
-            <text x={padL} y={H - 4} class="axis">{rows[0].day.slice(5)}</text>
-            {rows.length > 1 && <text x={W} y={H - 4} class="axis" text-anchor="end">{rows[rows.length - 1].day.slice(5)}</text>}
-          </svg>
-          {h && (() => { const pos = ((padL + hover! * bw + bw / 2) / W) * 100; return <div class="tip" style={{ left: `${pos}%`, transform: `translate(${pos > 75 ? -100 : pos < 25 ? 0 : -50}%, -100%)` }}><strong>{h.day}</strong><br />{label}: {money(h.value, currency)}</div>; })()}
-        </div>
-      )}
-    </figure>
   );
 }
 
@@ -191,7 +146,7 @@ export function SalesOverview() {
             ))}
           </div>
           <div class="charts">
-            {currencies.map((cur) => <DailyBars label={`Sales per day (${cur})`} currency={cur} rows={fillDays(d.range.from, d.range.to, (d.daily as any[]).filter((x) => x.currency === cur).map((x) => ({ day: x.day, value: x.sales })))} />)}
+            {currencies.map((cur) => <DailyBars label={`Sales per day (${cur})`} format={(v) => money(v, cur).replace(/\.00$/, '')} empty="No sales in this period." rows={fillDays(d.range.from, d.range.to, (d.daily as any[]).filter((x) => x.currency === cur).map((x) => ({ day: x.day, value: x.sales })))} />)}
           </div>
           <div class="grid g2">
             <div class="card flush">
