@@ -407,6 +407,9 @@ describe('direct selling: customer journey', () => {
   it('excludes test sales, invoices and journals from default production reports', async () => {
     expect((await call('GET', '/api/admin/sales/summary')).json).toMatchObject({ totals: [], checkouts: 0 });
     expect((await call('GET', '/api/admin/invoices')).json.invoices).toEqual([]);
+    const modes = (await call('GET', '/api/admin/sales/modes')).json;
+    expect(modes.live).toBe(0);
+    expect(modes.test).toBeGreaterThan(0);
     expect((await call('GET', '/api/admin/accounting/journal?format=csv')).text).not.toContain(booking.ref);
     expect((await call('GET', '/api/admin/accounting/reports')).json.profitAndLoss).toEqual([]);
     await db.run("UPDATE bookings SET fee_currency='SAR' WHERE id=?", bookingId);

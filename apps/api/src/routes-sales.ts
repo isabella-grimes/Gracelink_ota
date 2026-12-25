@@ -412,6 +412,12 @@ salesRoutes.get('/accounting/reports', async (c) => {
 
 // ---------------- sales reports ----------------
 
+/** How many bookings are real and how many were made with test keys, for the Live/Test switch. */
+salesRoutes.get('/sales/modes', async (c) => {
+  const r = await c.get('app').db.first<{ live: number; test: number }>('SELECT COUNT(CASE WHEN test_mode=0 THEN 1 END) AS live, COUNT(CASE WHEN test_mode=1 THEN 1 END) AS test FROM bookings');
+  return c.json({ live: r?.live ?? 0, test: r?.test ?? 0 });
+});
+
 salesRoutes.get('/sales/summary', async (c) => {
   const app = c.get('app');
   const r = range(c, 30);

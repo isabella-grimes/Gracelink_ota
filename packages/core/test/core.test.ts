@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   render, renderJson, validateTemplate, REQUEST_VARS, jsonpath, parseResponse, mapResponse, assertSafeUrl, assertSafeDestination,
-  checkDefinition, GenericConnector, mergeOffers, sortOffers, md5Hex, maskText, maskUrl,
+  checkDefinition, GenericConnector, checkedBags, mergeOffers, sortOffers, md5Hex, maskText, maskUrl,
   type AdapterContext, type SearchQuery, type SafeRequest, type ExchangeLog,
 } from '../src/index';
 import { safeFetch } from '../src/http';
@@ -264,5 +264,24 @@ describe('commercially different offers', () => {
   it('preserves different hotel meal plans', () => {
     const room = { ...base, category: 'hotels' as const, hotel_name: 'Demo', board: 'Room only' };
     expect(mergeOffers([[room, { ...room, id: 'b', board: 'Breakfast' }]], opts)).toHaveLength(2);
+  });
+  it('compares the same fare across suppliers that word it differently or leave parts out', () => {
+    const f = { ...base, category: 'flights' as const, origin: 'LHR', destination: 'JED', airline: 'BA', flight_number: 'BA133', depart_at: '2027-03-10T08:00:00', return_depart_at: '2027-03-17T08:00:00' };
+    const duffel = { ...f, id: 'd', cabin: 'economy', baggage: '1 checked bag, 1 carry-on', return_flight_number: 'BA0132', direct: { supplier: 'duffel', documents_required: true, passenger_types: [], test_mode: false, refundable: false, changeable: true } };
+    const lite = { ...duffel, id: 'l', provider_id: 'two', provider_name: 'Two', price: 990, baggage: '1 checked bag (23 kg), 1 carry-on (8 kg)', return_flight_number: 'BA132' };
+    const partner = { ...f, id: 'p', provider_id: 'three', provider_name: 'Three', price: 1010 };
+    const [one, ...rest] = mergeOffers([[duffel], [lite], [partner]], opts);
+    expect(rest).toEqual([]);
+    expect(one).toMatchObject({ id: 'l', alternatives: [{ provider_name: 'One', price: 1000 }, { provider_name: 'Three', price: 1010 }] });
+    const other = (over: object) => mergeOffers([[duffel], [{ ...lite, ...over }]], opts).length;
+    expect([other({ baggage: 'No checked bag, 1 carry-on' }), other({ cabin: 'business' }), other({ return_flight_number: 'BA134' }), other({ direct: { ...lite.direct, refundable: true } }), other({ direct: { ...lite.direct, test_mode: true } })]).toEqual([2, 2, 2, 2, 2]);
+  });
+  it('compares one hotel at a supplier and a partner that says nothing about the room', () => {
+    const room = { ...base, category: 'hotels' as const, hotel_name: 'Demo', check_in: '2027-03-10', check_out: '2027-03-12' };
+    expect(mergeOffers([[{ ...room, room_name: 'Double', board: 'Room Only', rooms: 1, guests: 2 }], [{ ...room, id: 'b', provider_id: 'two', price: 900 }]], opts)).toHaveLength(1);
+  });
+  it('reads checked baggage however it is written', () => {
+    expect(['1 checked bag (23 kg), 1 carry-on (8 kg)', '30kg', 'none', '1 carry-on', 'No checked bag', 'checked bag included', '0 kg', undefined, 'ask the airline'].map(checkedBags))
+      .toEqual([{ has: true, pieces: 1, kg: 23 }, { has: true, kg: 30 }, { has: false }, { has: false }, { has: false }, { has: true }, { has: false }, {}, {}]);
   });
 });

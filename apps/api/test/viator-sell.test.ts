@@ -257,6 +257,20 @@ describe('paying', () => {
     expect(mails[0].text).toMatch(/could not complete your booking/);
     expect((await complete(await start())).json.booking.status).toBe('confirmed');
   });
+  it('makes a new booking when the unchanged form is sent again after a refused card or a price hold that ran out', async () => {
+    const form = walking(await pick()), again = () => book(form, { 'idempotency-key': 'c'.repeat(48) }).then((r) => r.json);
+    const a = await again();
+    expect((await again()).ref).toBe(a.ref); // a lost answer: the same hold
+    viator.failNext = 'declined'; await complete(a);
+    viator.holdMs = 50;
+    const b = await again();
+    expect(b.ref).not.toBe(a.ref);
+    await new Promise((r) => setTimeout(r, 60));
+    viator.holdMs = 15 * 60_000;
+    const c = await again();
+    expect(c.ref).not.toBe(b.ref);
+    expect((await complete(c)).json.booking.status).toBe('confirmed');
+  });
   it('closes a booking whose server stopped between the card and the operator', async () => {
     const b = await start(), books = sent('/bookings/cart/book');
     await db.run("UPDATE bookings SET status='authorized', updated_at=? WHERE ref=?", Date.now(), b.ref);

@@ -1061,7 +1061,7 @@ function tourEmail(b: BookingRow, kind: 'confirmed' | 'failed' | 'pending', tota
 export async function sendBookingEmail(app: AppContext, b: BookingRow, kind: 'confirmed' | 'failed' | 'pending', invoiceNumber?: string) {
   const binding = app.env.EMAIL;
   const from = app.env.EMAIL_FROM;
-  if (!binding || !from) { await bookingEvent(app, b.id, 'system', 'email', `${EMAIL_NAME[kind]} not sent: email sending is not set up (EMAIL binding and EMAIL_FROM)`); return; }
+  if (!binding || !from) { await bookingEvent(app, b.id, 'system', 'email', `${EMAIL_NAME[kind]} not sent: email sending is not set up or its settings are incomplete`); return; }
   const link = `${siteUrl(app)}/booking/?ref=${b.ref}`;
   const total = `${fromMinor(b.sell_minor, b.currency)} ${b.currency}`;
   const subject = kind === 'pending' ? `Your booking ${b.ref} is waiting for confirmation` : kind === 'confirmed' ? `Your booking ${b.ref} is confirmed` : `Your booking ${b.ref} could not be completed`;
@@ -1074,8 +1074,9 @@ export async function sendBookingEmail(app: AppContext, b: BookingRow, kind: 'co
   await app.db.run('INSERT OR IGNORE INTO mail_retries(booking_id,kind,due_at) VALUES(?,?,?)', b.id, kind, now() + 900_000);
   try {
     await binding.send({ from: { email: from, name: 'GraceLink Travel' }, to: b.email, subject, text, html });
-  } catch {
-    await bookingEvent(app, b.id, 'system', 'email', 'Email failed: check delivery settings');
+  } catch (e) {
+    const why = String((e as Error)?.message || e).replace(/\s+/g, ' ').slice(0, 200);
+    await bookingEvent(app, b.id, 'system', 'email', `${EMAIL_NAME[kind]} could not be delivered to ${b.email}: ${why}`);
     return;
   }
   await app.db.run('DELETE FROM mail_retries WHERE booking_id=? AND kind=?', b.id, kind);

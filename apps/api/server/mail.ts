@@ -6,7 +6,11 @@ export function smtpBinding(vars: Record<string, string | undefined>): Env['EMAI
   if (!vars.SMTP_HOST) return undefined;
   const port = Number(vars.SMTP_PORT || 587);
   if (!vars.EMAIL_FROM || !Number.isInteger(port) || port < 1 || port > 65535 ||
-      !!vars.SMTP_USER !== !!vars.SMTP_PASSWORD) throw new Error('Check EMAIL_FROM, SMTP_PORT and SMTP credentials');
+      !!vars.SMTP_USER !== !!vars.SMTP_PASSWORD) {
+    // the site and the bookings work without email, so a mistake here must not stop the server
+    console.error('Booking emails are OFF: check EMAIL_FROM, SMTP_PORT, SMTP_USER and SMTP_PASSWORD in .env');
+    return undefined;
+  }
   const transport = nodemailer.createTransport({
     host: vars.SMTP_HOST, port, secure: port === 465, requireTLS: true,
     auth: vars.SMTP_USER ? { user: vars.SMTP_USER, pass: vars.SMTP_PASSWORD } : undefined,
