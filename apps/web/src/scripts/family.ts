@@ -5,7 +5,6 @@ function choice(label: string, min: number, max: number, value: string, key: str
   row.textContent = label;
   const select = document.createElement('select');
   select.dataset.family = key;
-  select.style.width = '5rem';
   select.add(new Option('—', ''));
   for (let n = min; n <= max; n++) select.add(new Option(String(n), String(n)));
   select.value = value;

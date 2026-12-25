@@ -41,7 +41,7 @@ export async function refreshRates(db: Db, settings: Settings, time = now()) {
   if (!wanted.length) return;
   if (wanted.length > 80) throw new Error('Too many currencies');
   const response = await fetch('https://api.frankfurter.dev/v2/rates?base=USD&quotes=' + wanted.join(','), {
-    redirect: 'error', signal: AbortSignal.timeout(6000),
+    redirect: 'manual', signal: AbortSignal.timeout(6000),
   });
   if (!response.ok) throw new Error('Reference rate service unavailable');
   const snapshot = parseRates(await response.json(), wanted, time);

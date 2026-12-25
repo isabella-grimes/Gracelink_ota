@@ -226,6 +226,11 @@ describe('family checkout', () => {
     const quote = await call('GET', `/api/checkout/quote?s=${s.json.search_id}&o=${s.json.offers[0].id}`, undefined, true);
     expect(quote.status, quote.text).toBe(200);
     expect(quote.json.quote.passenger_types).toEqual(['guest', 'guest']);
+    // the supplier may list the rooms in another order: the room numbers count, not the order
+    const answered = lite.offers.get(lite.calls.filter(c => c.path === '/rates/prebook').at(-1)!.body.offerId)!;
+    answered.rt.rates.reverse();
+    expect((await call('GET', `/api/checkout/quote?s=${s.json.search_id}&o=${s.json.offers[0].id}`, undefined, true)).status).toBe(200);
+    answered.rt.rates.reverse();
     // Same total guests, but the supplier has moved the child to the other room.
     const offer = lite.offers.get(lite.calls.filter(c => c.path === '/rates/prebook').at(-1)!.body.offerId)!;
     offer.rt.rates[0].childCount = 1;

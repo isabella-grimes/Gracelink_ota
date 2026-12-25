@@ -18,8 +18,9 @@ export const now = () => Date.now();
 export const SettingsSchema = z.object({
   defaultCurrency: z.string().regex(/^[A-Z]{3}$/).default('GBP'),
   currencies: z.array(z.string().regex(/^[A-Z]{3}$/)).min(1).default(['GBP', 'USD', 'EUR', 'SAR']),
-  /** units per 1 USD. SAR peg is real (3.75); other values are placeholders until set by an admin */
+  /** show prices with daily reference rates (exchange.ts); `rates` stay as the fallback */
   autoRates: z.boolean().default(false),
+  /** units per 1 USD. SAR peg is real (3.75); other values are placeholders until set by an admin */
   rates: z.record(z.string(), z.number().positive()).default(DEFAULT_RATES),
   searchCacheSeconds: z.number().int().min(0).max(86400).default(600),
   providerOrdering: z.enum(['price', 'priority']).default('price'),

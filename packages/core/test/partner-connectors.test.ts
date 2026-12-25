@@ -29,6 +29,17 @@ async function run(file: string, secrets: Record<string, string>, answer: unknow
   return { url: new URL(sent[0].url), method: sent[0].method, headers, body: sent[0].body ? JSON.parse(sent[0].body) : undefined, connector, ...connector.normalize(raw, query) };
 }
 
+describe('hotel connections and children', () => {
+  const hotels = (file: string, change: (d: any) => void = () => {}) => { const d = load(file) as any; change(d); const r = checkDefinition(d); if (!r.ok) throw new Error(r.errors.join('; ')); return new GenericConnector({ id: 'c1', definition: r.definition! }); };
+  const family = { ...query, category: 'hotels', adults: 2, children: 1, rooms: 1, roomGuests: [{ adults: 2, children: [5] }] } as SearchQuery;
+  it('asks only partners whose request mentions the children', () => {
+    expect(hotels('liteapi-hotels.json').supports(family)).toBe(true); // {occupancies}
+    const adultsOnly = (d: any) => { d.search = { method: 'GET', path: '/search', query: { city: '{location}', adults: '{adults}' } }; };
+    expect(hotels('example-hotels-rest.json', adultsOnly).supports(family)).toBe(false);
+    expect(hotels('example-hotels-rest.json', adultsOnly).supports({ ...family, children: 0, roomGuests: undefined })).toBe(true);
+  });
+});
+
 describe('connector files in examples/connectors', () => {
   it.each(readdirSync(DIR).filter((f) => f.endsWith('.json') && !f.endsWith('.dev.json')))('%s is a valid definition', (f) => {
     const r = checkDefinition(load(f));

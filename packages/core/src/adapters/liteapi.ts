@@ -893,7 +893,8 @@ export class LiteApiHotelsAdapter extends LiteApiBase implements ProviderAdapter
     const date = (s: unknown) => (/^\d{4}-\d{2}-\d{2}/.test(String(s)) ? String(s).slice(0, 10) : '');
     const checkin = date(d?.checkin), checkout = date(d?.checkout);
     if (typeof d?.prebookId !== 'string' || !BOOKING_ID.test(d.prebookId) || !checkin || !checkout) throw gone();
-    const rates = rts.flatMap((r) => list(r.rates));
+    // in the order the rooms were asked for: checkout compares them with the search and names a lead guest for each
+    const rates = rts.flatMap((r) => list(r.rates)).sort((a, b) => (Number(a.occupancyNumber) || 0) - (Number(b.occupancyNumber) || 0));
     const rt = { ...rts[0], rates, suggestedSellingPrice: d.suggestedSellingPrice ?? rts[0]?.suggestedSellingPrice };
     const n = this.toOffer(rt, supplierOfferId, { checkin, checkout, sandbox: this.sandbox(ctx) || this.json(res)?.sandbox === true, price: { amount: d.price, currency: d.currency } });
     if (!n?._supplier || !n.direct) throw gone();

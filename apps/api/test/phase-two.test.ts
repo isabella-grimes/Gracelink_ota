@@ -53,6 +53,7 @@ describe('automatic display rates', () => {
       await refreshRates(db, settings, time);
       await refreshRates(db, settings, time + hour);
       expect(feed).toHaveBeenCalledTimes(1);
+      expect(feed.mock.calls[0][1].redirect).toBe('manual'); // Cloudflare Workers refuse 'error'
       await expect(refreshRates(db, settings, time + 12 * hour)).rejects.toThrow();
       expect((await exchangeStatus(db, settings, time + 13 * hour)).rates.GBP).toBe(0.78);
       expect((await exchangeStatus(db, manual, time + hour)).rates.GBP).toBe(0.7);

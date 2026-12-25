@@ -275,7 +275,7 @@ function checkTravellers(ps: TravellerInput[], quote: Quote, today: string): str
   flyers.forEach((p, i) => {
     const priced = p.type === 'child' ? quote.childAges?.[child++] : p.type === 'infant_without_seat' ? quote.infantAges?.[infant++] : undefined;
     if (priced !== undefined && ageOn(p.born_on, quote.first_departure) !== priced) {
-      problems.push(`Passenger ${i + 1}: date of birth differs from the age priced. Search again with the age on departure.`);
+      problems.push(`Passenger ${i + 1}: the date of birth does not match the age priced (${priced} on departure). Check the order of the children, or search again with the right age.`);
     }
     if (quote.nationality_required && !p.nationality) problems.push(`Passenger ${i + 1}: nationality is required for this flight`);
     else if (quote.nationalities?.length && p.nationality && !quote.nationalities.includes(p.nationality)) problems.push(`Passenger ${i + 1}: the airline does not sell this fare to passengers with this nationality`);

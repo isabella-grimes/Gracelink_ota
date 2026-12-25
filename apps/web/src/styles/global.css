@@ -248,7 +248,7 @@ button, input, select { font: inherit; color: inherit; }
   /* lists and the travellers panel open across both columns, from whichever side their field is on */
   .search-card .field > .ac-list, .search-card .field > .popover { inset-inline: -1px auto; width: calc(200% + var(--gap) + 4px); }
   .search-card .field:last-child > .ac-list, .search-card .apply > .field:nth-child(2) > .ac-list,
-  .search-card .flights:has(> [data-return][hidden]) > .field > .popover { inset-inline: auto -1px; }
+  .search-card .flights:has(> [data-return][hidden]) > .field > .popover, .search-card .hotels > [data-guests] > .popover { inset-inline: auto -1px; }
   .search-card .hotels:has(> [data-guests][hidden]):has(> [data-tour-pax][hidden]) > .field > .ac-list { width: calc(100% + 2px); }
 }
 @media (max-width: 389px) {
@@ -337,6 +337,14 @@ button, input, select { font: inherit; color: inherit; }
 .ac-list .code { font-weight: 700; font-size: .85rem; color: var(--accent); min-width: 2.6rem; }
 .ac-list .sub { color: var(--muted); font-size: .82rem; }
 main:has(.search-card .popover:not([hidden])) { position: relative; z-index: 3; }
+/* open lists lie over the results below the form */
+.search-card:has(.popover:not([hidden]), .ac-list:not([hidden])) { position: relative; z-index: 5; }
+.search-card .popover label.stepper { display: flex; margin: 0; overflow: visible; color: inherit; font-size: .92rem; font-weight: 500; letter-spacing: 0; text-transform: none; white-space: normal; }
+.search-card .popover label.stepper select { -webkit-appearance: auto; appearance: auto; flex: none; width: 5rem; min-height: 2.4rem; padding-inline: .5rem; border: 1px solid var(--line); border-radius: 9px; background: var(--soft-btn); font-size: .92rem; }
+.popover fieldset { min-width: 0; margin: .6rem 0 0; padding: .3rem 0 0; border: 0; border-top: 1px solid var(--line); }
+.popover legend { padding: 0; padding-inline-end: .6rem; font-weight: 700; }
+[data-family-error]:not(:empty) { margin-top: .6rem; color: var(--err-ink); font-size: .88rem; }
+[data-family-done] { width: 100%; margin-top: .75rem; }
 .popover { position: absolute; z-index: 30; inset-inline-end: -1px; top: calc(100% + 6px); width: min(20rem, 90vw); background: var(--raised); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); padding: 1rem; }
 .stepper { display: flex; align-items: center; justify-content: space-between; padding: .4rem 0; gap: 1rem; }
 .stepper .ctrl { display: flex; align-items: center; gap: .6rem; }

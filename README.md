@@ -696,7 +696,7 @@ Check in the sandbox before going live:
 Not automatic yet:
 
 - **Bookings and commission:** LiteAPI's docs show no webhook, so they don't arrive as postbacks. You can list bookings in LiteAPI filtered by the `CLICK_ID` tag; a scheduled import is a possible next step.
-- **Families** can use Custom rooms & children. The occupancies template variable includes the child ages in each room.
+- **Families** can use Custom rooms & children. The occupancies template variable includes the child ages in each room. A hotel connection whose request uses none of `{occupancies}`, `{children}` and `{passengers}` is skipped for searches with children, because its price would leave them out.
 
 ## Adding a new API from the admin panel (no code, no redeploy)
 

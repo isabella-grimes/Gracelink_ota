@@ -56,6 +56,8 @@ export class GenericConnector implements ProviderAdapter {
     if (q.category !== this.category) return false;
     if (countries.length && q.country && !countries.includes(q.country)) return false;
     if (q.tripType === 'multi' && this.def.multiCity === 'unsupported') return false;
+    // a hotel price without the children would be too low: only ask partners whose request mentions them
+    if (q.category === 'hotels' && q.children && !/\{(occupancies|children|passengers)\b/.test(JSON.stringify(this.def.search))) return false;
     return true;
   }
 
