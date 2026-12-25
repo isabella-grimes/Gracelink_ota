@@ -180,7 +180,7 @@ async function runOwnFares(adapter: OwnFaresAdapter, q: SearchQuery): Promise<Pr
 }
 
 interface Merged { offers: NormalizedOffer[]; all: NormalizedOffer[]; providers: ProviderStatus[]; incomplete: boolean }
-interface SearchSetup { settings: Settings; adapters: Awaited<ReturnType<typeof enabledAdapters>>; own: OwnSetup; sell: SellSetup; /** GraceLink's own Stripe account is ready */ ownPayments: boolean }
+interface SearchSetup { settings: Settings; adapters: Awaited<ReturnType<typeof enabledAdapters>>; own: OwnSetup; sell: SellSetup; /** GraceLink's own Stripe account is ready */ ownPayments: false | 'test' | 'live' }
 
 /** `onChange` is called each time there is something new while providers are still busy, with a function that merges what is there now. */
 async function searchOnce(app: AppContext, q: SearchQuery, searchId: string, { settings, adapters, own, sell, ownPayments }: SearchSetup, onChange?: (now: () => Merged) => void): Promise<Merged> {
@@ -282,14 +282,14 @@ function paced(job: () => Promise<boolean>): { changed(): void; stop(): Promise<
 /** Asks all partners, or takes the result from the cache. `onPartial` gets what is there so far while partners are still searching. */
 async function findOffers(app: AppContext, q: SearchQuery, onPartial?: (r: SearchResponse) => void): Promise<SearchResponse> {
   const [settings, own, sell, stripe, adapters] = await Promise.all([getSettings(app.db), loadOwnBooking(app), getSellSetup(app.db), stripeStatus(app), enabledAdapters(app, q.category)]);
-  const setup: SearchSetup = { settings, adapters, own, sell, ownPayments: stripe.ready };
+  const setup: SearchSetup = { settings, adapters, own, sell, ownPayments: stripe.ready && stripe.mode || false };
   // a multi-city trip is one search for each flight
   const legs = q.tripType === 'multi' && q.legs?.length ? q.legs : undefined;
   const queries: SearchQuery[] = legs ? legs.map((leg) => ({ ...q, tripType: 'oneway', origin: leg.origin, destination: leg.destination, departDate: leg.date, returnDate: undefined, legs: undefined })) : [q];
   // the partners that serve this visitor (some only sell in certain countries), own fares/rules, pricing and connector
   // versions are part of the key, so admin edits show without waiting for the cache
   const live = adapters.filter(({ adapter }) => queries.some((lq) => adapter.supports(lq))).map(({ row }) => `${row.id}:${row.version}`).sort().join(',');
-  const cacheKey = `s:${await sha256Hex(queryKey(q) + '|own:' + own.version + '|sell:' + (await sellVersion(sell)) + '|pay:' + stripe.ready + '|wa:' + !!own.whatsapp + '|with:' + live)}`;
+  const cacheKey = `s:${await sha256Hex(queryKey(q) + '|own:' + own.version + '|sell:' + (await sellVersion(sell)) + '|pay:v2:' + setup.ownPayments + '|wa:' + !!own.whatsapp + '|with:' + live)}`;
   const hit = settings.searchCacheSeconds > 0 ? await app.cache.get(cacheKey) : null;
   if (hit) {
     const kept = JSON.parse(hit) as SearchResponse;

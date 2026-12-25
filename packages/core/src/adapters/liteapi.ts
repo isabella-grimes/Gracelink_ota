@@ -193,6 +193,7 @@ abstract class LiteApiBase {
     throw new HttpError('LiteAPI offers are booked on GraceLink checkout, not by redirect');
   }
 
+  isSandbox(ctx: AdapterContext) { return this.sandbox(ctx); }
   protected sandbox(ctx: AdapterContext): boolean { return /^sand(box)?_/.test(ctx.secrets.api_key || ''); }
 
   /** The traveller pays LiteAPI, not GraceLink. */

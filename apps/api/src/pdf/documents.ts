@@ -243,7 +243,7 @@ async function report(company: Company, title: string, r: Period, landscape = fa
 /** The answer of /sales/summary. */
 export interface SalesSummary {
   range: Period; checkouts: number; conversion: number | null; statuses: { status: string; n: number }[];
-  totals: { currency: string; bookings: number; passengers: number; sales: number; cost: number; margin: number; vat: number; fees: number }[];
+  totals: { currency: string; bookings: number; passengers: number; sales: number; cost: number; margin: number; vat: number; fees: number | null }[];
   refunds: { currency: string; n: number; amount: number }[]; daily: { day: string; currency: string; sales: number }[];
   routes: { route: string; currency: string; bookings: number; sales: number; margin: number }[]; hotels: { hotel: string; currency: string; bookings: number; sales: number; margin: number }[];
   airlines: { airline: string; currency: string; bookings: number; sales: number }[]; suppliers: { supplier: string; currency: string; bookings: number; sales: number; margin: number }[];
@@ -258,7 +258,7 @@ export async function salesPdf(d: SalesSummary, company: Company): Promise<Uint8
     s.table([{ label: 'Measure', w: 5 }, num('Amount', 3)], [
       [{ t: 'Sales', sub: `${t.bookings} booking${t.bookings === 1 ? '' : 's'}, ${t.passengers} traveller${t.passengers === 1 ? '' : 's'}` }, n(t.sales, c)], ['Supplier cost', n(t.cost, c)],
       [{ t: 'Gross margin', sub: t.sales ? `${((t.margin / t.sales) * 100).toFixed(1)}% of sales` : undefined, bold: true }, { t: n(t.margin, c), bold: true }],
-      ['VAT in margin', n(t.vat, c)], ['Card fees', n(t.fees, c)], [{ t: 'Net margin', sub: 'margin less VAT and card fees', bold: true }, { t: n(t.margin - t.vat - t.fees, c), bold: true }],
+      ['VAT in margin', n(t.vat, c)], ['Card fees', t.fees == null ? '—' : n(t.fees, c)], [{ t: 'Net margin', sub: 'margin less VAT and card fees', bold: true }, { t: t.fees == null ? '—' : n(t.margin - t.vat - t.fees, c), bold: true }],
       [{ t: 'Refunds', sub: `${refund?.n ?? 0} refund${refund?.n === 1 ? '' : 's'}` }, n(refund?.amount ?? 0, c)],
     ]);
     const days = new Map(d.daily.filter((x) => x.currency === c).map((x) => [x.day, x.sales]));

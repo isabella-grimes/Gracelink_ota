@@ -76,6 +76,7 @@ export interface Env {
   EMAIL?: { send(message: unknown): Promise<unknown> };
   /** sender address for booking emails, on a domain set up for Cloudflare Email Service */
   EMAIL_FROM?: string;
+  OPS_EMAIL?: string;
 }
 
 /** Everything a request handler needs, independent of the runtime. */

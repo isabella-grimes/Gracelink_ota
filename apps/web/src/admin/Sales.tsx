@@ -28,6 +28,29 @@ export const STATUS: Record<string, { label: string; tone: 'ok' | 'warn' | 'bad'
 };
 export const StatusBadge = ({ s }: { s: string }) => <Badge tone={STATUS[s]?.tone ?? 'muted'}>{STATUS[s]?.label ?? s}</Badge>;
 
+type Mode = 'live' | 'test';
+let lastMode: Mode = 'live';
+
+/** Real sales or the ones made with test keys. The choice is kept while moving between the sales pages. */
+function useMode(asked?: string | null): [Mode, (m: Mode) => void] {
+  const [mode, set] = useState<Mode>(asked === 'test' || asked === 'live' ? asked : lastMode);
+  lastMode = mode;
+  return [mode, set];
+}
+
+function ModeSwitch({ mode, set }: { mode: Mode; set: (m: Mode) => void }) {
+  const [n, setN] = useState<{ live: number; test: number } | null>(null);
+  useEffect(() => { get('/sales/modes').then(setN).catch(() => {}); }, []);
+  return (
+    <div class="seg-tabs" role="group" aria-label="Which bookings to show">
+      {([['live', 'Live'], ['test', 'Test']] as const).map(([m, label]) => (
+        <button type="button" class={mode === m ? 'on' : ''} aria-pressed={mode === m} onClick={() => set(m)}>{label}{n ? <span class="cnt">{n[m]}</span> : null}</button>
+      ))}
+      <span class="muted small" style="align-self:center">{mode === 'test' ? 'Made with test keys: no real money.' : 'Real bookings only.'}</span>
+    </div>
+  );
+}
+
 /** The same figures as a PDF to send or print, or as a CSV for a spreadsheet. */
 function Downloads({ path, query, csv }: { path: string; query: string; csv?: boolean }) {
   return (
@@ -107,15 +130,17 @@ export function SalesOverview() {
   const [to, setTo] = useState(today());
   const [d, setD] = useState<any>(null);
   const a = useAsync<void>();
-  useEffect(() => { a.run(async () => setD(await get(`/sales/summary?from=${from}&to=${to}`))); }, [from, to]);
+  const [mode, setMode] = useMode();
+  useEffect(() => { a.run(async () => setD(await get(`/sales/summary?from=${from}&to=${to}&mode=${mode}`))); }, [from, to, mode]);
   const totals: any[] = d?.totals ?? [];
   const currencies = totals.map((x) => x.currency);
   return (
     <div>
       <header class="ph">
         <div><h1>Sales</h1><p class="muted">Flights and hotels GraceLink sold itself (paid by card on the site). Affiliate clicks and commission are under Revenue &amp; analytics.</p></div>
-        <div class="row wrap"><Downloads path="/sales/summary" query={`from=${from}&to=${to}`} /><a class="b" href="#/bookings">All bookings →</a></div>
+        <div class="row wrap"><Downloads path="/sales/summary" query={`from=${from}&to=${to}&mode=${mode}`} /><a class="b" href="#/bookings">All bookings →</a></div>
       </header>
+      <ModeSwitch mode={mode} set={setMode} />
       <Range from={from} to={to} setFrom={setFrom} setTo={setTo} />
       <ErrorBox error={a.error} />
       <MoneyAlerts alerts={d?.alerts} />
@@ -131,9 +156,9 @@ export function SalesOverview() {
                   <div class="kpi"><span>Sales</span><strong>{money(t.sales, t.currency)}</strong><small>{t.bookings} bookings · {t.passengers} travellers</small></div>
                   <div class="kpi"><span>Gross margin</span><strong>{money(t.margin, t.currency)}</strong><small>{t.sales ? pct(t.margin / t.sales) : '—'} of sales</small></div>
                   <div class="kpi"><span>VAT in margin</span><strong>{money(t.vat, t.currency)}</strong><small>payable to HMRC</small></div>
-                  <div class="kpi"><span>Card fees</span><strong>{money(t.fees, t.currency)}</strong><small>charged by Stripe</small></div>
+                  <div class="kpi"><span>Card fees</span><strong>{t.fees == null ? '—' : money(t.fees, t.currency)}</strong><small>charged by Stripe</small></div>
                   <div class="kpi"><span>Refunds</span><strong>{money(refund?.amount ?? 0, t.currency)}</strong><small>{refund?.n ?? 0} refunds</small></div>
-                  <div class="kpi"><span>Net margin</span><strong>{money(t.margin - t.vat - t.fees, t.currency)}</strong><small>margin − VAT − card fees</small></div>
+                  <div class="kpi"><span>Net margin</span><strong>{t.fees == null ? '—' : money(t.margin - t.vat - t.fees, t.currency)}</strong><small>margin − VAT − card fees</small></div>
                 </div>
               </section>
             );
@@ -178,6 +203,8 @@ export function SalesOverview() {
 // ---------------- bookings ----------------
 
 export function Bookings({ query }: { query: URLSearchParams }) {
+  const [mode, chooseMode] = useMode(query.get('mode'));
+  const setMode = (m: Mode) => { chooseMode(m); setPage(1); };
   const [status, setStatus] = useState(query.get('status') || '');
   const [q, setQ] = useState('');
   const [from, setFrom] = useState(daysAgo(89));
@@ -187,14 +214,16 @@ export function Bookings({ query }: { query: URLSearchParams }) {
   const a = useAsync<void>();
   const load = () => a.run(async () => {
     const p = new URLSearchParams({ from, to, page: String(page) });
+    p.set('mode', mode);
     if (status) p.set('status', status);
     if (q.trim()) p.set('q', q.trim());
     setD(await get('/bookings?' + p));
   });
-  useEffect(() => { load(); }, [status, from, to, page]);
+  useEffect(() => { load(); }, [status, from, to, page, mode]);
   return (
     <div>
       <header class="ph"><div><h1>Bookings</h1><p class="muted">Every checkout on the site, from payment to ticket or room.</p></div></header>
+      <ModeSwitch mode={mode} set={setMode} />
       <MoneyAlerts alerts={d?.alerts} />
       {d && (
         <div class="seg-tabs" role="tablist">
@@ -447,7 +476,8 @@ export function Invoices() {
   const [kind, setKind] = useState<'' | 'invoice' | 'credit_note'>('');
   const [d, setD] = useState<any>(null);
   const a = useAsync<void>();
-  useEffect(() => { a.run(async () => setD(await get(`/invoices?from=${from}&to=${to}${kind ? `&kind=${kind}` : ''}`))); }, [from, to, kind]);
+  const [mode, setMode] = useMode();
+  useEffect(() => { a.run(async () => setD(await get(`/invoices?from=${from}&to=${to}&mode=${mode}${kind ? `&kind=${kind}` : ''}`))); }, [from, to, kind, mode]);
   const totals = new Map<string, { total: number; vat: number }>();
   for (const i of d?.invoices ?? []) {
     if (i.voided_at) continue;
@@ -460,8 +490,9 @@ export function Invoices() {
     <div>
       <header class="ph">
         <div><h1>Invoices</h1><p class="muted">Issued automatically: an invoice when a booking is confirmed, a credit note for each refund. Numbers are sequential with no gaps; documents are never edited.</p></div>
-        <Downloads path="/invoices" query={`from=${from}&to=${to}${kind ? `&kind=${kind}` : ''}`} csv />
+        <Downloads path="/invoices" query={`from=${from}&to=${to}&mode=${mode}${kind ? `&kind=${kind}` : ''}`} csv />
       </header>
+      <ModeSwitch mode={mode} set={setMode} />
       <Range from={from} to={to} setFrom={setFrom} setTo={setTo}>
         <label>Type <Select value={kind} onChange={setKind} options={[['', 'All'], ['invoice', 'Invoices'], ['credit_note', 'Credit notes']]} /></label>
       </Range>
@@ -493,15 +524,15 @@ export function Invoices() {
 
 // ---------------- accounting ----------------
 
-function Reports({ from, to, accounts }: { from: string; to: string; accounts: any[] }) {
+function Reports({ from, to, mode, accounts }: { from: string; to: string; mode: Mode; accounts: any[] }) {
   const [d, setD] = useState<any>(null);
   const a = useAsync<void>();
-  useEffect(() => { a.run(async () => setD(await get(`/accounting/reports?from=${from}&to=${to}`))); }, [from, to]);
+  useEffect(() => { a.run(async () => setD(await get(`/accounting/reports?from=${from}&to=${to}&mode=${mode}`))); }, [from, to, mode]);
   const name = (code: string) => accounts.find((x) => x.code === code)?.name ?? code;
   if (!d) return <ErrorBox error={a.error} />;
   return (
     <div class="stack">
-      <Downloads path="/accounting/reports" query={`from=${from}&to=${to}`} />
+      <Downloads path="/accounting/reports" query={`from=${from}&to=${to}&mode=${mode}`} />
       <div class="grid g2">
         {(d.profitAndLoss as any[]).map((p) => (
           <div class="card flush">
@@ -543,13 +574,13 @@ function Reports({ from, to, accounts }: { from: string; to: string; accounts: a
   );
 }
 
-function Journal({ from, to, accounts, account, user }: { from: string; to: string; accounts: any[]; account: string; user: User }) {
+function Journal({ from, to, mode, accounts, account, user }: { from: string; to: string; mode: Mode; accounts: any[]; account: string; user: User }) {
   const [d, setD] = useState<any>(null);
   const [acc, setAcc] = useState(account);
   const [entry, setEntry] = useState<{ date: string; memo: string; lines: { account: string; debit: string; credit: string; currency: string }[] } | null>(null);
   const a = useAsync<void>();
-  const load = () => a.run(async () => setD(await get(`/accounting/journal?from=${from}&to=${to}${acc ? `&account=${acc}` : ''}`)));
-  useEffect(() => { load(); }, [from, to, acc]);
+  const load = () => a.run(async () => setD(await get(`/accounting/journal?from=${from}&to=${to}&mode=${mode}${acc ? `&account=${acc}` : ''}`)));
+  useEffect(() => { load(); }, [from, to, acc, mode]);
   const active = accounts.filter((x) => !x.archived);
   const newLine = () => ({ account: '', debit: '', credit: '', currency: 'GBP' });
   const sums = entry ? entry.lines.reduce((s, l) => ({ dr: s.dr + (Number(l.debit) || 0), cr: s.cr + (Number(l.credit) || 0) }), { dr: 0, cr: 0 }) : { dr: 0, cr: 0 };
@@ -558,11 +589,11 @@ function Journal({ from, to, accounts, account, user }: { from: string; to: stri
       <div class="row wrap between">
         <label class="row">Account <select value={acc} onChange={(e) => setAcc((e.target as HTMLSelectElement).value)}><option value="">All accounts</option>{accounts.map((x) => <option value={x.code}>{x.code} {x.name}</option>)}</select></label>
         <div class="row">
-          <Downloads path="/accounting/journal" query={`from=${from}&to=${to}${acc ? `&account=${acc}` : ''}`} csv />
-          {can(user, 'manager') && !entry && <button class="b primary" onClick={() => setEntry({ date: today(), memo: '', lines: [newLine(), newLine()] })}>New journal entry</button>}
+          <Downloads path="/accounting/journal" query={`from=${from}&to=${to}&mode=${mode}${acc ? `&account=${acc}` : ''}`} csv />
+          {can(user, 'manager') && mode === 'live' && !entry && <button class="b primary" onClick={() => setEntry({ date: today(), memo: '', lines: [newLine(), newLine()] })}>New journal entry</button>}
         </div>
       </div>
-      {entry && (
+      {entry && mode === 'live' && (
         <div class="card">
           <h2>New journal entry</h2>
           <div class="row wrap"><Field label="Date"><input type="date" value={entry.date} onChange={(e) => setEntry({ ...entry, date: (e.target as HTMLInputElement).value })} /></Field>
@@ -654,6 +685,7 @@ export function Accounting({ tab, user, query }: { tab?: string; user: User; que
   const [accounts, setAccounts] = useState<any[]>([]);
   const loadAccounts = () => get('/accounting/accounts').then((r) => setAccounts(r.accounts)).catch(() => {});
   useEffect(() => { loadAccounts(); }, []);
+  const [mode, setMode] = useMode();
   const t = tab === 'journal' || tab === 'accounts' ? tab : 'reports';
   return (
     <div>
@@ -663,9 +695,9 @@ export function Accounting({ tab, user, query }: { tab?: string; user: User; que
         <a class={t === 'journal' ? 'on' : ''} href="#/accounting/journal">Journal</a>
         <a class={t === 'accounts' ? 'on' : ''} href="#/accounting/accounts">Chart of accounts</a>
       </nav>
-      {t !== 'accounts' && <Range from={from} to={to} setFrom={setFrom} setTo={setTo} />}
-      {t === 'reports' && <Reports from={from} to={to} accounts={accounts} />}
-      {t === 'journal' && <Journal from={from} to={to} accounts={accounts} account={query.get('account') || ''} user={user} />}
+      {t !== 'accounts' && <><ModeSwitch mode={mode} set={setMode} /><Range from={from} to={to} setFrom={setFrom} setTo={setTo} /></>}
+      {t === 'reports' && <Reports from={from} to={to} mode={mode} accounts={accounts} />}
+      {t === 'journal' && <Journal from={from} to={to} mode={mode} accounts={accounts} account={query.get('account') || ''} user={user} />}
       {t === 'accounts' && <Accounts accounts={accounts} reload={loadAccounts} user={user} />}
     </div>
   );

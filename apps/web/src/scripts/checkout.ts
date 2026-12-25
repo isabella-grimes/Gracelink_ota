@@ -4,7 +4,7 @@
  * frame from Stripe) on this page. Card details never touch this site.
  */
 import type { NormalizedOffer, SearchResponse } from '@gracelink/core/schema';
-import { api, dateLabel, duration, esc, getJson, localeHref, t, timeOf } from './common';
+import { checkoutHeaders, api, dateLabel, duration, esc, getJson, localeHref, t, timeOf } from './common';
 import { airlineHtml, byHtml, flightsOf, numberHtml, otherBack, stopsText, type Flight } from './pass';
 import { cancelBadge, payAtHotel, tc } from './stay';
 import { bookedTourHtml } from './tour-view';
@@ -297,6 +297,7 @@ export function initCheckout() {
     });
   }
   const submit = $<HTMLButtonElement>('[data-submit]', root)!;
+  const attempt = checkoutHeaders();
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     errBox.hidden = true;
@@ -312,7 +313,8 @@ export function initCheckout() {
     const label = submit.textContent;
     submit.textContent = t('co.paying');
     try {
-      const r = await fetch(api('/checkout/book'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      const payload = JSON.stringify(body);
+      const r = await fetch(api('/checkout/book'), { method: 'POST', headers: attempt(payload), body: payload });
       const j = await r.json().catch(() => ({}));
       if (r.ok && j.pay && j.ref && j.token) {
         rememberBooking(j.ref, j.token);

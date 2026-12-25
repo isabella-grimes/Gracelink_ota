@@ -71,12 +71,12 @@ export function vatInMargin(setup: SellSetup, marginMinor: number): number {
  * the team: their prices are not real.
  * Offers paid to the supplier already carry their final price, so no markup is added to them.
  */
-export function priceDirectOffers(offers: NormalizedOffer[], setup: SellSetup, q: { adults: number; children: number; infants: number; cabin?: string }, ownPayments = true, whatsapp = false): NormalizedOffer[] {
+export function priceDirectOffers(offers: NormalizedOffer[], setup: SellSetup, q: { adults: number; children: number; infants: number; cabin?: string }, ownPayments: boolean | 'test' | 'live' = true, whatsapp = false): NormalizedOffer[] {
   const out: NormalizedOffer[] = [];
   for (const o of offers) {
     if (!o.direct || !o._supplier) { out.push(o); continue; }
     const s = o._supplier;
-    const online = setup.enabled && setup.checkout.chargeCurrencies.includes(s.supplier_currency) && (s.hosted || ownPayments);
+    const online = setup.enabled && setup.checkout.chargeCurrencies.includes(s.supplier_currency) && (s.hosted || ownPayments === true || ownPayments === (o.direct.test_mode ? 'test' : 'live'));
     // a tour's price only counts for a chosen date and group, so there is nothing to hand to the team
     if (!online && (!whatsapp || o.direct.test_mode || o.category === 'tours')) continue;
     let priced: NormalizedOffer;

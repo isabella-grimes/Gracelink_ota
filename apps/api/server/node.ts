@@ -13,6 +13,7 @@
  *
  * Settings come from the environment (deploy/server/.env); there is no .dev.vars here.
  */
+import { smtpBinding } from './mail';
 import { serve } from '@hono/node-server';
 import { spawn } from 'node:child_process';
 import { lookup as dnsLookup, type LookupAddress } from 'node:dns';
@@ -60,7 +61,7 @@ mkdirSync(DATA_DIR, { recursive: true });
 const db = new NodeDb(join(DATA_DIR, 'gracelink.sqlite'));
 db.raw.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;');
 
-const env = { ...vars, ENVIRONMENT: vars.ENVIRONMENT || 'production' } as unknown as Env;
+const env = { ...vars, EMAIL: smtpBinding(vars), ENVIRONMENT: vars.ENVIRONMENT || 'production' } as unknown as Env;
 
 // ---------- public site build ----------
 let building: Promise<{ ok: boolean; message: string }> | null = null;

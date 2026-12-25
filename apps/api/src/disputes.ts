@@ -37,11 +37,11 @@ export async function applyStripeDispute(app: AppContext, d: any, eventAt: numbe
 }
 
 /** Open disputes and failed refunds, most urgent first (for the sales pages). */
-export async function moneyAlerts(app: AppContext) {
+export async function moneyAlerts(app: AppContext, mode = 0) {
   const [disputes, refunds] = await Promise.all([
     app.db.all(`SELECT d.id, d.booking_id, b.ref, d.payment_intent, d.live, d.amount_minor, d.currency, d.reason, d.status, d.due_by FROM disputes d LEFT JOIN bookings b ON b.id=d.booking_id
-      WHERE d.status IN (${DISPUTE_NEEDS_REPLY.map(() => '?').join(',')}) ORDER BY d.due_by IS NULL, d.due_by LIMIT 50`, ...DISPUTE_NEEDS_REPLY),
-    app.db.all("SELECT p.id, p.booking_id, b.ref, p.amount_minor, p.currency FROM payments p JOIN bookings b ON b.id=p.booking_id WHERE p.kind='refund' AND p.status='failed' AND p.handled_at IS NULL ORDER BY p.updated_at DESC LIMIT 50"),
+      WHERE d.live=? AND d.status IN (${DISPUTE_NEEDS_REPLY.map(() => '?').join(',')}) ORDER BY d.due_by IS NULL, d.due_by LIMIT 50`, 1-mode, ...DISPUTE_NEEDS_REPLY),
+    app.db.all("SELECT p.id, p.booking_id, b.ref, p.amount_minor, p.currency FROM payments p JOIN bookings b ON b.id=p.booking_id WHERE b.test_mode=? AND p.kind='refund' AND p.status='failed' AND p.handled_at IS NULL ORDER BY p.updated_at DESC LIMIT 50", mode),
   ]);
   return { disputes, refunds };
 }
