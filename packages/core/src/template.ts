@@ -190,9 +190,10 @@ export function renderJson(template: string, vars: TemplateVars, secrets: Record
 
 /**
  * Guests per room as [{"adults":2},{"adults":1}]: adults spread as evenly as possible over the
- * rooms. The hotel search form does not ask for children's ages, so children are not included.
+ * rooms unless the traveller provided an explicit allocation.
  */
-export function occupancies(q: SearchQuery): { adults: number }[] {
+export function occupancies(q: SearchQuery): { adults: number; children?: number[] }[] {
+  if (q.roomGuests?.length) return q.roomGuests.map(({ adults, children }) => children.length ? { adults, children } : { adults });
   const adults = Math.max(1, q.adults || 1);
   const rooms = Math.max(1, Math.min(q.rooms ?? 1, adults));
   return Array.from({ length: rooms }, (_, i) => ({ adults: Math.floor(adults / rooms) + (i < adults % rooms ? 1 : 0) }));

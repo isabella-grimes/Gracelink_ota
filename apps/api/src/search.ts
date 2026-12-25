@@ -8,6 +8,7 @@ import {
   type AdapterContext, type ExchangeLog, type NormalizedOffer, type ProviderAdapter, type ProviderStatus, type RawResult, type SearchQuery, type SearchResponse,
 } from '@gracelink/core';
 import type { AppContext } from './platform';
+import { exchangeStatus } from './exchange';
 import { adapterLimits, buildAdapter, getContent, getSettings, listConnectors, loadSecrets, now, type ConnectorRow, type Settings } from './repo';
 import { shortId } from './security';
 import { getSellSetup, sellVersion } from './selling';
@@ -95,9 +96,9 @@ export async function rateLimitAllow(app: AppContext, key: string, limit: number
 }
 
 export function queryKey(q: SearchQuery): string {
-  const { category, tripType, origin, destination, departDate, returnDate, legs, adults, children, infants, rooms, cabin, location, currency, locale } = q;
+  const { category, tripType, origin, destination, departDate, returnDate, legs, adults, children, infants, childAges, infantAges, roomGuests, rooms, cabin, location, currency, locale } = q;
   // hotel rates can depend on the guest's country
-  return JSON.stringify({ category, tripType, origin, destination, departDate, returnDate, legs, adults, children, infants, rooms, cabin, location, currency, locale, country: category === 'hotels' ? q.country : undefined });
+  return JSON.stringify({ category, tripType, origin, destination, departDate, returnDate, legs, adults, children, infants, childAges, infantAges, roomGuests, rooms, cabin, location, currency, locale, country: category === 'hotels' ? q.country : undefined });
 }
 
 export function routeOf(q: SearchQuery): string {
@@ -282,6 +283,7 @@ function paced(job: () => Promise<boolean>): { changed(): void; stop(): Promise<
 /** Asks all partners, or takes the result from the cache. `onPartial` gets what is there so far while partners are still searching. */
 async function findOffers(app: AppContext, q: SearchQuery, onPartial?: (r: SearchResponse) => void): Promise<SearchResponse> {
   const [settings, own, sell, stripe, adapters] = await Promise.all([getSettings(app.db), loadOwnBooking(app), getSellSetup(app.db), stripeStatus(app), enabledAdapters(app, q.category)]);
+  if (settings.autoRates) settings.rates = (await exchangeStatus(app.db, settings)).rates;
   const setup: SearchSetup = { settings, adapters, own, sell, ownPayments: stripe.ready && stripe.mode || false };
   // a multi-city trip is one search for each flight
   const legs = q.tripType === 'multi' && q.legs?.length ? q.legs : undefined;
@@ -289,7 +291,7 @@ async function findOffers(app: AppContext, q: SearchQuery, onPartial?: (r: Searc
   // the partners that serve this visitor (some only sell in certain countries), own fares/rules, pricing and connector
   // versions are part of the key, so admin edits show without waiting for the cache
   const live = adapters.filter(({ adapter }) => queries.some((lq) => adapter.supports(lq))).map(({ row }) => `${row.id}:${row.version}`).sort().join(',');
-  const cacheKey = `s:${await sha256Hex(queryKey(q) + '|own:' + own.version + '|sell:' + (await sellVersion(sell)) + '|pay:v2:' + setup.ownPayments + '|wa:' + !!own.whatsapp + '|with:' + live)}`;
+  const cacheKey = `s:${await sha256Hex(queryKey(q) + '|fx:' + JSON.stringify(settings.rates) + '|own:' + own.version + '|sell:' + (await sellVersion(sell)) + '|pay:v2:' + setup.ownPayments + '|wa:' + !!own.whatsapp + '|with:' + live)}`;
   const hit = settings.searchCacheSeconds > 0 ? await app.cache.get(cacheKey) : null;
   if (hit) {
     const kept = JSON.parse(hit) as SearchResponse;

@@ -32,6 +32,8 @@ export interface SupplierOffer {
   expires_at?: string;
   passenger_ids: string[];
   passenger_types: string[];
+  /** Occupancy in the order of the lead guests returned by the supplier. */
+  room_counts?: { adults: number; children: number }[];
   documents_required: boolean;
   /** the supplier needs every passenger's nationality */
   nationality_required?: boolean;

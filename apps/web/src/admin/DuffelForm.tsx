@@ -65,8 +65,8 @@ export default function DuffelForm({ conn, user, onSaved }: { conn: any; meta: a
           <Field label="Seller name in results" hint="Shown to customers as who sells the ticket"><Text value={cfg.sellerName} onInput={(v) => set({ sellerName: v })} /></Field>
           <Field label="Most stops"><Select value={String(cfg.maxConnections)} options={[['0', 'Direct only'], ['1', 'Up to 1 stop'], ['2', 'Up to 2 stops']]} onChange={(v) => set({ maxConnections: Number(v) })} /></Field>
           <Field label="Results per search"><Num value={cfg.offerLimit} min={1} max={200} onInput={(v) => set({ offerLimit: v })} /></Field>
-          <Field label="Child age sent to Duffel" hint="Children are priced at this age (2–11)"><Num value={cfg.childAge} min={2} max={11} onInput={(v) => set({ childAge: v })} /></Field>
-          <Field label="Infant age sent to Duffel" hint="0 or 1"><Num value={cfg.infantAge} min={0} max={1} onInput={(v) => set({ infantAge: v })} /></Field>
+          <Field label="Fallback child age" hint="Internal searches without ages only (2–11)"><Num value={cfg.childAge} min={2} max={11} onInput={(v) => set({ childAge: v })} /></Field>
+          <Field label="Fallback infant age" hint="Internal searches without ages only (0 or 1)"><Num value={cfg.infantAge} min={0} max={1} onInput={(v) => set({ infantAge: v })} /></Field>
         </div>
         <h3>Limits</h3>
         <div class="grid g4">

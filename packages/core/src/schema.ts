@@ -32,6 +32,9 @@ export interface SearchQuery {
   adults: number;
   children: number;
   infants: number;
+  childAges?: number[];
+  infantAges?: number[];
+  roomGuests?: { adults: number; children: number[] }[];
   rooms?: number;
   cabin?: Cabin;
   location?: string; // free-text city / place for non-flight categories
