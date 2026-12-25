@@ -3,17 +3,18 @@
  * tone curve as the sky itself (space-shader.ts), so they look as if photographed together with it.
  */
 
+import { SHOWN } from './space-shader';
+
 const LIGHT = /* glsl */ `
 uniform vec3 uSun, uSunCol;             // main light: the Sun, or the Moon at night
 uniform vec3 uUp, uSkyTop, uSkyLow, uGround;
-vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 // light from everywhere else: sky above, a bright band at the horizon, the sea below
 vec3 around(vec3 d) {
   float h = dot(d, uUp);
   return h > 0.0 ? mix(uSkyLow, uSkyTop, pow(min(h, 1.0), 0.55)) : mix(uSkyLow, uGround, pow(min(-h * 2.5, 1.0), 0.5));
 }
 vec3 ambient(vec3 n) { float h = dot(n, uUp); return mix(uGround, mix(uSkyLow, uSkyTop, 0.55), 0.5 + 0.5 * h) + uSkyLow * 0.18 * (1.0 - h * h); }
-vec4 shown(vec3 c) { return vec4(pow(aces(c), vec3(1.0 / 2.2)), 1.0); }
+${SHOWN}
 `;
 
 /** Where a point in view space lands in the small picture: uBox is that picture's middle and half size, on the screen. */
@@ -108,7 +109,7 @@ void main() {
   vec3 mirror = around(reflect(-v, n)), h = normalize(uSun + v);
   float glint = pow(max(dot(n, h), 0.0), tight) * (tight + 8.0) / 25.0;
   c = c * (1.0 - f * shine * 0.6) + mirror * mix(vec3(f * shine * 0.75), vec3(0.62), metal) + uSunCol * glint * mix(0.04, 0.5, metal) * shine * lit;
-  outColor = shown(c + glow);
+  outColor = vec4(shown(c + glow), 1.0);
 }`;
 
 export const BIRD_VERTEX = /* glsl */ `#version 300 es
@@ -176,7 +177,7 @@ void main() {
   // light also comes through the thin feathers from behind
   vec3 c = base * (uSunCol * (max(ndl, 0.0) + thin * max(-ndl, 0.0)) + ambient(n));
   c += uSunCol * pow(1.0 - max(dot(n, v), 0.0), 3.0) * 0.12 * max(dot(-v, uSun), 0.0);
-  outColor = shown(mix(c, around(-v), 1.0 - exp(vPos.z / 420.0)));
+  outColor = vec4(shown(mix(c, around(-v), 1.0 - exp(vPos.z / 420.0))), 1.0);
 }`;
 
 /** Puts the small picture into the scene; far things pass behind the clouds (uBehind), whose cover is the kept sky's opacity. */

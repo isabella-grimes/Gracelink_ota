@@ -12,6 +12,8 @@
  *
  * Colours come as screen colours (sRGB) from coast.ts; light is added up in linear light (squares).
  */
+import { FALLING } from './falling';
+
 export const WAVES = 40;
 
 export const VERTEX = /* glsl */ `#version 300 es
@@ -101,29 +103,9 @@ uniform vec3 uHaze, uSky, uDeep, uFace, uSand, uFoam;
 out vec4 outColor;
 
 vec3 lin(vec3 c) { return c * c; }
-float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
-vec2 hash22(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.xx + p3.yz) * p3.zy); }
+${FALLING}
 // smooth noise with cells of size 1
 float soft(vec2 x) { return textureLod(uNoise, x * 0.125, 0.0).b; }
-
-// ---------- rain and snow in front ----------
-float rain(vec2 p, float scale, float speed, float seed) {
-  p.x += p.y * uSlant;
-  vec2 g = vec2(p.x * scale, p.y * scale * 0.11);
-  float column = floor(g.x);
-  g.y += uTime * speed + hash12(vec2(column, seed)) * 17.0;
-  float h = hash12(vec2(column, floor(g.y)) + seed);
-  vec2 f = fract(g);
-  float line = smoothstep(0.05, 0.0, abs(f.x - 0.2 - 0.6 * hash12(vec2(floor(g.y), column + seed))));
-  return line * smoothstep(0.0, 0.45, f.y) * smoothstep(0.62, 0.5, f.y) * step(h, 0.25 + 0.6 * uFall.x);
-}
-float snow(vec2 p, float scale, float speed, float seed) {
-  p.x += p.y * uSlant;
-  vec2 g = p * scale + vec2(sin(uTime * 0.7 + p.y * 3.0 + seed) * 0.25, uTime * speed);
-  vec2 cell = floor(g);
-  float size = 0.06 + 0.1 * hash12(cell + seed * 1.7);
-  return smoothstep(size, size * 0.3, length(fract(g) - 0.25 - 0.5 * hash22(cell + seed))) * step(hash12(cell + seed * 2.3), 0.3 + 0.6 * uFall.y);
-}
 
 // ---------- breakers ----------
 const float GAP = 2.1;    // distance between two breakers
@@ -173,7 +155,7 @@ vec3 skyAt(vec3 r) {
 float lace(vec2 p, vec2 foot, float cover) {
   float n = textureGrad(uNoise, p, vec2(foot.x, 0.0), vec2(0.0, foot.y)).g;
   float m = textureGrad(uNoise, p.yx * 2.7 + 0.4, vec2(0.0, foot.x) * 2.7, vec2(foot.y, 0.0) * 2.7).g;
-  float k = n * 0.68 + m * 0.32, edge = 0.86 - cover * 0.92;
+  float k = n * 0.62 + m * 0.38, edge = 0.86 - cover * 0.82;
   return smoothstep(edge, edge + 0.3, k) * smoothstep(0.0, 0.12, cover);
 }
 
@@ -283,7 +265,7 @@ vec3 water(float u, float v, float px) {
     float shine = mix(0.74 + 0.5 * clamp(open - beside, -0.4, 0.6), mix(0.56, 1.08, relief) * (0.74 + 0.3 * smoothstep(0.12, 0.62, cells)), thick);
     vec3 lit = lin(uFoam) * shine * (0.78 + 0.46 * bubbles) * (0.86 + 0.14 * clamp(up, 0.0, 1.0));
     // foam in the shade of the crest takes the water's colour
-    lit = mix(lit, lin(uFace) * 0.9 + lit * 0.35, 0.3 * (1.0 - thick));
+    lit = mix(lit, lin(uFace) * 0.9 + lit * 0.35, 0.16 * (1.0 - thick));
     col = mix(col, lit, white);
   }
   return col;
@@ -315,13 +297,14 @@ void main() {
     if (v > 0.84) {
       vec2 g = vec2(u, v * 1.7);
       // dunes a finger high, footprints of the wind, and grain
-      float broad = texture(uNoise, g * 0.55).r, small = texture(uNoise, g * 2.6 + 0.3).r, lower = texture(uNoise, g * 2.6 + vec2(0.3, 0.318)).r;
+      float broad = texture(uNoise, g * 0.55).r, small = texture(uNoise, g * 2.6 + 0.3).r, lower = texture(uNoise, g * 2.6 + vec2(0.3, 0.312)).r;
+      float tiny = texture(uNoise, g * 8.3 + 0.7).a - texture(uNoise, g * 8.3 + vec2(0.7, 0.708)).a;
       float grain = texture(uNoise, g * 5.5).a + (hash12(floor(gl_FragCoord.xy / max(1.0, uPx))) - 0.5) * 0.35;
-      vec3 dry = lin(uSand) * (1.0 + ((broad - 0.46) * 0.55 + (small - lower) * 1.9 + (grain - 0.46) * 0.5) * (1.0 - 0.45 * smoothstep(uFoot - 40.0, uFoot + 20.0, y)));
+      vec3 dry = lin(uSand) * (1.0 + ((broad - 0.46) * 0.4 + (small - lower) * 2.6 + tiny * 1.1 + (grain - 0.46) * 0.55) * (1.0 - 0.45 * smoothstep(uFoot - 40.0, uFoot + 20.0, y)));
       // wet sand is darker, and a mirror where water has just run off
       float film = 1.0 - smoothstep(shore, shore + 0.1, v);
-      vec3 damp = lin(uSand) * vec3(0.44, 0.40, 0.36) * (0.85 + (broad - 0.46) * 0.6 + (grain - 0.46) * 0.25);
-      damp = mix(damp, mix(lin(uHaze), lin(uSky), 0.5), 0.08 + 0.26 * film);
+      vec3 damp = lin(uSand) * vec3(0.46, 0.41, 0.35) * (0.85 + (broad - 0.46) * 0.6 + tiny * 0.5 + (grain - 0.46) * 0.25);
+      damp = mix(damp, mix(lin(uHaze), lin(uSky), 0.2), 0.04 + 0.34 * film * film);
       sand = mix(dry, damp, wet);
       // a line of dried foam left by an earlier wave
       float old = abs(v - wetEdge - 0.016 - 0.03 * soft(vec2(u * 4.0, 2.0)));
@@ -377,8 +360,8 @@ void main() {
   // rain and snow in front, gone by the footer's text
   float air = 1.0 - smoothstep(uFoot - 60.0, uFoot, y);
   vec2 p = vec2(gl_FragCoord.x / uPx - uSize.x * 0.5, -y) / 380.0;
-  if (uFall.x > 0.0) col += uFoam * (rain(p, 16.0, 4.5, 3.0) * 0.24 + rain(p, 30.0, 6.0, 11.0) * 0.14) * min(1.0, uFall.x * 2.5) * air;
-  if (uFall.y > 0.0) col = mix(col, uFoam, min(1.0, snow(p, 5.0, 0.55, 2.0) + snow(p, 9.0, 0.75, 5.0) * 0.8 + snow(p, 16.0, 0.95, 9.0) * 0.55) * 0.85 * min(1.0, uFall.y * 2.5) * air);
+  if (uFall.x > 0.0) col += uFoam * rain(p, uFall.x) * 0.7 * air;
+  if (uFall.y > 0.0) col = mix(col, uFoam, snow(p, uFall.y) * air);
 
   col += (hash12(gl_FragCoord.xy) - 0.5) / 255.0;
   outColor = vec4(clamp(col, 0.0, 1.0) * alpha, alpha);

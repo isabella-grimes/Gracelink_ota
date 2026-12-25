@@ -1,5 +1,5 @@
 /**
- * Makes the still images of the home page's space scene (apps/web/public/space/v1/still-*.webp)
+ * Makes the still images of the home page's space scene (apps/web/public/space/v2/still-*.webp)
  * from the scene itself, so the first paint matches the moving picture exactly. The stills are
  * what visitors see before the scene starts, and all they see with reduced motion or no WebGL2.
  *
@@ -9,7 +9,7 @@
  *
  *   NODE_PATH="$(npm root -g)" node tools/make-space-stills.mjs [http://localhost:4321]
  *
- * Bump the folder version (v1 → v2, in Journey.astro, space-scene.ts and this file) when the
+ * Bump the folder version (v2 → v3, in Journey.astro, space-scene.ts and this file) when the
  * images or maps change, because /space/* is cached for a year.
  */
 import { createRequire } from 'node:module';
@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 
 const { chromium } = createRequire(import.meta.url)('playwright'); // resolved through NODE_PATH, so it need not be a project dependency
 const site = process.argv[2] || 'http://localhost:4321';
-const out = fileURLToPath(new URL('../apps/web/public/space/v1/', import.meta.url));
+const out = fileURLToPath(new URL('../apps/web/public/space/v2/', import.meta.url));
 // [name, CSS width, CSS height, pixel ratio, saved widths]
 const SHOTS = [
   ['wide', 1280, 720, 2, [2560, 1280]],

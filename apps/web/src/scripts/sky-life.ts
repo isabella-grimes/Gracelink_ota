@@ -179,12 +179,12 @@ export async function createSkyLife(gl: WebGL2RenderingContext): Promise<SkyLife
     const gloom = smooth(0.65, 1, f.air.clouds), back = worldOf(f).back;
     // the Sun stands ahead, out of the picture, and would only light the far side: it is moved a little towards the viewer
     const sun = norm(add(scale(f.sun, 0.55), scale(back, 0.55), scale(f.up, 0.2 * day))), moon = norm(add(scale(f.moon, 0.7), scale(back, 0.45), scale(f.up, 0.35)));
-    const color = add(scale([1, 0.95, 0.88], 2.3 * day), scale([2.7, 1.15, 0.48], low), scale([0.55, 0.66, 1], 0.17 * (0.25 + 0.75 * f.moonLit) * night));
+    const color = add(scale([1, 0.97, 0.92], 1.15 * day), scale([1.35, 0.68, 0.33], low), scale([0.6, 0.72, 1], 0.42 * (0.3 + 0.7 * f.moonLit) * night));
     const by = (d: V3, e: V3, n: V3, g: V3): V3 => blend(add(scale(blend(d, e, low), 1 - night), scale(n, night)), scale(g, Math.max(0.05, 1 - night)), gloom * 0.85);
     return {
       from: norm(blend(sun, moon, smooth(0.75, 1, night))), color: scale(color, 1 - 0.88 * gloom), dark: 1 - smooth(-0.12, 0.1, up),
-      top: by([0.16, 0.3, 0.72], [0.3, 0.26, 0.42], [0.02, 0.028, 0.065], [0.34, 0.38, 0.44]), low: by([0.55, 0.74, 1], [1, 0.5, 0.25], [0.06, 0.07, 0.13], [0.42, 0.46, 0.53]),
-      ground: by([0.12, 0.18, 0.22], [0.2, 0.12, 0.12], [0.02, 0.014, 0.01], [0.13, 0.15, 0.17]),
+      top: by([0.09, 0.18, 0.45], [0.17, 0.18, 0.3], [0.03, 0.045, 0.09], [0.2, 0.22, 0.26]), low: by([0.5, 0.6, 0.76], [0.62, 0.36, 0.17], [0.06, 0.068, 0.11], [0.4, 0.45, 0.52]),
+      ground: by([0.05, 0.1, 0.16], [0.1, 0.08, 0.09], [0.02, 0.022, 0.032], [0.1, 0.12, 0.14]),
     };
   };
   const setLight = (u: Record<string, WebGLUniformLocation | null>, l: Light, f: LifeFrame) => {

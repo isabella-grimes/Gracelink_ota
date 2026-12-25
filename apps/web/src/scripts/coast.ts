@@ -30,14 +30,20 @@ const hex = (s: string): RGB => [0, 2, 4].map((i) => parseInt(s.slice(i, i + 2),
 const NAMES = ['haze', 'sky', 'deep', 'face', 'foam'] as const;
 /** Colours for the Sun's height in degrees; heights in between are blends. */
 const BY_SUN: Array<[height: number, ...colours: RGB[]]> = [
-  [-12, ...['40384a', '1b2242', '0a1322', '17323d', '76809c'].map(hex)],
-  [-4, ...['a4735f', '6b4a62', '182836', '2f5055', 'c6a6aa'].map(hex)],
-  [2, ...['cba58f', 'a88794', '26434a', '4b7a72', 'f8e2d6'].map(hex)],
-  [12, ...['ccd3d6', '91a9c0', '22494a', '38796a', 'fbfcfc'].map(hex)],
+  [-12, ...['1b1d2d', '0e1b36', '050b16', '0c222d', '69748f'].map(hex)],
+  [-8, ...['201a33', '14203f', '07101e', '112a38', '646c89'].map(hex)],
+  [-5, ...['36223f', '2a2f57', '0c1a2c', '1c3b4a', '857f9c'].map(hex)],
+  [-3, ...['623f52', '5f5a7a', '13283b', '2b4b59', 'ab909e'].map(hex)],
+  [-1, ...['b26553', '8c7488', '1a3646', '3a6165', 'dcae9f'].map(hex)],
+  [1, ...['d0955f', '868097', '1c3e4c', '42746f', 'f3cba6'].map(hex)],
+  [3, ...['cfad7e', '7b88a0', '194153', '3c7f79', 'f8dfc1'].map(hex)],
+  [6, ...['c3b9a0', '6d85ad', '134158', '338580', 'faecdb'].map(hex)],
+  [12, ...['c0c8c9', '6b8bb8', '0e3e5a', '2b8987', 'fbf7f0'].map(hex)],
+  [38, ...['b9c7db', '628aba', '0b3a58', '289092', 'fdfdfd'].map(hex)],
 ];
-const GREY = ['a3abb4', '87919d', '2c4346', '4c6e6a', 'eceff2'].map(hex);
+const GREY = ['abb3bf', '838a96', '233a47', '486b6d', 'e6eaee'].map(hex);
 /** The sand follows the page's light or dark theme (it turns with it at sunrise and sunset), so the footer's text stays readable. */
-const SAND = { light: hex('c6ab8b'), lightGrey: hex('b9a892'), dusk: hex('41333a'), night: hex('1f1c29') };
+const SAND = { light: hex('c9b190'), low: hex('cba681'), lightGrey: hex('b9ab97'), dusk: hex('41333a'), night: hex('1f1c29') };
 
 const mix = (a: RGB, b: RGB, k: number) => a.map((x, i) => x + (b[i] - x) * k) as RGB;
 const ramp = (a: number, b: number, x: number) => { const k = Math.min(1, Math.max(0, (x - a) / (b - a))); return k * k * (3 - 2 * k); };
@@ -55,7 +61,7 @@ function lookOf(s: Sky): number[] {
     const base = mix(mix(a[c], b[c], k), GREY[c], gloom * day * 0.92);
     return n === 'foam' ? base : mix([0, 0, 0], base, dim);
   });
-  const sand = h > -0.833 ? mix(SAND.light, SAND.lightGrey, gloom) : mix(SAND.dusk, SAND.night, ramp(-4, -10, h));
+  const sand = h > -0.833 ? mix(mix(SAND.low, SAND.light, ramp(0, 12, h)), SAND.lightGrey, gloom) : mix(SAND.dusk, SAND.night, ramp(-4, -10, h));
   const low = 1 - ramp(6, 20, h);
   // light on the water: the Sun by day, the Moon at night, as strong as the Moon is full
   const moonlit = 1 - ramp(-10, -5, h);

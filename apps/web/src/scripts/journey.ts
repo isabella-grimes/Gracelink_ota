@@ -1,7 +1,7 @@
 /**
  * Home page opening (components/Journey.astro). While the section is pinned, the scroll position
  * moves the space scene (scripts/space-scene.ts): sunrise over the edge of the Earth, the Sun
- * swinging round to light Arabia, then a dive down through the clouds. After the last chapter
+ * swinging round to light Europe and Arabia, then a dive down through the clouds. After the last chapter
  * comes the landing: the picture stays still and slides up, and the search box, which follows the
  * section, is already there: it starts to rise near the end of the dive, so no empty sky is left to
  * scroll past. Then the pin lets go, and the page ends with the whole box still on the screen (coast.ts). The dive ends in the visitor's own sky: the Sun's height there now (dawn, day,
