@@ -4,8 +4,8 @@
  * - a SQLite file (node:sqlite) in DATA_DIR instead of D1, migrations applied at start;
  * - an in-memory cache and rate limits (one process);
  * - the 15-minute job on a timer instead of a cron trigger;
- * - outbound connections checked again when they are made, so a provider host that resolves to a
- *   private or internal address is refused even if its DNS changes after the first check;
+ * - outbound connections checked again when they are made (outbound.ts), so a provider host that resolves
+ *   to a private or internal address is refused even if its DNS changes after the first check;
  * - the visitor IP taken only from X-Real-IP, which Caddy sets (client headers are dropped);
  * - visitors' approximate location looked up in a database file here (geo-ip.ts), never at a service;
  * - the public site built here from the CMS into SITE_DIR, which Caddy serves: at start, every
@@ -16,15 +16,15 @@
 import { smtpBinding } from './mail';
 import { serve } from '@hono/node-server';
 import { spawn } from 'node:child_process';
-import { lookup as dnsLookup, type LookupAddress } from 'node:dns';
 import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { Agent, setGlobalDispatcher } from 'undici';
-import { isPrivateAddress } from '@gracelink/core';
+import { setGlobalDispatcher } from 'undici';
 import { createApp, scheduled } from '../src/app';
+import { warmPdf } from '../src/pdf';
 import { MemoryCache, type AppContext, type Env } from '../src/platform';
 import { NodeDb } from '../dev/node-db';
 import { startGeo } from './geo-ip';
+import { outbound } from './outbound';
 
 const vars = process.env as Record<string, string | undefined>;
 const ROOT = join(import.meta.dirname, '..', '..', '..');
@@ -38,24 +38,8 @@ for (const k of ['ENCRYPTION_KEY', 'SETUP_TOKEN', 'IP_HASH_SALT', 'PUBLIC_SITE_U
 }
 
 // Outbound guard at connect time (see the header). DEV_ALLOW_PRIVATE_NETWORK=1 turns it off for tests.
-if (vars.DEV_ALLOW_PRIVATE_NETWORK !== '1') {
-  setGlobalDispatcher(new Agent({
-    // keep provider connections open between searches and the checkout: no new TLS handshake each time
-    keepAliveTimeout: 20_000,
-    connect: {
-      lookup(hostname: string, options: any, callback: any) {
-        dnsLookup(hostname, { ...options, all: true }, (err, addresses) => {
-          if (err) return callback(err);
-          const list = addresses as unknown as LookupAddress[];
-          const bad = list.find((a) => isPrivateAddress(a.address));
-          if (bad || !list.length) return callback(Object.assign(new Error(`Refused: ${hostname} resolves to a private or reserved address`), { code: 'ESSRF' }));
-          if (options?.all) callback(null, list);
-          else callback(null, list[0].address, list[0].family);
-        });
-      },
-    },
-  }));
-}
+const net = vars.DEV_ALLOW_PRIVATE_NETWORK === '1' ? null : outbound();
+if (net) setGlobalDispatcher(net.agent);
 
 mkdirSync(DATA_DIR, { recursive: true });
 const db = new NodeDb(join(DATA_DIR, 'gracelink.sqlite'));
@@ -117,6 +101,7 @@ const ctx: AppContext = {
   defer: (p) => { p.catch((e) => console.error('deferred task failed', e)); },
   isDev: env.ENVIRONMENT === 'development',
   searches: new Map(),
+  preconnect: net?.preconnect,
   rebuildSite: SITE_DIR ? rebuildSite : undefined,
 };
 
@@ -137,6 +122,7 @@ serve({
   },
 }, () => {
   console.log(`GraceLink API on :${PORT} (${env.ENVIRONMENT}), database ${join(DATA_DIR, 'gracelink.sqlite')}`);
+  setTimeout(() => warmPdf().catch((e) => console.error('PDF fonts could not be read', e)), 5_000); // so the first download is as quick as the next ones
   if (!SITE_DIR) return;
   // First start: publish the build that ships in the image, so the site is up at once,
   // then rebuild with the live content.

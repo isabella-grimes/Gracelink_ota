@@ -30,8 +30,31 @@ export interface TextStyle { size?: number; bold?: boolean; color?: Color; align
 export type Cell = string | ({ t: string; sub?: string } & Pick<TextStyle, 'bold' | 'color'>);
 export interface Column { label: string; /** share of the width */ w: number; align?: Align }
 
-interface Face { font: PDFFont; has: Set<number>; width: Map<string, number> }
+interface Face { font: PDFFont; has: Set<number>; /** widths of single letters */ letter: Map<string, number>; /** and of pieces of Arabic, for this document only: they can be names */ width: Map<string, number> }
 interface Run { text: string; face: Face }
+
+/** What every document needs alike is decoded once. Reading a font takes longer than writing a page with it. */
+interface Source { bytes: Uint8Array; font: ReturnType<typeof fontkit.create>; has: Set<number>; letter: Map<string, number> }
+let kept: { faces: Source[]; logo: Uint8Array } | undefined;
+export function readFonts() {
+  return (kept ??= {
+    faces: [INTER, INTER_BOLD, CAIRO, CAIRO_BOLD].map((b64) => {
+      const bytes = fromBase64(b64), font = fontkit.create(bytes);
+      return { bytes, font, has: new Set(font.characterSet), letter: new Map() };
+    }),
+    logo: fromBase64(LOGO_JPEG),
+  });
+}
+/**
+ * Hands a document a font that is already read. The list of letter shapes is the document's own: a shape remembers the
+ * letter it was first used for, and that is what gets copied out of the PDF.
+ */
+const ownShapes: typeof fontkit = {
+  create: (bytes, ...rest) => {
+    const f = kept?.faces.find((x) => x.bytes === bytes);
+    return f ? Object.create(f.font, { _glyphs: { value: {}, writable: true } }) : fontkit.create(bytes, ...rest);
+  },
+};
 
 export interface SheetOptions { title: string; author: string; rtl?: boolean; landscape?: boolean; /** small text at the bottom of every page */ footer?: string; /** e.g. "Page {n} of {m}" */ pageText?: string; /** a line around the page instead of the footer and page numbers */ framed?: boolean }
 
@@ -51,12 +74,12 @@ export class Sheet {
 
   static async create(o: SheetOptions): Promise<Sheet> {
     const doc = await PDFDocument.create();
-    doc.registerFontkit(fontkit);
+    doc.registerFontkit(ownShapes);
     doc.setTitle(o.title, { showInWindowTitleBar: true }); doc.setAuthor(o.author); doc.setCreator('GraceLink'); doc.setProducer('GraceLink'); doc.setLanguage(o.rtl ? 'ar' : 'en-GB');
     const s = new Sheet(doc, o);
-    const face = async (b64: string): Promise<Face> => { const font = await doc.embedFont(fromBase64(b64), { subset: true }); return { font, has: new Set(font.getCharacterSet()), width: new Map() }; };
-    [s.latin, s.latinBold, s.arabic, s.arabicBold] = await Promise.all([face(INTER), face(INTER_BOLD), face(CAIRO), face(CAIRO_BOLD)]);
-    s.logoImage = await doc.embedJpg(fromBase64(LOGO_JPEG));
+    const { faces, logo } = readFonts();
+    [s.latin, s.latinBold, s.arabic, s.arabicBold] = await Promise.all(faces.map(async (f): Promise<Face> => ({ font: await doc.embedFont(f.bytes, { subset: true }), has: f.has, letter: f.letter, width: new Map() })));
+    s.logoImage = await doc.embedJpg(logo);
     s.addPage();
     return s;
   }
@@ -125,11 +148,10 @@ export class Sheet {
   }
 
   private runWidth(r: Run, size: number): number {
-    const arabic = ARABIC_LETTER.test(r.text);
-    const one = (t: string) => { let w = r.face.width.get(t); if (w === undefined) { w = r.face.font.widthOfTextAtSize(t, 1000); r.face.width.set(t, w); } return w; };
-    if (arabic) return (one(r.text) * size) / 1000;
+    const one = (t: string, known: Map<string, number>) => { let w = known.get(t); if (w === undefined) { w = r.face.font.widthOfTextAtSize(t, 1000); known.set(t, w); } return w; };
+    if (ARABIC_LETTER.test(r.text)) return (one(r.text, r.face.width) * size) / 1000;
     let w = 0;
-    for (const ch of r.text) w += one(ch);
+    for (const ch of r.text) w += one(ch, r.face.letter);
     return (w * size) / 1000;
   }
 

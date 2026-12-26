@@ -24,7 +24,8 @@ import { twoStepRoutes } from './routes-two-step';
 import { CHALLENGE_SECONDS, isRequired, openChallenge, takeTry, turnOff, twoStepState, useCode } from './two-step';
 import { maskIp } from './visitor';
 import { makeReport } from './visa-report';
-import { deleteAppSecret, setAppSecret, TAMREER_SECRETS, tamreerCheck, tamreerHints, tamreerSignIn } from './tamreer';
+import { deleteAppSecret, setAppSecret, TAMREER_SECRETS, tamreerCheck, tamreerHints, tamreerReady, tamreerSignIn } from './tamreer';
+import { warmPdf } from './pdf';
 
 type Role = 'super_admin' | 'manager' | 'viewer';
 interface SessionUser { id: string; email: string; name: string | null; role: Role; csrf: string; sessionHash: string }
@@ -660,6 +661,14 @@ adminRoutes.post('/tamreer/test', role('manager'), async (c) => {
   await audit(app.db, c.get('user'), 'tamreer.sign_in_test', 'tamreer', 'tamreer', { environment: s.environment, ok: r.ok });
   if (!r.ok) return c.json({ ok: false, error: r.error.message, http: r.error.http ?? null });
   return c.json({ ok: true, environment: s.environment, tokenValidHours: Math.round(r.expiresInMs / 360_000) / 10 });
+});
+
+/** Sent when a colleague starts on the check form, so that the check itself is quick. */
+adminRoutes.post('/tamreer/ready', role('manager'), async (c) => {
+  const app = c.get('app');
+  const s = await tamreerSettings(app);
+  if (s.enabled) { app.defer(tamreerReady(app, s)); app.defer(warmPdf()); }
+  return c.body(null, 204);
 });
 
 /** A staff check: the full answer, including name and passport, for the team helping a customer. */

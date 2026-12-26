@@ -92,6 +92,8 @@ export interface AppContext {
    * Cloudflare, where one request cannot wait for the work of another.
    */
   searches?: Map<string, import('./search').SharedSearch>;
+  /** Self-hosted server only (server/outbound.ts): opens a connection for a request that is about to come. */
+  preconnect?: (url: string) => void;
   /**
    * Self-hosted server only (server/geo-ip.ts): approximate place of an IP address, from a database
    * file on this server. Absent on Cloudflare, where the request already carries it.

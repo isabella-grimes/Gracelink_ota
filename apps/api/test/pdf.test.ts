@@ -98,6 +98,13 @@ describe('PDF documents', () => {
     await expect(bookingPdf({ ...flight, passengers: [], offer: { ...flight.offer, depart_at: 'soon', arrive_at: undefined } }, company, 'ar')).resolves.toBeInstanceOf(Uint8Array);
   });
 
+  it('keeps Arabic letters right in every document, whatever was written before it', async () => {
+    // a dotted letter is drawn with the plain one, which must still be known by its own name in the next person's document
+    const line = async (name: string) => { const r = await words(invoicePdf({ ...invoice, customer: { name, email: '' } })); expect(r.text).not.toContain('□'); expect(r.flat).toContain([...name].reverse().join('')); };
+    await line('ضضض ظظظ غغغ خخخ ششش');
+    await line('صصص ططط ععع ححح سسس');
+  });
+
   it('keeps a visa report on one page, also at its longest', async () => {
     const data = { iqamaNumber: '2000000000', visaNumber: '1000000000', fullName: 'A VERY LONG SAMPLE NAME THAT DOES NOT FIT ON ONE LINE OF THE REPORT AT ALL', passportNumber: 'AA0000001', status: { en: 'Active', ar: 'سارية', code: '2' }, type: { en: 'Multiple', ar: 'متعددة', code: '2' }, duration: 180, returnBeforeGre: '2027-01-05', returnBeforeHij: 14480727, insideKingdom: false, issueDateGre: '2026-12-01', issueDateHij: 14480621, birthDateGre: '1990-01-01', birthDateHij: 14100604, iqamaExpiryGre: '2027-01-01', iqamaExpiryHij: 14480723, premium: false };
     const offices = ['United Kingdom', 'Saudi Arabia', 'Third office'].map((en) => ({ name: { en, ar: en }, phones: ['+44 7000 000000', '+44 7000 000001', '+44 7000 000002', '+44 7000 000003'] }));

@@ -1,7 +1,7 @@
 /**
- * The result of a visa check as a card with a report: Download Report (the PDF from the server), Print Report and
- * the report as it will look. Used on the visa page and in the admin panel. The details stay in this page's memory
- * and are gone when it is closed.
+ * The result of a visa check as a card with a report: Download Report (the PDF from the server, fetched as soon as the
+ * result shows, so that it is there when somebody presses the button), Print Report and the report as it will look.
+ * Used on the visa page and in the admin panel. The details stay in this page's memory and are gone when it is closed.
  */
 import type { VisaReport } from '@gracelink/core';
 
@@ -67,12 +67,18 @@ export function showReport(el: HTMLElement, { report: r, code }: { report: VisaR
   const error = el.querySelector<HTMLElement>('.vr-error')!;
   const button = el.querySelector<HTMLButtonElement>('[data-download]')!, label = button.querySelector('span')!;
   el.querySelector('[data-print]')!.addEventListener('click', () => window.print());
+  const get = async () => {
+    const res = await fetch(o.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }) });
+    if (!res.ok) throw new Error(o.lang === 'en' ? (await res.json().catch(() => null))?.error || w.failed : w.failed);
+    return res.blob();
+  };
+  let pdf: Promise<Blob | null> = get().catch(() => null); // when this did not work, the button tries again
   button.addEventListener('click', async () => {
     button.disabled = true; label.textContent = w.making; error.hidden = true;
     try {
-      const res = await fetch(o.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }) });
-      if (!res.ok) throw new Error(o.lang === 'en' ? (await res.json().catch(() => null))?.error || w.failed : w.failed);
-      const href = URL.createObjectURL(await res.blob());
+      const file = (await pdf) ?? await get();
+      pdf = Promise.resolve(file);
+      const href = URL.createObjectURL(file);
       const a = Object.assign(document.createElement('a'), { href, download: `GraceLink-visa-report-${r.reference}.pdf` });
       document.body.append(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(href), 60_000);

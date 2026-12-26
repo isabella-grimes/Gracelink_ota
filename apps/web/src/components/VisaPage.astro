@@ -226,8 +226,13 @@ const minDate = new Date().toISOString().slice(0, 10);
       document.querySelector<HTMLElement>('[data-check-now]')!.hidden = false;
       syncKind();
     }
+    // while the visitor types, the server signs in to Muqeem and has the connection open: at the first touch, and again at
+    // the last step before the button
+    const ready = () => { fetch(api('/visa/check/ready'), { method: 'POST' }).catch(() => { /* the check works without it */ }); };
+    vc.addEventListener('focusin', ready, { once: true });
     vc.addEventListener('change', (e) => {
       const n = (e.target as HTMLInputElement).name;
+      if (n === 'consent' && (e.target as HTMLInputElement).checked) ready();
       if (n === 'kind') syncKind(); else if (n === 'base') syncCross(); else if (n === 'crossCheckBy') { valueInput.value = ''; syncValue(); }
     });
 

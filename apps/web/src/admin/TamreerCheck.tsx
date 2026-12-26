@@ -70,8 +70,11 @@ function StaffCheck({ enabled }: { enabled: boolean }) {
     setRes(await post('/tamreer/check', body));
   });
   const r = res;
+  // the server signs in and has the connection open by the time the button is pressed
+  const readyAt = useRef(0);
+  const ready = () => { if (enabled && Date.now() - readyAt.current > 20_000) { readyAt.current = Date.now(); post('/tamreer/ready').catch(() => { /* the check works without it */ }); } };
   return (
-    <div class="card stack">
+    <div class="card stack" onFocusCapture={ready}>
       <h3>Check a visa for a customer</h3>
       <p class="muted small">The full answer comes with a report to download (PDF) or print for the customer. Each check is billed by Tamreer and counts towards the daily limit. Use only for customers who asked you to.</p>
       {!enabled && <p class="muted">Switch Tamreer checks on (above) and save first.</p>}

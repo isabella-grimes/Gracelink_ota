@@ -6,9 +6,9 @@ import type { AppContext } from './platform';
 import { buildAdapter, getAllContent, getContent, getConnector, getSettings, listConnectors, loadSecrets, now, postbackConfig } from './repo';
 import { loadOwnBooking, loadStoredOffer, makeContext, MAX_SHARED, rateLimitAllow, routeOf, runSearch, sharedSearch, startSearch, writeProviderLogs } from './search';
 import { encryptSecret, hashIp, shortId, timingSafeEqual, visaTravellersAad } from './security';
-import { hasTamreerCredentials, tamreerCheck } from './tamreer';
+import { hasTamreerCredentials, tamreerCheck, tamreerReady } from './tamreer';
 import { makeReport, openReport } from './visa-report';
-import { pdfDocs, sendPdf } from './pdf';
+import { pdfDocs, sendPdf, warmPdf } from './pdf';
 import { currentWeather } from './weather';
 import { getSellSetup, supplierTakesCards } from './selling';
 import { stripeStatus } from './stripe';
@@ -206,6 +206,17 @@ const CheckExtras = z.object({
   consent: z.literal(true, 'Please confirm you may check this visa'),
   website: z.string().max(0).optional(),
   locale: z.enum(['en', 'ar']).default('en'),
+});
+
+/** Sent when somebody starts on the check form: signs in to Tamreer and loads the report's fonts while they type. */
+publicRoutes.post('/visa/check/ready', async (c) => {
+  const app = c.get('app');
+  const { enabled, tamreer: t } = await loadVisaSetup(app);
+  if (enabled && t.enabled && t.publicCheck && (await limitPublic(app, c, 'visa-ready', 6))) {
+    app.defer(tamreerReady(app, t));
+    if (t.publicReport) app.defer(warmPdf());
+  }
+  return c.body(null, 204);
 });
 
 publicRoutes.post('/visa/check', async (c) => {

@@ -1,11 +1,12 @@
 /**
  * Calls to Tamreer (Muqeem's Visa Validity Portal API). The App ID and App Key are kept encrypted
  * in app_secrets and only used here; the sign-in token is cached (encrypted) until shortly before
- * it expires. Each check is billed by Tamreer, so checks are not retried and a daily cap applies.
+ * it expires, and fetched ahead while somebody fills in the form. Each check is billed by Tamreer,
+ * so checks are not retried and a daily cap applies.
  * Response bodies hold personal data and are never logged.
  */
 import {
-  normalizeTamreer, parseTamreerToken, safeFetch, sha256Hex, tamreerBody, tamreerError, tamreerUrls,
+  assertSafeDestination, normalizeTamreer, parseTamreerToken, safeFetch, sha256Hex, tamreerBody, tamreerError, tamreerUrls,
   lastFour, type TamreerError, type TamreerResult, type TamreerSettings, type VisaCheckInput,
 } from '@gracelink/core';
 import type { AppContext, Db } from './platform';
@@ -64,21 +65,24 @@ async function tokenCacheKey(authUrl: string, creds: { appId: string; appKey: st
   return `tamreer:tok:${await sha256Hex(`${authUrl}|${creds.appId}|${creds.appKey}`)}`;
 }
 
+/** The token of an earlier sign-in, as long as it is good for another minute. */
+async function savedToken(app: AppContext, key: string): Promise<SignIn | null> {
+  const hit = await app.cache.get(key);
+  if (!hit) return null;
+  try {
+    const v = JSON.parse(await decryptSecret(hit, app.env.ENCRYPTION_KEY, 'tamreer-token'));
+    return v.exp > Date.now() + 60_000 ? { ok: true, token: v.token, expiresInMs: v.exp - Date.now(), cached: true } : null;
+  } catch { return null; }
+}
+
 /** Sign in (or reuse a cached token). `fresh` skips the cache, e.g. after a 401. */
 export async function tamreerSignIn(app: AppContext, s: TamreerSettings, fresh = false): Promise<SignIn> {
   const creds = await loadCredentials(app);
   if (!creds) return { ok: false, error: { kind: 'auth', message: 'Add the Tamreer App ID and App Key first.' } };
   const u = urls(app, s);
   const key = await tokenCacheKey(u.authenticate, creds);
-  if (!fresh) {
-    const hit = await app.cache.get(key);
-    if (hit) {
-      try {
-        const v = JSON.parse(await decryptSecret(hit, app.env.ENCRYPTION_KEY, 'tamreer-token'));
-        if (v.exp > Date.now() + 60_000) return { ok: true, token: v.token, expiresInMs: v.exp - Date.now(), cached: true };
-      } catch { /* re-sign in */ }
-    }
-  }
+  const saved = fresh ? null : await savedToken(app, key);
+  if (saved) return saved;
   let r;
   try { r = await post(app, u.authenticate, { appId: creds.appId, appKey: creds.appKey }, undefined, 1); }
   catch (e) { return { ok: false, error: { kind: 'unavailable', message: `Could not reach Tamreer: ${(e as Error).message}`.slice(0, 200) } }; }
@@ -93,25 +97,42 @@ export async function tamreerSignIn(app: AppContext, s: TamreerSettings, fresh =
   return { ok: true, token: t.token, expiresInMs: t.expiresInMs, cached: false };
 }
 
+/**
+ * Called while somebody is still filling in the check form: signs in if there is no token and has the connection
+ * open, so that the check itself only waits for Tamreer's answer. No detail of the person is sent, and no check is made.
+ */
+export async function tamreerReady(app: AppContext, s: TamreerSettings): Promise<void> {
+  const creds = await loadCredentials(app);
+  if (!creds) return;
+  const u = urls(app, s);
+  if (await savedToken(app, await tokenCacheKey(u.authenticate, creds))) {
+    await assertSafeDestination(u.er, { allowPrivate: allowPrivate(app) });
+    app.preconnect?.(u.er);
+  } else if (await rateLimitAllow(app, 'tamreer:ahead', 1, 60)) {
+    // once a minute, however many people open the form: a wrong key must not become a row of sign-ins
+    await tamreerSignIn(app, s); // its connection stays open for the check
+  }
+}
+
 /** `id`: the check in the log; in capitals it is the reference on the report. */
 export type CheckOutcome = { ok: true; result: TamreerResult; id: string; at: number } | { ok: false; error: TamreerError | { kind: 'limit'; message: string } };
 
-/** Run one check and log it (masked). */
+/** Run one check and log it (masked). The log is written after the answer, so nobody waits for it. */
 export async function tamreerCheck(app: AppContext, s: TamreerSettings, input: VisaCheckInput, who: { source: 'site' | 'staff'; userId?: string | null; ipHash?: string | null }): Promise<CheckOutcome> {
   const started = Date.now(), id = shortId('vc');
-  const log = async (o: { http?: number; result?: TamreerResult; error?: string; tx?: string }) => {
-    await app.db.run('INSERT INTO visa_checks(id,source,user_id,kind,base,number_masked,cross_check_by,environment,http_status,found,permitted,status_code,status_en,error,transaction_id,duration_ms,ip_hash,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+  const log = (o: { http?: number; result?: TamreerResult; error?: string; tx?: string }) => {
+    app.defer(app.db.run('INSERT INTO visa_checks(id,source,user_id,kind,base,number_masked,cross_check_by,environment,http_status,found,permitted,status_code,status_en,error,transaction_id,duration_ms,ip_hash,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       id, who.source, who.userId ?? null, input.kind, input.base, lastFour(input.number), input.kind === 'er' ? input.crossCheckBy : 'birthDate', s.environment,
       o.http ?? null, o.result ? (o.result.found ? 1 : 0) : null, o.result?.permittedToEnter == null ? null : o.result.permittedToEnter ? 1 : 0,
-      o.result?.status?.code || null, o.result?.status?.en?.slice(0, 60) || null, o.error?.slice(0, 300) ?? null, o.tx ?? null, Date.now() - started, who.ipHash ?? null, now());
+      o.result?.status?.code || null, o.result?.status?.en?.slice(0, 60) || null, o.error?.slice(0, 300) ?? null, o.tx ?? null, Date.now() - started, who.ipHash ?? null, now()));
   };
   if (!(await rateLimitAllow(app, 'tamreer:day', s.dailyLimit, 86400))) {
     const message = `The daily limit of ${s.dailyLimit} checks has been reached.`;
-    await log({ error: message });
+    log({ error: message });
     return { ok: false, error: { kind: 'limit', message } };
   }
   let auth = await tamreerSignIn(app, s);
-  if (!auth.ok) { await log({ error: auth.error.message, http: auth.error.http }); return auth; }
+  if (!auth.ok) { log({ error: auth.error.message, http: auth.error.http }); return auth; }
   const url = urls(app, s)[input.kind];
   const body = tamreerBody(input);
   try {
@@ -119,20 +140,20 @@ export async function tamreerCheck(app: AppContext, s: TamreerSettings, input: V
     if ((r.status === 401 || r.status === 403) && auth.cached) {
       // the cached token was refused: sign in again once and repeat
       auth = await tamreerSignIn(app, s, true);
-      if (!auth.ok) { await log({ error: auth.error.message, http: auth.error.http }); return auth; }
+      if (!auth.ok) { log({ error: auth.error.message, http: auth.error.http }); return auth; }
       r = await post(app, url, body, auth.token);
     }
     if (r.status !== 200) {
       const error = tamreerError(r.status, r.json);
-      await log({ http: r.status, error: error.message, tx: error.transactionId });
+      log({ http: r.status, error: error.message, tx: error.transactionId });
       return { ok: false, error };
     }
     const result = normalizeTamreer(input.kind, r.json);
-    await log({ http: 200, result, error: result.found ? undefined : result.message ?? 'Not found' });
+    log({ http: 200, result, error: result.found ? undefined : result.message ?? 'Not found' });
     return { ok: true, result, id, at: started };
   } catch (e) {
     const message = `Could not reach Tamreer: ${(e as Error).message}`.slice(0, 200);
-    await log({ error: message });
+    log({ error: message });
     return { ok: false, error: { kind: 'unavailable', message } };
   }
 }

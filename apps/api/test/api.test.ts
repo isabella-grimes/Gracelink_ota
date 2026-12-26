@@ -736,10 +736,58 @@ describe('Tamreer visa checks (Muqeem Visa Validity Portal)', () => {
     expect(tamreerCalls).toHaveLength(0);
   });
 
+  it('signs in ahead while somebody fills in the form, at most once a minute, and sends nothing about them', async () => {
+    const ready = (n: number) => call('POST', '/api/visa/check/ready', undefined, { auth: false, ...ip(n) });
+    const paths = () => tamreerCalls.map((x) => x.path);
+    tamreerCalls.length = 0;
+    expect((await ready(44)).status).toBe(204); // checks are not offered on the site yet
+    expect(paths()).toEqual([]);
+    expect((await call('POST', '/api/admin/tamreer/ready', undefined, { auth: false })).status).toBe(401);
+
+    const kept = ctx.cache, opened: string[] = [];
+    try {
+      ctx.cache = new MemoryCache(); // as after a restart: no token
+      ctx.preconnect = (url) => { opened.push(url); };
+      expect((await call('POST', '/api/admin/tamreer/ready')).status).toBe(204);
+      expect(tamreerCalls).toEqual([{ path: '/api/v1/integration/authenticate', body: TAMREER_MOCK_CREDS, auth: undefined }]);
+      expect(opened).toEqual([]); // the sign-in left a connection open
+      // with a token there is no sign-in, only a connection
+      expect((await call('POST', '/api/admin/tamreer/ready')).status).toBe(204);
+      expect([paths().length, opened]).toEqual([1, ['https://vv.muqeem.sa/api/test/v1/integration/er/check']]);
+      tamreerCalls.length = 0;
+      expect((await call('POST', '/api/admin/tamreer/check', erCheck)).json.result.found).toBe(true);
+      expect(paths()).toEqual(['/api/test/v1/integration/er/check']); // the check only had to ask
+      // the token is gone again within the same minute: the form does not sign in a second time, the check does
+      ctx.cache = new MemoryCache();
+      tamreerCalls.length = 0;
+      await call('POST', '/api/admin/tamreer/ready');
+      expect(paths()).toEqual([]);
+      expect((await call('POST', '/api/admin/tamreer/check', erCheck)).json.result.found).toBe(true);
+      expect(paths()).toEqual(['/api/v1/integration/authenticate', '/api/test/v1/integration/er/check']);
+    } finally { ctx.cache = kept; delete ctx.preconnect; }
+  });
+
+  it('gives the answer of a check that was paid for, even when the log cannot be written', async () => {
+    const run = db.run.bind(db);
+    const broken = vi.spyOn(db, 'run').mockImplementation((sql, ...p) => (sql.includes('INTO visa_checks') ? Promise.reject(new Error('disk full')) : run(sql, ...p)));
+    const defer = ctx.defer, failed: string[] = [];
+    ctx.defer = (p) => { pending.push(p.catch((e) => { failed.push(e.message); })); };
+    try {
+      expect((await call('POST', '/api/admin/tamreer/check', erCheck)).json.result.found).toBe(true);
+      expect(failed).toEqual(['disk full']);
+    } finally { broken.mockRestore(); ctx.defer = defer; }
+  });
+
   it('offers a limited public check that hides personal details when the full report is off', async () => {
     expect((await call('GET', '/api/visa', undefined, { auth: false })).json.check).toBeNull();
     await setTamreer({ publicCheck: true, publicReport: false, perVisitorPerHour: 3 });
     expect((await call('GET', '/api/visa', undefined, { auth: false })).json.check).toEqual({ followUpService: 'extend_exit_reentry' });
+    // the form's first touch: once from every visitor is plenty, and more than a few a minute do nothing
+    let opened = 0;
+    ctx.preconnect = () => { opened++; };
+    for (let i = 0; i < 9; i++) expect((await call('POST', '/api/visa/check/ready', undefined, { auth: false, ...ip(45) })).status).toBe(204);
+    delete ctx.preconnect;
+    expect(opened).toBe(6);
     expect((await call('POST', '/api/visa/check', erCheck, { auth: false, ...ip(40) })).status).toBe(400); // no consent
     expect((await call('POST', '/api/visa/check', { ...erCheck, consent: true, website: 'x' }, { auth: false, ...ip(40) })).status).toBe(400);
     const r = await call('POST', '/api/visa/check', { kind: 'visit', base: 'borderID', number: '3000000001', birthDate: '1980-01-01', consent: true }, { auth: false, ...ip(40) });

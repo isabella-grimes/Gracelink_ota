@@ -2,6 +2,8 @@
 import type { Context } from 'hono';
 
 export const pdfDocs = () => import('./documents');
+/** Loads them ahead, when a download is likely to come. */
+export const warmPdf = async () => { (await import('./sheet')).readFonts(); await pdfDocs(); };
 
 /** Always saved as a file, never kept in a cache: these hold names, prices and references. */
 export function sendPdf(c: Context, bytes: Uint8Array, name: string): Response {
