@@ -1,7 +1,7 @@
 /**
  * The sea on the home page (components/Coast.astro): its horizon lies behind the glass search box, the waves
- * roll in below it, and the dry sand is the footer's background. Same Sun, Moon and weather as the sky above
- * (scripts/sky.ts); how it is drawn is in coast-shader.ts.
+ * roll in below it, and a narrow strip of dry sand is the footer's background. Same Sun, Moon and weather as the sky
+ * above (scripts/sky.ts); how it is drawn is in coast-shader.ts.
  *
  * Keeping it fast: it starts after the page has loaded, draws about 30 times a second and only while on
  * screen in a visible tab. It starts at a modest number of pixels, measures how long the graphics chip
@@ -10,8 +10,9 @@
  * picture; without WebGL2 the plain colours in global.css stay.
  */
 import { VERTEX, NOISE, RIPPLES, SEA, WAVES } from './coast-shader';
-import { atRest, screenNow, seaHeight } from './landing';
 import { beat, clockChip, middle, pace } from './pace';
+import { placeNow } from './place';
+import { programs } from './programs';
 import { airOf, currentSky, type Sky } from './sky';
 
 const FRAME = 33;                 // ms between two pictures (see beat() in pace.ts)
@@ -20,7 +21,6 @@ const MAX_PIXELS = 8_300_000;     // about a 4K screen
 const MIN_PIXELS = 350_000;
 const FAST = 8, SLOW = 15;        // ms the graphics chip may take (with the sky's picture before it) before this one gets sharper, or coarser
 const HAZE = 150;                 // px over which the sky picture turns into haze, at most (half of the sky there is)
-const BEACH = 104;                // px of beach between the shoreline and the footer
 const BREAKERS = 0.12;            // breakers coming in per second
 const NOISE_SIZE = { mouse: 2048, touch: 1024 }, RIPPLE_SIZE = { mouse: 512, touch: 256 }; // px; a finger's screen is a smaller one
 
@@ -71,22 +71,15 @@ function lookOf(s: Sky): number[] {
   return [...colours.flat(), ...sand, ...glint, shine, wave, air.rain, air.snow, air.fog, 0.05 * air.wind, moonlit, height];
 }
 
-export function initCoast(root: HTMLElement): void {
+export async function initCoast(root: HTMLElement): Promise<void> {
   const canvas = root.querySelector<HTMLCanvasElement>('.coast-canvas');
   const footer = document.querySelector<HTMLElement>('.site-footer');
-  const landing = document.querySelector<HTMLElement>('.journey-landing');
-  const card = landing?.querySelector<HTMLElement>('.search-card');
-  if (!canvas || !footer || !landing) return;
-  // only as tall as leaves the whole search box on the screen, between the header and the shore, at the end of the page
-  const fit = () => { root.style.minHeight = `${seaHeight(screenNow(), card?.getBoundingClientRect().height ?? 0, footer.getBoundingClientRect().height)}px`; };
-  fit();
-  const sizes = new ResizeObserver(fit);
-  for (const el of [card, footer]) if (el) sizes.observe(el);
-  addEventListener('resize', fit, { passive: true });
+  if (!canvas || !footer) return;
   const gl = canvas.getContext('webgl2', { antialias: false, depth: false, stencil: false, premultipliedAlpha: true });
   if (!gl) return;
-  const sea = program(gl, SEA), bake = program(gl, NOISE), ripples = program(gl, RIPPLES);
-  if (!sea || !bake || !ripples) return;
+  const progs = programs(gl, 'coast');
+  const sea = progs.add(VERTEX, SEA), bake = progs.add(VERTEX, NOISE), ripples = progs.add(VERTEX, RIPPLES);
+  if (!(await progs.ready())) return;
   gl.bindVertexArray(gl.createVertexArray());
   gl.disable(gl.DITHER);
   const cache = new Map<string, WebGLUniformLocation | null>();
@@ -128,26 +121,24 @@ export function initCoast(root: HTMLElement): void {
   const waves = makeWaves(), waveData = new Float32Array(WAVES * 4);
 
   const still = matchMedia('(prefers-reduced-motion: reduce)');
-  const journey = document.querySelector<HTMLElement>('.journey');
   let target = lookOf(currentSky()), look = target;
   let pixels = START_PIXELS, limit = MAX_PIXELS, asleep = false, visible = true, lost = false, raf = 0, last = 0, time = 40;
   // for testing: ?tide=0..1 starts that far between two breakers
   let tide = 3 + Number(/[?&]tide=(0?\.\d+)/.exec(location.search)?.[1] ?? 0.62);
   let full = false;                // every pixel of the screen is drawn
-  let geo = { w: 0, h: 0, horizon: 0, sea: 1, foot: 0, moon: 0 };
+  let geo = { w: 0, h: 0, horizon: 0, sea: 1, beach: 0, foot: 0, moon: 0 };
   const slow: number[] = [], busy: number[] = [];
 
-  /** Place the picture: from the foot of the sky picture (at the end of its slide) to the end of the page. */
+  /** Place the picture: from a little above the horizon, behind the glass box, to the end of the page. */
   const layout = () => {
     const at = (el: Element) => { const r = el.getBoundingClientRect(); return { top: r.top + scrollY, bottom: r.bottom + scrollY }; };
-    const own = at(root), foot = at(footer), box = at(card ?? landing), rest = atRest(card ?? landing);
-    const live = !!journey?.classList.contains('is-live');
-    // behind the glass box, but never below the end of the sky picture
-    const skyEnd = live ? at(journey!).bottom - (parseFloat(journey!.dataset.slide || '0') || 0) : Infinity;
-    const level = Math.min(skyEnd, box.top + rest.horizon);
-    const horizon = Math.min(HAZE, Math.max(48, rest.sky / 2)), top = level - horizon;
+    const home = placeNow();
+    if (!home) return;
+    const own = at(root), foot = at(footer), level = home.place.horizon;
+    const horizon = Math.min(HAZE, Math.max(48, (level - home.screen.header) / 2)), top = level - horizon;
     const w = root.clientWidth, h = Math.round(foot.bottom - top);
-    geo = { w, h, horizon, sea: Math.max(90, own.bottom - BEACH - level), foot: foot.top - top, moon: rest.moon.x - w / 2 };
+    const beach = parseFloat(getComputedStyle(root).getPropertyValue('--beach')) * parseFloat(getComputedStyle(document.documentElement).fontSize); // (it is in rem)
+    geo = { w, h, horizon, beach, sea: Math.max(60, own.bottom - beach - level), foot: foot.top - top, moon: home.place.moon.x - w / 2 };
     canvas.style.top = `${(top - own.top).toFixed(1)}px`;
     canvas.style.height = `${h}px`;
     const px = Math.min(devicePixelRatio || 1, 2, Math.sqrt(pixels / (w * h)), 4096 / Math.max(w, h));
@@ -170,6 +161,7 @@ export function initCoast(root: HTMLElement): void {
     gl.uniform1f(U('uFade'), geo.horizon - 6);
     gl.uniform1f(U('uHorizon'), geo.horizon);
     gl.uniform1f(U('uSea'), geo.sea);
+    gl.uniform1f(U('uBeach'), geo.beach);
     gl.uniform1f(U('uFoot'), geo.foot);
     gl.uniform1f(U('uTime'), time);
     gl.uniform1f(U('uTide'), tide);
@@ -189,13 +181,13 @@ export function initCoast(root: HTMLElement): void {
     raf = 0;
     if (!visible || lost || asleep || still.matches) return;
     raf = requestAnimationFrame(tick);
-    if (!beat(now) && last) return; // in step with the sky
+    if (pace.aloft > 0.7 || (!beat(now) && last)) return; // not while it sinks away; otherwise in step with the sky
     const gap = last ? now - last : FRAME;
     const dt = Math.min(0.1, gap / 1000);
     last = now;
     slow.push(gap);
     // while something flies past in the sky, how fast this goes says nothing about the sea, and a change would be seen
-    if (pace.flying) slow.length = busy.length = 0;
+    if (pace.flying || pace.aloft) slow.length = busy.length = 0;
     if (slow.length >= 20) {
       const late = middle(slow) > 48;
       const chip = busy.length >= 4 ? middle(busy) : NaN;
@@ -214,17 +206,16 @@ export function initCoast(root: HTMLElement): void {
       look = next.every((x, i) => Math.abs(x - target[i]) < 0.002) ? target : next;
     }
     draw();
-    if (slow.length % 3 === 1) clockChip(gl, (ms) => { if (!pace.flying) busy.push(ms); });
+    if (slow.length % 3 === 1) clockChip(gl, (ms) => { if (!pace.flying && !pace.aloft) busy.push(ms); });
   };
   const kick = () => { last = 0; slow.length = 0; if (!raf && visible && !lost && !asleep && !still.matches) raf = requestAnimationFrame(tick); };
-  const refresh = () => { layout(); draw(); };
+  const refresh = () => { if (!pace.aloft) { layout(); draw(); } };
 
   refresh();
   document.documentElement.classList.add('coast-on');
-  refresh(); // the class can change the footer's height
   const ro = new ResizeObserver(refresh);
-  for (const el of [root, footer, landing, card]) if (el) ro.observe(el);
-  journey?.addEventListener('journey-slide', refresh);
+  for (const el of [root, footer, document.querySelector('.home-top')]) if (el) ro.observe(el);
+  addEventListener('gl:landed', refresh); // what was put off while the camera was up in space
   addEventListener('gl:sky', () => {
     const next = lookOf(currentSky());
     if (next.every((x, i) => x === target[i])) return;
@@ -250,18 +241,4 @@ function makeWaves(): Array<{ x: number; z: number; steep: number; phase: number
     out.push({ x, z, steep: 0.085 * Math.pow(Math.hypot(x, z) / 3, -0.28), phase: random() * 2 * Math.PI, speed: 1.15 * Math.sqrt(Math.hypot(x, z)) });
   }
   return out;
-}
-
-function program(gl: WebGL2RenderingContext, fragment: string): WebGLProgram | null {
-  const p = gl.createProgram()!;
-  for (const [type, src] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, fragment]] as const) {
-    const s = gl.createShader(type)!;
-    gl.shaderSource(s, src);
-    gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { console.warn('coast:', gl.getShaderInfoLog(s)); return null; }
-    gl.attachShader(p, s);
-  }
-  gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { console.warn('coast:', gl.getProgramInfoLog(p)); return null; }
-  return p;
 }

@@ -3,9 +3,10 @@
  * What they need to know of each other so that everything on the page keeps moving smoothly.
  */
 
-/** Something is flying past in the sky, which needs every frame of the screen: the sea draws in between the sky's
- *  frames then, and neither changes its sharpness. */
-export const pace = { flying: false };
+/** `flying`: something is flying past in the sky, which needs every frame of the screen: the sea draws in between the sky's
+ *  frames then, and neither changes its sharpness. `aloft`: seconds since the camera took off (takeoff.ts), 0 on the
+ *  ground: the sea sinks out of the picture as it is, so that the way up through the clouds has the graphics chip to itself. */
+export const pace = { flying: false, aloft: 0 };
 
 /** Milliseconds between two pictures of the drifting sky and the rolling sea: about 30 a second. */
 const BEAT = 28; // a little less than two frames of a 60 Hz screen

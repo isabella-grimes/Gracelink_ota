@@ -1,7 +1,7 @@
 ---
 import Base from '../layouts/Base.astro';
 import SearchForm from './SearchForm.astro';
-import Journey from './Journey.astro';
+import Sky from './Sky.astro';
 import Coast from './Coast.astro';
 import PartnersTrain from './PartnersTrain.astro';
 import { makeT, type Locale } from '../lib/i18n';
@@ -14,17 +14,18 @@ const t = makeT(locale, content.translations?.[locale] || {});
 const banner = (content.banners || []).find((b: any) => b.active !== false);
 ---
 <Base locale={locale} path="/" shore>
-  <Journey locale={locale} t={t} kicker={t('hero.kicker')} title={banner?.title?.[locale] || t('hero.title')} subtitle={banner?.subtitle?.[locale] || t('hero.subtitle')} />
-  <!-- the rest of the page rises over the opening's last picture (see Journey.astro) -->
-  <div class="journey-landing">
-  <div class="container search-wrap" id="search" data-header-until>
+  <!-- the search box stands in the middle of the screen, in the sea under the visitor's own sky; pressing Search takes off into space -->
+  <Sky />
+  <div class="container home-top" id="search">
+    <div class="home-title">
+      <h1 data-header-until>{banner?.title?.[locale] || t('hero.title')}</h1>
+      <p>{banner?.subtitle?.[locale] || t('hero.subtitle')}</p>
+    </div>
     <SearchForm locale={locale} />
-  </div>
   </div>
 
   <!-- the sea; the footer is its shore -->
   <Coast>
     <PartnersTrain items={content.widgets || []} t={t} />
   </Coast>
-
 </Base>

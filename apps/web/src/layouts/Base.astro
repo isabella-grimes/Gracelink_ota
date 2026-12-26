@@ -152,8 +152,9 @@ const org = {
   <script is:inline define:vars={{ dict: clientDict, locale, apiBase }}>
     window.GL = { dict, locale, apiBase };
   </script>
+  <slot name="head" />
 </head>
-<body>
+<body class={shore ? 'home' : undefined}>
   <a class="skip" href="#main">Skip to content</a>
   <header class:list={['site-header', { solid: solidHeader }]}>
     <div class="container bar">
@@ -180,8 +181,8 @@ const org = {
       <div class="cols">
         <div class="foot-brand">
           <p class="footer-logo on-dark"><Fragment set:html={logoMark('gold')} /><img src="/brand/wordmark-gold-tag.webp" width="480" height="124" alt={contacts.brand} loading="lazy" decoding="async" /></p>
-          {shore && <p class="footer-logo on-light"><Fragment set:html={logoMark('blue')} /><img src="/brand/wordmark-blue-tag.webp" width="480" height="123" alt={contacts.brand} loading="lazy" decoding="async" /></p>}
-          <a href={localePath(locale, '/visa/')}>{t('nav.visa')} →</a>
+          {shore ? <p class="footer-logo on-light"><Fragment set:html={logoMark('blue')} /><img src="/brand/wordmark-blue-tag.webp" width="480" height="123" alt={contacts.brand} loading="lazy" decoding="async" /></p>
+            : <a href={localePath(locale, '/visa/')}>{t('nav.visa')} →</a>}
         </div>
         {contacts.offices.map((o: any) => (
           <div class="office">
@@ -195,7 +196,7 @@ const org = {
       </div>
       <div class="foot-pay" data-pay-logos hidden><span>{t('footer.pay')}</span></div>
       <!-- The picture and weather licences (CC BY 4.0) need their credit: it is on the terms page, so keep this link. -->
-      <p class="legal"><span>© 2009 {contacts.brand}. {t('footer.rights')}</span> <a href={`${localePath(locale, '/terms/')}#credits`}>{t('footer.terms')}</a> <span>{t('footer.powered')}</span></p>
+      <p class="legal"><span>© 2009 {contacts.brand}. {t('footer.rights')}</span> {shore && <a class="foot-visa" href={localePath(locale, '/visa/')}>{t('nav.visa')}</a>} <a href={`${localePath(locale, '/terms/')}#credits`}>{t('footer.terms')}</a> <span>{t('footer.powered')}</span></p>
     </div>
   </footer>
   {contacts.whatsapp && (
@@ -254,8 +255,8 @@ const org = {
       document.addEventListener('visibilitychange', function () { if (!document.hidden) { T.apply(); weather(); } });
     })();
   </script>
-  <!-- The header stays at the top of the screen. Over the home page opening it is see-through; once the content after the
-       picture (marked data-header-until) reaches it, or as soon as a page without one scrolls, it gets a background. -->
+  <!-- The header stays at the top of the screen. It is see-through over the home page's sky; once what is marked
+       data-header-until reaches it, or as soon as a page without such a mark scrolls, it gets a background. -->
   <script is:inline>
     (function () {
       var h = document.querySelector('.site-header');

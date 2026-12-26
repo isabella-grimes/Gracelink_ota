@@ -10,7 +10,7 @@
 /_astro/*
   Cache-Control: public, max-age=31536000, immutable
 
-# space scene maps and stills: the folder name carries the version (v1), so they never change
+# space scene maps: the folder name carries the version (v2), so they never change
 /space/*
   Cache-Control: public, max-age=31536000, immutable
 # logos and icons keep their names, so browsers look again after a week

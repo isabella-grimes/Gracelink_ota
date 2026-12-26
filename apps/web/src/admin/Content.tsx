@@ -119,7 +119,7 @@ function Translations({ value, onChange }: { value: any; onChange: (v: any) => v
   const remove = (k: string) => { const en = { ...v.en }; const ar = { ...v.ar }; delete en[k]; delete ar[k]; onChange({ en, ar }); };
   return (
     <div class="stack">
-      <p class="muted small">Override any interface text by key (for example <code>search.button</code> or <code>hero.kicker</code>). Keys are listed in apps/web/src/lib/i18n.ts. Empty values fall back to the built-in text.</p>
+      <p class="muted small">Override any interface text by key (for example <code>search.button</code> or <code>hero.title</code>). Keys are listed in apps/web/src/lib/i18n.ts. Empty values fall back to the built-in text.</p>
       <table class="t">
         <thead><tr><th>Key</th><th>English</th><th>العربية</th><th></th></tr></thead>
         <tbody>{keys.map((k) => (

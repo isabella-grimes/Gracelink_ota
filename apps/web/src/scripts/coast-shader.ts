@@ -91,6 +91,7 @@ uniform float uPx;        // drawing-buffer pixels per CSS pixel
 uniform float uFade;      // the haze fades in over this many pixels from the top
 uniform float uHorizon;   // the horizon, pixels from the top
 uniform float uSea;       // pixels from the horizon to the shoreline
+uniform float uBeach;     // pixels from the shoreline to the footer
 uniform float uFoot;      // where the footer starts, pixels from the top
 uniform float uTime;      // seconds
 uniform float uTide;      // breakers that have come in (their spacing is 1)
@@ -289,8 +290,10 @@ void main() {
     float reach = min(1.0, 0.75 + 0.25 * uWave);
     float run = max(wash(f1) * (0.3 + 0.8 * soft(vec2(u * 1.7 + n1 * 3.7, n1))), 0.7 * wash(f2) * (0.3 + 0.8 * soft(vec2(u * 2.1 + n2 * 5.1, n2 + 40.0)))) * reach;
     float ragged = (texture(uNoise, vec2(u * 1.3, 0.13 + run * 0.35)).r - 0.46) * 0.04;
-    float shore = 1.0 + bay + 0.15 * run + ragged;
-    float wetEdge = 1.175 + bay + (soft(vec2(u * 2.3, 9.0)) - 0.5) * 0.04 + ragged * 0.6;
+    // (on a narrow beach the waves run up less far, so that the footer's text always stands on dry sand)
+    float room = min(1.0, uBeach / (0.21 * uSea));
+    float shore = 1.0 + room * (bay + 0.15 * run + ragged);
+    float wetEdge = 1.0 + room * (0.175 + bay + (soft(vec2(u * 2.3, 9.0)) - 0.5) * 0.04 + ragged * 0.6);
     float wet = 1.0 - smoothstep(wetEdge - 0.05, wetEdge + 0.006, v);
 
     vec3 sand = vec3(0.0);

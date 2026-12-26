@@ -1,23 +1,23 @@
 /**
- * The home page's space scene: a close-up of the Earth as the visitor scrolls (driven by
- * scripts/journey.ts). The Sun rises over its edge, swings round to light Europe and Arabia, and the
- * camera dives down through the air and the clouds to the Mediterranean, looking up into a sky that matches the
- * visitor's own: the Sun as high as it is there now, the same weather, and at night the Moon in
- * today's phase. Drawn live with WebGL2 (space-shader.ts; the light of the air: atmosphere.ts), so it stays sharp at
- * every screen size and pixel density.
+ * The home page's sky, and the way from there up into space (scripts/takeoff.ts). At rest the camera stands by the sea
+ * and looks up into a sky that matches the visitor's own: the Sun as high as it is there now, the same weather, and at
+ * night the Moon in today's phase. When a search starts it climbs through the air and the clouds, over the
+ * Mediterranean, until the whole Earth is in the picture. Drawn live with WebGL2 (space-shader.ts; the light of the
+ * air: atmosphere.ts), so it stays sharp at every screen size and pixel density.
  *
  * Keeping it fast:
- * - it draws when the scroll position changes, easing towards it, and otherwise about 30 times a
- *   second for the Earth's slow spin and, low down, the drifting clouds, in step with the sea (pace.ts);
- *   never while off screen or in a background tab;
+ * - it draws on every frame while the camera moves, and otherwise about 30 times a second for the drifting clouds and,
+ *   up in space, the Earth's slow spin, in step with the sea (pace.ts); never while off screen or in a background tab;
+ * - at rest only the part of the sky that can be seen above the sea is drawn;
  * - the drawing size follows the screen (pixel density capped at 2, about 8.3 million pixels at
  *   most) and steps down by itself if a device cannot keep up;
  * - the clouds are the most work: while the camera rests, sharp pictures of them are made a strip per frame and
  *   carried along by the wind, so no frame takes longer than the others;
  * - airliners and birds (sky-life.ts) load last, and pass in front of a kept copy of the sky, of which half is drawn again
  *   per frame, so that they move evenly on every frame of the screen;
- * - textures load after the page has finished loading: a light 2K set first (about 0.5 MB), then
- *   sharper maps only if the screen can show the difference and the device has the memory.
+ * - the sky needs no pictures by day, and three small ones (about 110 KB) by night. The maps of the Earth, for the
+ *   way up, follow when the page has been idle: a light 2K set first (about 0.5 MB), then, once the visitor starts to fill
+ *   in the form, sharper ones if the screen can show the difference and the device has the memory.
  *
  * Maps (public/space/v2/, made by tools/make-space-assets.py, which names their sources): the Earth by day, its night
  * lights and clouds, the Milky Way and the real stars in front of it, and, only for a night sky, the Moon.
@@ -25,12 +25,13 @@
 import { COPY, DETAIL, FRAGMENT, PUFFS, PUFF_ROOM, SKY_VERTEX, STARS, VERTEX } from './space-shader';
 import { createAtmosphere } from './atmosphere';
 import { beat, clockChip, middle, pace } from './pace';
+import { programs } from './programs';
 import { airOf, type Air, type Sky } from './sky';
 import { add, cross, dot, norm, scale, smooth, type V3 } from './vec';
 import type { LifeFrame, SkyLife } from './sky-life';
 
 type V4 = [number, number, number, number];
-type Keys = Array<[t: number, value: number]>;
+export type Keys = Array<[t: number, value: number]>;
 
 const DEG = Math.PI / 180;
 const ASSETS = '/space/v2/';
@@ -38,10 +39,10 @@ const ASSETS = '/space/v2/';
 const F = 1 / Math.tan(11 * DEG);
 const MAX_DPR = 2;
 const MAX_PIXELS = 3840 * 2160;
-/** The Earth keeps turning, west to east, even while nobody scrolls: degrees per second (a turn in 4 minutes).
- *  On the way down it turns back, so that the camera always comes down over the same sea. */
+/** Seen from space the Earth keeps turning, west to east: degrees per second (a turn in 4 minutes). The way up always
+ *  starts over the same sea. */
 const SPIN_RATE = 1.5;
-const spinShare = (t: number) => 1 - smooth(0.3, 0.6, t);
+const spinShare = (t: number) => 1 - smooth(0.47, 0.66, t);
 /** How fast the low clouds drift in a 4 m/s breeze, in Earth radii per second (they also slowly change shape). */
 const WIND: [number, number] = [0.8e-5, 0.3e-5];
 /** Height of the low clouds' undersides, in Earth radii: about 2.5 km. */
@@ -55,52 +56,52 @@ const PUFF_PIXELS = { mouse: 2_400_000, touch: 900_000 }, PUFF_TIME = { mouse: 0
  *  frame of the screen for the sea, the glass and what flies past. */
 const FAST = 5, SLOW = 12;
 
-// ---------- the story, as keyframes over the scroll (0 = top, 1 = end of the last chapter) ----------
-// Camera height above the ground, as log10 of Earth radii: from space, down through the clouds
-// (about 2.5 km up) to the shore, about 16 m up.
+// ---------- the way, as keyframes: 1 = the shore, looking up into the sky; 0.47 = in space, the whole Earth in view ----------
+// (0.25, still further out, is only there for the bend of the curves)
+// Camera height above the ground, as log10 of Earth radii: about 16 m up at the shore, then up through the clouds
+// (about 2.5 km up) into space.
 // x: Earth's centre across the screen, as a share of half the screen width; top: the highest point
-// of the Earth (the horizon, once close), as a share of half the screen height. At the end the
-// horizon is below the bottom of the screen: the camera looks up into the night sky.
+// of the Earth (the horizon, once close), as a share of half the screen height. At the shore the
+// horizon is below the bottom of the screen: the camera looks up into the sky.
 // One set for wide screens and one for tall ones, blended in between.
 const WIDE = {
-  x: [[0, 0.3], [0.25, 0.36], [0.47, 0.2], [0.62, 0.04], [0.74, 0], [1, 0]] as Keys,
-  top: [[0, -0.15], [0.25, 0.08], [0.47, 0.35], [0.62, 0.12], [0.74, -0.2], [0.84, -0.35], [0.92, -0.7], [1, -1.15]] as Keys,
-  height: [[0, 0.373], [0.25, 0.653], [0.47, 0.204], [0.62, -1.1], [0.74, -2.52], [0.84, -3.15], [0.92, -3.7], [1, -5.6]] as Keys,
+  x: [[0.25, 0.36], [0.47, 0.2], [0.62, 0.04], [0.74, 0], [1, 0]] as Keys,
+  top: [[0.25, 0.08], [0.47, 0.35], [0.62, 0.12], [0.74, -0.2], [0.84, -0.35], [0.92, -0.7], [1, -1.15]] as Keys,
+  height: [[0.25, 0.653], [0.47, 0.204], [0.62, -1.1], [0.74, -2.52], [0.84, -3.15], [0.92, -3.7], [1, -5.6]] as Keys,
 };
 const TALL = {
-  x: [[0, 0.06], [0.25, 0.06], [0.47, 0], [1, 0]] as Keys,
-  top: [[0, -0.185], [0.25, 0.02], [0.47, 0.15], [0.62, 0.05], [0.74, -0.25], [0.84, -0.4], [0.92, -0.7], [1, -1.1]] as Keys,
-  height: [[0, 0.41], [0.25, 0.618], [0.47, 0.25], [0.62, -1.1], [0.74, -2.52], [0.84, -3.15], [0.92, -3.7], [1, -5.6]] as Keys,
+  x: [[0.25, 0.06], [0.47, 0], [1, 0]] as Keys,
+  top: [[0.25, 0.02], [0.47, 0.15], [0.62, 0.05], [0.74, -0.25], [0.84, -0.4], [0.92, -0.7], [1, -1.1]] as Keys,
+  height: [[0.25, 0.618], [0.47, 0.25], [0.62, -1.1], [0.74, -2.52], [0.84, -3.15], [0.92, -3.7], [1, -5.6]] as Keys,
 };
-// The point under the camera moves from the African night to the Ionian Sea, between Italy and Greece.
-const LON: Keys = [[0, 28], [0.25, 34], [0.47, 40], [0.62, 23.5], [0.74, 18.6]];
-const LAT: Keys = [[0, -14], [0.25, -2], [0.47, 13], [0.62, 25.5], [0.74, 34.8]];
+/** As far up as the camera goes. */
+export const SPACE = 0.47;
+// The point under the camera moves from the Ionian Sea, between Italy and Greece, to Africa and Arabia.
+const LON: Keys = [[0.25, 34], [0.47, 40], [0.62, 23.5], [0.74, 18.6]];
+const LAT: Keys = [[0.25, -2], [0.47, 13], [0.62, 25.5], [0.74, 34.8]];
 /** The clouds of the map, turned this far (a share of a full turn), so that the storms of the Atlantic lie over Europe. */
 const CLOUDS_FROM = -0.213;
 const ROLL: Keys = [[0, -8], [0.74, -18]];
-// The Sun: first just behind the edge of the Earth (sunrise), measured in Earth's apparent radius,
-// then swinging round to light the face of the Earth, measured in degrees from straight behind it.
-// It ends ahead and to the left, out of the picture, as high as the Sun is where the visitor is now:
-// the two tracks end 38° above the horizon (day) and 48° below it (night, setting during the dive),
-// and any other height is a blend of them (see sunBlend).
-const SUN_EDGE: Keys = [[0, 0.996], [0.1, 1.1], [0.23, 2.2]];
-const SUN_ANGLE_DAY: Keys = [[0.21, 20], [0.34, 62], [0.45, 100], [0.6, 118], [0.74, 128]];
-const SUN_ANGLE_NIGHT: Keys = [[0.21, 20], [0.34, 62], [0.45, 100], [0.58, 112], [0.7, 88], [0.8, 58], [0.9, 42]];
-const SUN_AROUND: Keys = [[0, 0], [0.15, -10], [0.3, -70], [0.45, -90], [0.74, -60]];
+// The Sun, in degrees from straight behind the Earth. At the shore it is ahead and to the left, out of the picture, as
+// high as the Sun is where the visitor is now: the two tracks end 38° above the horizon (day) and 48° below it (night,
+// rising on the way up), and any other height is a blend of them (see sunBlend). In space it lights the Earth from the left.
+const SUN_ANGLE_DAY: Keys = [[0.34, 62], [0.45, 100], [0.6, 118], [0.74, 128]];
+const SUN_ANGLE_NIGHT: Keys = [[0.34, 62], [0.45, 100], [0.58, 112], [0.7, 88], [0.8, 58], [0.9, 42]];
+const SUN_AROUND: Keys = [[0.3, -70], [0.45, -90], [0.74, -60]];
 /** Share of the night track that ends with the Sun this many degrees above the horizon. */
 const sunBlend = (height: number) => (38 - Math.min(60, Math.max(-48, height))) / 86;
-/** What can be seen of the picture at the end of the page (scripts/landing.ts), as shares of its height from its top:
+/** What can be seen of the sky from the page at rest (scripts/place.ts), as shares of the picture's height from its top:
  *  the sky, from and to; and the Moon: its middle (across, as a share of the width) and its radius. The Moon is
  *  placed for the picture (bigger than the real one, always up at night); its shape is the real phase of the day. */
-export interface End { from: number; to: number; moon: { x: number; y: number; r: number } }
-const END: End = { from: 0.2, to: 0.6, moon: { x: 0.78, y: 0.4, r: 0.045 } };
-/** How bright the picture is made, over the scroll; and, down in the air, by the Sun's height in degrees: like the eye, the
+export interface View { from: number; to: number; moon: { x: number; y: number; r: number } }
+const VIEW: View = { from: 0.05, to: 0.5, moon: { x: 0.78, y: 0.2, r: 0.045 } };
+/** How bright the picture is made, along the way; and, down in the air, by the Sun's height in degrees: like the eye, the
  *  picture gets used to the dusk, though not all the way. */
-const EXPOSURE: Keys = [[0, 26], [0.12, 20], [0.3, 8], [0.45, 7], [0.62, 6], [0.72, 6.5], [0.86, 8.5], [1, 8.5]];
+const EXPOSURE: Keys = [[0.3, 8], [0.45, 7], [0.62, 6], [0.72, 6.5], [0.86, 8.5], [1, 8.5]];
 const DUSK: Keys = [[-18, 900], [-12, 900], [-8, 380], [-5, 66], [-2, 14], [0, 6], [4, 2.7], [10, 1.7], [20, 1.25], [35, 1]];
 
 /** Smooth curve through keyframes (Hermite, with Catmull-Rom tangents; flat at both ends). */
-function track(keys: Keys, t: number): number {
+export function track(keys: Keys, t: number): number {
   if (t <= keys[0][0]) return keys[0][1];
   const n = keys.length - 1;
   if (t >= keys[n][0]) return keys[n][1];
@@ -160,12 +161,13 @@ function moonOf(m: Sky['moon'] = { angle: 180, lit: 1, lat: 51.5 }): { lit: numb
   return { lit: m.lit, turn: [Math.cos(turn), Math.sin(turn), Math.sin(e), -Math.cos(e)] };
 }
 
-/** Everything the shader needs for scroll position t on a screen of aspect ratio w/h. */
-function frameAt(t: number, aspect: number, spin = 0, night = 0, last = END): Frame {
+/** Everything the shader needs for the camera at t along the way, its nose up by `pitch` (a share of half the screen
+ *  height), on a screen of aspect ratio w/h. */
+function frameAt(t: number, pitch: number, aspect: number, spin = 0, night = 0, rest = VIEW): Frame {
   const halfW = Math.max(aspect, 1), halfH = Math.max(1 / aspect, 1);
   const wide = smooth(0.8, 1.25, aspect);
   const mix = (a: Keys, b: Keys) => track(b, t) + (track(a, t) - track(b, t)) * wide;
-  const x = mix(WIDE.x, TALL.x) * halfW, top = mix(WIDE.top, TALL.top) * halfH;
+  const x = mix(WIDE.x, TALL.x) * halfW, top = (mix(WIDE.top, TALL.top) - pitch) * halfH;
   const height = 10 ** mix(WIDE.height, TALL.height);
 
   // Earth's centre lies its apparent radius below the line of sight to its top (the horizon)
@@ -177,9 +179,7 @@ function frameAt(t: number, aspect: number, spin = 0, night = 0, last = END): Fr
   const earthRot = facing(up, track(LON, t) - spin * spinShare(t), track(LAT, t), track(ROLL, t));
 
   // the Sun, around the line from the camera through the Earth's centre
-  const edge = track(SUN_EDGE, Math.min(t, 0.23)) * alpha;
-  const angle = track(SUN_ANGLE_DAY, t) + (track(SUN_ANGLE_NIGHT, t) - track(SUN_ANGLE_DAY, t)) * night;
-  const phi = edge + (angle * DEG - edge) * smooth(0.21, 0.34, t);
+  const phi = (track(SUN_ANGLE_DAY, t) + (track(SUN_ANGLE_NIGHT, t) - track(SUN_ANGLE_DAY, t)) * night) * DEG;
   const rightT = norm(cross(dirC, [0, 1, 0]));
   const upT = cross(rightT, dirC);
   const beta = track(SUN_AROUND, t) * DEG;
@@ -191,10 +191,10 @@ function frameAt(t: number, aspect: number, spin = 0, night = 0, last = END): Fr
   const sunVis = smooth(alpha * 1.004 - R_SUN, alpha * 1.004 + R_SUN, phi);
   const sunUp = Math.min(1, Math.max(-1, dot(sun, up))), sunHeight = Math.asin(sunUp) / DEG;
 
-  // the Moon stands still in the sky: it comes down into the picture as the camera tilts up; the stars do the same
-  const end = (k: Keys) => k[k.length - 1][1], topAtEnd = (end(TALL.top) + (end(WIDE.top) - end(TALL.top)) * wide) * halfH;
-  const moonAt: V3 = [(2 * last.moon.x - 1) * halfW, (1 - 2 * last.moon.y) * halfH + top - topAtEnd, 2 * last.moon.r * halfH];
-  const tilt = Math.min(0.25, Math.atan(top / F) - Math.atan(topAtEnd / F)) * smooth(0.5, 0.74, t);
+  // the Moon stands still in the sky: it moves in the picture as the camera tilts; the stars do the same
+  const end = (k: Keys) => k[k.length - 1][1], topAtRest = (end(TALL.top) + (end(WIDE.top) - end(TALL.top)) * wide) * halfH;
+  const moonAt: V3 = [(2 * rest.moon.x - 1) * halfW, (1 - 2 * rest.moon.y) * halfH + top - topAtRest, 2 * rest.moon.r * halfH];
+  const tilt = Math.min(0.25, Math.atan(top / F) - Math.atan(topAtRest / F)) * smooth(0.5, 0.74, t);
 
   const deep = 1 - smooth(0.002, 0.02, height);
   return {
@@ -216,9 +216,9 @@ function newMeteor(): Meteor {
 }
 
 /** The streak on screen now: its head, the end of its tail, and its brightness. */
-function meteorAt(m: Meteor, aspect: number, end: End): { line: V4; glow: number } {
+function meteorAt(m: Meteor, aspect: number, rest: View): { line: V4; glow: number } {
   const halfW = Math.max(aspect, 1), halfH = Math.max(1 / aspect, 1), t = m.age / m.lasts;
-  const long = Math.hypot(1, m.down), x0 = (2 * m.x - 1) * halfW, y0 = (1 - 2 * (end.from + (end.to - end.from) * m.y)) * halfH;
+  const long = Math.hypot(1, m.down), x0 = (2 * m.x - 1) * halfW, y0 = (1 - 2 * (rest.from + (rest.to - rest.from) * m.y)) * halfH;
   const at = (s: number): [number, number] => [x0 + (m.to * m.run * s) / long, y0 - (m.down * m.run * s) / long];
   return { line: [...at(t), ...at(Math.max(0, t - 0.42))] as V4, glow: smooth(0, 0.12, t) * (1 - smooth(0.6, 1, t)) };
 }
@@ -249,39 +249,40 @@ function starCells(list: Uint8Array): Uint8Array {
 }
 
 export interface SpaceOptions {
-  /** Called once, when the first frame is on the canvas. */
-  onReady?: () => void;
-  /** Load the sharpest maps the device can hold, whatever the screen (used to make the still images). */
-  best?: boolean;
-  /** The sky at the end of the dive (default: day, a few clouds). */
-  sky?: Sky;
-  /** see setEnd */
-  end?: End;
-  /** see setView */
-  view?: { top: number; bottom: number };
+  sky: Sky;
+  view: View;
+  /** one picture instead of a moving sky (reduced motion): it has no way up either */
+  still?: boolean;
+  /** leave the maps of the Earth where they are (Data Saver): then it has no way up */
+  light?: boolean;
 }
 
 export interface SpaceScene {
-  /** Scroll position through the story, 0..1. The picture eases towards it. */
-  setProgress(t: number, immediate?: boolean): void;
+  /** Whether the Earth is there, so that the camera can climb. */
+  canClimb(): boolean;
+  /** Puts the camera at t along the way (1 the shore … SPACE), its nose up by `pitch` (a share of half the screen height). */
+  climb(t: number, pitch: number): void;
   setVisible(visible: boolean): void;
-  /** What can be seen of the picture at the end of the page, and where the Moon stands in it. */
-  setEnd(end: End): void;
-  /** Which part of the picture's height can be seen now, above the search box (shares, from its top): planes and birds keep to it. */
-  setView(top: number, bottom: number): void;
-  /** The Sun's height, the Moon and the weather at the end of the dive; changes over a couple of seconds. */
+  /** What can be seen of the sky from the page at rest, and where the Moon stands in it. */
+  setView(view: View): void;
+  /** Which part of the picture's height is free for planes and birds (shares, from its top). */
+  setRoom(top: number, bottom: number): void;
+  /** Whether the sea covers what lies below the view, so that nothing need be drawn there. */
+  setCovered(covered: boolean): void;
+  /** The Sun's height, the Moon and the weather; changes over a couple of seconds. */
   setSky(sky: Sky): void;
-  /** Resolves when the sharpest maps chosen for this screen are in use. */
-  sharp: Promise<void>;
+  /** Sharper maps of the Earth, if this screen can show them. */
+  sharpen(): void;
 }
 
-export function createSpaceScene(canvas: HTMLCanvasElement, opts: SpaceOptions = {}): SpaceScene | null {
-  const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance', preserveDrawingBuffer: !!opts.best });
+/** The scene, once its first picture is on the canvas; null where that is not possible. */
+export async function createSpaceScene(canvas: HTMLCanvasElement, opts: SpaceOptions): Promise<SpaceScene | null> {
+  const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance' });
   if (!gl) return null;
-  const progs = programs(gl);
+  const progs = programs(gl, 'space scene');
   const prog = progs.add(SKY_VERTEX, FRAGMENT), puffs = progs.add(VERTEX, PUFFS), copy = progs.add(VERTEX, COPY), detail = progs.add(VERTEX, DETAIL);
   const air3d = createAtmosphere(gl, (fragment) => progs.add(VERTEX, fragment));
-  if (!progs.ready()) return null;
+  if (!(await progs.ready())) return null;
   gl.useProgram(copy);
   gl.uniform1i(gl.getUniformLocation(copy, 'uSky'), 9);
   gl.useProgram(prog);
@@ -381,29 +382,33 @@ export function createSpaceScene(canvas: HTMLCanvasElement, opts: SpaceOptions =
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   };
-  // nothing yet of what can come later: the Milky Way and the Moon
-  for (const unit of [units.milky, units.moon]) {
+  // nothing yet of what comes later
+  gl.uniform2f(U.mapSize, 2048, 1024);
+  for (const unit of Object.values(units)) {
     gl.activeTexture(gl.TEXTURE0 + unit);
     gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
   }
 
   // ---------- drawing ----------
-  let target = 0, shown = 0, visible = true, ready = false, raf = 0, last = 0, lastDraw = 0;
+  let shown = 1, pitch = 0, moved = false, movedAt = -1e9; // where the camera is along the way; whether that is new, and since when
+  let visible = true, ready = false, raf = 0, last = 0, lastDraw = 0;
+  /** by the sea, where the page is at rest */
+  const ashore = () => shown === 1 && pitch === 0;
   let spin = 0;                          // degrees the Earth has turned since the scene started
   let breeze = 0;                        // how far the low clouds have drifted: seconds, times the wind
   let clock = 0;                         // seconds of rain or snow
-  let night = sunBlend(opts.sky?.height ?? 38), nightTarget = night; // 0 the Sun 38° up, 1 deep night
-  let air = airOf(opts.sky?.weather ?? null), airTarget = air;
-  let moon = moonOf(opts.sky?.moon);
+  let night = sunBlend(opts.sky.height), nightTarget = night; // 0 the Sun 38° up, 1 deep night
+  let air = airOf(opts.sky.weather), airTarget = air;
+  let moon = moonOf(opts.sky.moon);
   let meteor: Meteor | null = null, nextMeteor = 3 + 4 * Math.random();
   let flash = 0, nextFlash = 4;          // lightning: brightness now, seconds to the next
-  const spinning = !opts.best;           // the stills show the opening exactly
   let density = 1;                       // pixels drawn per CSS pixel
-  let quality = 1;                       // steps down if frames take too long
-  let most = 1, settling = false, beats = 0; // the quality that was not too much; timing the graphics chip; pictures since the start
+  let quality = 1, restQuality = 0;      // steps down if frames take too long; what it was before the camera moved
+  let most = 1, settling = false, beats = 0, tooSlow = false; // the quality that was not too much; timing the graphics chip; pictures since the start
   const slow: number[] = [], glide: number[] = [], chip: number[] = [];
-  let aspect = 1, end = opts.end ?? END, view = opts.view ?? { top: 0, bottom: 0.5 }, half = 0;
+  let aspect = 1, view = opts.view, room = { top: 0, bottom: 0.5 }, half = 0;
+  let covered = false;                   // the sea lies over what is below the view
   let life: SkyLife | null = null;       // airliners and birds, once loaded
   let kept = { w: 0, h: 0, fbo: null as WebGLFramebuffer | null, tex: null as WebGLTexture | null, full: false }; // the sky without them
   let smoothLife = true, late = 0;       // off if the device cannot draw them more often than the sky; how many flights that happened in
@@ -432,6 +437,8 @@ export function createSpaceScene(canvas: HTMLCanvasElement, opts: SpaceOptions =
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     p.w = w; p.h = h;
   };
+  /** The share of the picture's height, from its foot, that the sea covers: never drawn. */
+  const hidden = () => (covered && ashore() ? Math.max(0, 1 - view.to) : 0);
   /** Rows of a picture of the clouds, as they are when the wind has carried them to `p.wind`. */
   const drawPuffs = (p: Puffs, fr: Frame, from = 0, rows = p.h) => {
     const high = fr.height / CLOUD_ALT;
@@ -461,7 +468,7 @@ export function createSpaceScene(canvas: HTMLCanvasElement, opts: SpaceOptions =
     p.cover = 0.45 + (air.clouds - 0.45) * (1 - smooth(1.5, 6, fr.height / CLOUD_ALT)); // the visitor's weather, close by
   };
   /**
-   * The clouds close by. On the way down they change with every frame and are drawn small. While the camera rests, only
+   * The clouds close by. On the way up they change with every frame and are drawn small. While the camera rests, only
    * the wind moves them: sharp pictures of them are drawn a strip at a time, always the same small share of the work, and
    * turn into one another while the picture (space-shader.ts) lets them drift.
    */
@@ -469,26 +476,34 @@ export function createSpaceScene(canvas: HTMLCanvasElement, opts: SpaceOptions =
     const amount = 1 - smooth(PUFFS_FROM * 0.65, PUFFS_FROM, fr.height);
     gl.uniform1f(U.puffAmount, amount);
     if (!amount) return;
-    const now = performance.now(), dt = Math.min(0.1, Math.max(0, now - puffTime) / 1000), rest = shown === target && spinning;
+    const now = performance.now(), dt = Math.min(0.1, Math.max(0, now - puffTime) / 1000), first = puffStale && opts.still;
     puffTime = now;
-    if (!rest || puffStale) {
-      const p = spinning ? quick : fine[0];
+    // (rows of it that nobody sees, less some for the wind)
+    const out = hidden(), from = out > 0.1 ? 0.5 + (out - 0.5) / Number(PUFF_ROOM) - 0.04 : 0;
+    if (!ashore() || puffStale) {
+      const p = first ? fine[0] : quick;
       // (among the clouds, where they take the most work and are blurred by being close, smaller still)
       const high = fr.height / CLOUD_ALT, among = smooth(0.5, 0.9, high) * (1 - smooth(1.8, 5, high));
-      fitPuffs(p, (spinning ? QUICK_PIXELS[pointer] * (1 - 0.55 * among) : PUFF_PIXELS[pointer]) * quality);
+      fitPuffs(p, (first ? PUFF_PIXELS[pointer] : QUICK_PIXELS[pointer] * (1 - 0.55 * among)) * quality);
       setPuffs(p, fr, breeze);
       drawPuffs(p, fr);
-      puffsA = puffsB = p; puffFade = 1; coming = null; puffStale = false;
-    } else {
+      coming = null;
+      // as the camera leaves, the sharp ones turn into these within a moment
+      if (!ashore() && ready) {
+        if (puffsB !== p) { if (puffFade > 0.5) puffsA = puffsB; puffsB = p; puffFade = 0; }
+        puffFade = Math.min(1, puffFade + dt / 0.35);
+      } else { puffsA = puffsB = p; puffFade = 1; }
+      puffStale = !ashore();
+    } else if (!opts.still) {
       if (!coming) {
         coming = fine.find((p) => p !== puffsA && p !== puffsB)!;
-        fitPuffs(coming, PUFF_PIXELS[pointer] * quality);
+        fitPuffs(coming, (PUFF_PIXELS[pointer] * quality) / (1 - from));
         setPuffs(coming, fr, breeze + 2 * PUFF_TIME[pointer] * air.wind); // for the moment it will be seen
-        puffRow = 0;
+        puffRow = Math.floor(coming.h * from);
       }
       const share = dt / PUFF_TIME[pointer];
       if (puffRow < coming.h) {
-        const rows = Math.min(coming.h - puffRow, Math.ceil(coming.h * share));
+        const rows = Math.min(coming.h - puffRow, Math.ceil(coming.h * (1 - from) * share));
         if (rows > 0) drawPuffs(coming, fr, puffRow, rows);
         puffRow += rows;
       }
@@ -506,8 +521,8 @@ export function createSpaceScene(canvas: HTMLCanvasElement, opts: SpaceOptions =
   const moonDirection = (fr: Frame): V3 => norm([fr.moonAt[0] / F, fr.moonAt[1] / F, -1]);
   /** What the planes and birds need to know about the picture they fly through. */
   const lifeFrame = (): LifeFrame => {
-    const fr = frameAt(1, aspect, 0, night, end);
-    return { w: canvas.width, h: canvas.height, f: F, up: fr.up, sun: fr.sun, moon: moonDirection(fr), moonLit: moon.lit, night, air, view, dot: density, amount: smooth(0.9, 0.97, shown), hold: shown < 1 || shown !== target };
+    const fr = frameAt(1, 0, aspect, 0, night, view);
+    return { w: canvas.width, h: canvas.height, f: F, up: fr.up, sun: fr.sun, moon: moonDirection(fr), moonLit: moon.lit, night, air, view: room, dot: density, amount: smooth(0.98, 1, shown) * (1 - smooth(0, 0.2, pitch)), hold: !ashore() };
   };
   /** A texture as big as the canvas for the sky by itself (and, as its opacity, how much cloud there is). */
   const keepSky = (w: number, h: number) => {
@@ -536,15 +551,15 @@ export function createSpaceScene(canvas: HTMLCanvasElement, opts: SpaceOptions =
    *  every frame of the screen takes the same time and what flies moves evenly. The sky itself moves too slowly to tell. */
   const draw = (half = -1) => {
     const w = canvas.width, h = canvas.height;
-    const fr = frameAt(shown, aspect, spin, night, end);
+    const fr = frameAt(shown, pitch, aspect, spin, night, view), foot = Math.floor(h * hidden());
     air3d.update(fr.height, fr.sunUp, fr.gain);
     gl.useProgram(prog);
     clouds(fr);
-    const flying = pace.flying = !!life?.flying && shown > 0.9;
+    const flying = pace.flying = !!life?.flying && shown > 0.98;
     if (flying) { keepSky(w, h); gl.bindFramebuffer(gl.FRAMEBUFFER, kept.fbo); }
     gl.viewport(0, 0, w, h);
-    const part = flying && kept.full && half >= 0;
-    if (part) { gl.enable(gl.SCISSOR_TEST); gl.scissor(0, half ? h >> 1 : 0, w, half ? h - (h >> 1) : h >> 1); }
+    const part = flying && kept.full && half >= 0, mid = (foot + h) >> 1;
+    if (part || foot) { gl.enable(gl.SCISSOR_TEST); gl.scissor(0, part && half ? mid : foot, w, part ? (half ? h - mid : mid - foot) : h - foot); }
     gl.uniform2f(U.res, w, h);
     gl.uniform1f(U.halfMin, Math.min(w, h) / 2);
     gl.uniform3fv(U.up, fr.up);
@@ -572,25 +587,26 @@ export function createSpaceScene(canvas: HTMLCanvasElement, opts: SpaceOptions =
     gl.uniform1f(U.slant, 0.05 * air.wind);
     gl.uniform4f(U.moon, fr.moonAt[0], fr.moonAt[1], fr.moonAt[2], moon.lit);
     gl.uniform4fv(U.moonTurn, moon.turn);
-    const m = meteor && meteorAt(meteor, aspect, end);
+    const m = meteor && meteorAt(meteor, aspect, view);
     gl.uniform1f(U.meteorGlow, m ? m.glow * low * smooth(0.6, 0.95, night) : 0);
     if (m) gl.uniform4fv(U.meteor, m.line);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    if (part) gl.disable(gl.SCISSOR_TEST);
+    gl.disable(gl.SCISSOR_TEST);
     kept.full = flying;
     if (flying) showLife();
   };
 
-  /** Once the camera has arrived and nothing flies: as sharp as the graphics chip can draw with time to spare. */
+  /** While the camera rests and nothing flies: as sharp as the graphics chip can draw with time to spare. */
   const settle = () => {
-    if (shown !== 1 || pace.flying || settling) return;
+    if (!ashore() || pace.flying || settling) return;
     settling = true;
     clockChip(gl, (ms) => {
       settling = false;
-      if (shown !== 1 || pace.flying) { chip.length = 0; return; }
+      if (!ashore() || pace.flying) { chip.length = 0; return; }
       if (chip.push(ms) < 9) return;
       const m = middle(chip);
       chip.length = 0;
+      tooSlow = m > 60 && quality <= 0.5;
       if (m > SLOW && quality > 0.5) { most = quality * 0.95; quality *= 0.8; }
       else if (m < FAST && quality < 1 && Math.min(1, quality * 1.2) <= most) quality = Math.min(1, quality * 1.2);
       else return;
@@ -602,8 +618,19 @@ export function createSpaceScene(canvas: HTMLCanvasElement, opts: SpaceOptions =
     raf = 0;
     if (!ready || !visible) return;
     const dt = last ? Math.min(0.1, (now - last) / 1000) : 1 / 60;
-    const moving = shown !== target;
-    // watch how long frames take while scrolling; draw fewer pixels if the device falls behind
+    const moving = moved;
+    moved = false;
+    if (moving) movedAt = now;
+    // on the way every frame of the screen is a new picture, so each has fewer pixels; once the camera rests it is sharp again
+    const way = now - movedAt < 250;
+    if (way !== restQuality > 0) {
+      if (way) { restQuality = quality; quality = Math.max(0.5, quality * 0.75); } else { quality = restQuality; restQuality = 0; }
+      slow.length = chip.length = 0;
+      puffStale = true;
+      if (ashore()) spin = 0;
+      size();
+    }
+    // watch how long frames take on the way; draw even fewer pixels if the device falls behind
     if (last && moving) {
       slow.push(now - last);
       if (slow.length >= 12) {
@@ -612,20 +639,19 @@ export function createSpaceScene(canvas: HTMLCanvasElement, opts: SpaceOptions =
       }
     }
     last = now;
-    const rate = spinning ? SPIN_RATE * spinShare(shown) : 0;
+    const rate = SPIN_RATE * spinShare(shown);
     spin += rate * dt;
-    if (spin > 180 && spinShare(shown) === 1) spin -= 360; // so that it never has far to turn back
-    // the spin stops as the camera comes down; from then on the low clouds drift instead
-    const drift = spinning ? smooth(0.55, 0.65, shown) : 0;
+    // down here the low clouds drift, up there the Earth turns
+    const drift = smooth(0.55, 0.65, shown);
     breeze += drift * dt * air.wind;
     clock += drift * dt;
     // lightning: one soft flash every 7 to 16 seconds, fading out (never a rapid flicker)
     flash *= Math.exp(-dt / 0.3);
     if (air.storm > 0.5 && shown > 0.86 && (nextFlash -= dt) <= 0) { flash = 0.6 + 0.4 * Math.random(); nextFlash = 7 + 9 * Math.random(); }
-    // shooting stars: one every 5 to 14 seconds, in the night sky at the end of the dive (not while something flies past)
+    // shooting stars: one every 5 to 14 seconds, in the visitor's night sky (not while something flies past)
     if (meteor && !HOLD_METEOR && (meteor.age += dt) > meteor.lasts) meteor = null;
     if (!meteor && !life?.flying && shown > 0.9 && night > 0.8 && air.clouds < 0.85 && (HOLD_METEOR || (nextMeteor -= dt) <= 0)) { meteor = newMeteor(); nextMeteor = 5 + 9 * Math.random(); }
-    if (life && shown > 0.9 && spinning) life.step(dt, lifeFrame());
+    if (life && shown > 0.9) life.step(dt, lifeFrame());
     // while something flies past, watch that the device keeps up (after a hiccup, the next flight gets another chance)
     if (!smoothLife && late < 3 && !life?.flying) smoothLife = true;
     const flying = !moving && !!life?.flying && shown > 0.9, gliding = smoothLife && flying && life!.fast;
@@ -643,30 +669,25 @@ export function createSpaceScene(canvas: HTMLCanvasElement, opts: SpaceOptions =
       air = gap < 0.004 ? airTarget : next;
     }
     if (night !== nightTarget) { const gap = nightTarget - night; night = Math.abs(gap) < 0.002 ? nightTarget : night + gap * (1 - Math.exp(-dt / 0.8)); }
-    if (moving) {
-      const gap = target - shown;
-      shown = Math.abs(gap) < 1e-4 ? target : shown + gap * (1 - Math.exp(-dt / 0.12));
-    }
     // only the slow spin or the clouds move: about 30 frames a second is plenty
-    const struck = beat(now), busy = moving || fading || !!meteor;
+    const struck = beat(now), busy = moving || fading || !!meteor || puffStale;
     // while something flies past: half of the sky at a time (whole only as lightning strikes, which would show the seam),
     // on every frame of the screen if it is close by and the device keeps up
     if (!busy && flying && kept.full) {
       if (struck || (gliding && now - lastDraw >= 12)) { draw(flash < 0.01 ? (half ^= 1) : -1); lastDraw = now; }
     } else if (busy || (idling && struck)) { draw(); lastDraw = now; if (!busy && ++beats % 7 === 0) settle(); }
-    if (idling || fading || shown !== target) raf = requestAnimationFrame(tick);
-    else last = 0;
+    raf = requestAnimationFrame(tick);
   };
-  const kick = () => { if (!raf && ready && visible) raf = requestAnimationFrame(tick); };
+  const kick = () => { if (!raf && ready && visible && !opts.still) raf = requestAnimationFrame(tick); };
+  const redraw = () => { if (ready && visible) draw(); };
 
-  new ResizeObserver(() => { size(); if (ready) draw(); }).observe(canvas);
+  new ResizeObserver(() => { size(); redraw(); }).observe(canvas);
   size();
 
   // ---------- loading ----------
   /** The sharpest map worth loading: about one map pixel per screen pixel where the Earth is largest. */
   const wanted = (name: keyof typeof SIZES): number => {
     const sizes = SIZES[name].filter((k) => k * 1024 <= maxTex);
-    if (opts.best) return sizes[sizes.length - 1];
     const conn = (navigator as Navigator & { connection?: { effectiveType?: string } }).connection;
     if (conn?.effectiveType && /(^|-)2g|3g/.test(conn.effectiveType)) return sizes[0];
     const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 4;
@@ -681,62 +702,74 @@ export function createSpaceScene(canvas: HTMLCanvasElement, opts: SpaceOptions =
     return pick;
   };
 
-  const idle = (fn: () => void) => ('requestIdleCallback' in window ? requestIdleCallback(fn, { timeout: 2000 }) : setTimeout(fn, 100));
-  const first = ['day', 'night', 'clouds'] as const;
-  /** The Moon's map is only loaded for a night sky. */
-  let moonMap: Promise<void> | null = null;
-  const loadMoon = () => (moonMap ??= fetchMap('moon', 0).then((img) => { upload('moon', img, 1); if (ready && visible) draw(); }, () => { moonMap = null; }));
-  const sharp = (async () => {
-    // (the stars and the Milky Way are welcome, but nothing waits for them if they fail)
-    const sky = Promise.all([get('stars.bin').then((r) => r.arrayBuffer()), fetchMap('milky', 0)]).catch(() => null);
-    const base = await Promise.all(first.map((n) => fetchMap(n, opts.best ? wanted(n) : SIZES[n][0])));
-    prepare();
-    base.forEach((img, i) => upload(first[i], img, opts.best ? wanted(first[i]) : SIZES[first[i]][0]));
-    const behind = await sky;
-    putStars(new Uint8Array(behind ? behind[0] : new ArrayBuffer(0)));
-    if (behind) upload('milky', behind[1], 1);
-    if (nightTarget > 0.5) { const m = loadMoon(); if (opts.best) await m; }
-    ready = true;
-    shown = target;
-    draw();
-    opts.onReady?.();
-    kick(); // start the spin
-    // then the sharper maps, one at a time, swapped in while the browser is idle
-    for (const n of first) {
-      const k = wanted(n);
-      if ((loaded[n] ?? 0) >= k) continue;
-      try {
-        const img = await fetchMap(n, k);
-        await new Promise<void>((done) => idle(() => { upload(n, img, k); if (visible) draw(); done(); }));
-      } catch { /* keep the lighter map */ }
+  /** `fn` once the browser has nothing better to do. */
+  const idle = <T>(fn: () => T) => new Promise<T>((done, fail) => {
+    const run = () => { try { done(fn()); } catch (e) { fail(e); } };
+    if ('requestIdleCallback' in window) requestIdleCallback(run, { timeout: 2000 }); else setTimeout(run, 100);
+  });
+  const EARTH = ['clouds', 'day', 'night'] as const;
+  /** The stars and the Milky Way; the Moon's map only for a night sky. */
+  let starsIn: Promise<void> | null = null, moonIn: Promise<void> | null = null;
+  const loadStars = () => (starsIn ??= Promise.all([get('stars.bin').then((r) => r.arrayBuffer()), fetchMap('milky', 0)]).then(([list, milky]) => { putStars(new Uint8Array(list)); upload('milky', milky, 1); redraw(); }, () => { starsIn = null; }));
+  const loadMoon = () => (moonIn ??= fetchMap('moon', 0).then((img) => { upload('moon', img, 1); redraw(); }, () => { moonIn = null; }));
+  const nightSky = () => (nightTarget > 0.4 ? Promise.all([loadStars(), loadMoon()]) : null);
+
+  let climbs = false, sharper: Promise<void> | null = null;
+  /** The maps of the Earth, one at a time and between other work, as sharp as `pick` says. */
+  const loadEarth = async (pick: (n: keyof typeof SIZES) => number) => {
+    const coming = EARTH.filter((n) => (loaded[n] ?? 0) < pick(n)).map((n) => [n, fetchMap(n, pick(n))] as const);
+    for (const [, img] of coming) img.catch(() => { /* reported below */ });
+    for (const [n, img] of coming) {
+      const k = pick(n), map = await img;
+      while (restQuality) await new Promise((r) => { setTimeout(r, 200); }); // never in the middle of a flight, which would stop for it
+      await idle(() => upload(n, map, k));
+    }
+  };
+  let wantSharp = false;
+  const sharpen = () => { wantSharp = true; if (climbs) sharper ??= loadEarth(wanted).catch(() => { sharper = null; /* the lighter maps stay */ }); };
+  const loadRest = async () => {
+    if (opts.still) return;
+    if (!opts.light) {
+      await Promise.all([loadEarth((n) => SIZES[n][0]), loadStars()]);
+      climbs = true;
+      if (wantSharp) sharpen();
     }
     // last of all, what flies in the sky; without it the scene is complete as it is
-    if (spinning) idle(() => {
-      import('./sky-life').then((m) => m.createSkyLife(gl)).then((l) => { life = l; kick(); }, (e) => console.warn('space scene:', e));
-    });
-  })();
-  sharp.catch(() => { /* no maps: the still image stays */ });
+    await idle(() => {});
+    life = await import('./sky-life').then((m) => m.createSkyLife(gl));
+  };
 
-  canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); ready = false; canvas.dispatchEvent(new CustomEvent('space-lost', { bubbles: true })); });
+  prepare();
+  putStars(new Uint8Array(0));
+  await Promise.race([nightSky(), new Promise((r) => { setTimeout(r, nightTarget > 0.4 ? 1500 : 0); })]);
+  if (gl.isContextLost()) return null;
+  ready = true;
+  draw();
+  kick();
+  idle(loadRest).catch((e) => { console.warn('space scene:', e); });
+
+  canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); ready = climbs = false; canvas.dispatchEvent(new CustomEvent('space-lost', { bubbles: true })); });
 
   return {
-    setProgress(t, immediate) {
-      target = Math.min(1, Math.max(0, t));
-      if (immediate || !ready) { shown = target; if (ready) draw(); return; }
+    canClimb: () => climbs && (!tooSlow || /[?&]takeoff=/.test(location.search)),
+    climb(t, up) {
+      if (t === shown && up === pitch) return;
+      shown = Math.min(1, Math.max(SPACE, t)); pitch = up; moved = true;
       kick();
     },
-    setVisible(v) { visible = v; last = 0; if (v) { if (ready) draw(); kick(); } },
-    setView(top, bottom) { view = { top, bottom }; },
-    setEnd(next) { end = next; if (ready && visible) draw(); },
+    setVisible(v) { visible = v; last = 0; if (v) { redraw(); kick(); } },
+    setRoom(top, bottom) { room = { top, bottom }; },
+    setView(next) { view = next; redraw(); },
+    setCovered(c) { if (covered !== c) { covered = c; redraw(); } },
     setSky(s) {
       nightTarget = sunBlend(s.height);
-      if (nightTarget > 0.5 && ready) loadMoon();
+      if (ready) nightSky();
       moon = moonOf(s.moon);
       const a = airOf(s.weather);
       if (JSON.stringify(a) !== JSON.stringify(airTarget)) airTarget = a;
-      kick();
+      if (opts.still) { night = nightTarget; air = airTarget; puffStale = true; redraw(); } else kick();
     },
-    sharp: sharp.then(() => undefined, () => undefined),
+    sharpen,
   };
 }
 
@@ -750,25 +783,4 @@ function grain(): Uint8Array {
     both[(y * 256 + x) * 2 + 1] = one[((y - 239) & 255) * 256 + ((x - 37) & 255)];
   }
   return both;
-}
-
-/** Shader programs, all handed to the browser first and only then asked about, so that it can compile them side by side. */
-function programs(gl: WebGL2RenderingContext) {
-  const all: Array<[WebGLProgram, WebGLShader[]]> = [];
-  return {
-    add(vertex: string, fragment: string): WebGLProgram {
-      const p = gl.createProgram()!;
-      const shaders = ([[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]] as const).map(([type, src]) => { const s = gl.createShader(type)!; gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(p, s); return s; });
-      gl.linkProgram(p);
-      all.push([p, shaders]);
-      return p;
-    },
-    ready(): boolean {
-      return all.every(([p, shaders]) => {
-        if (gl.getProgramParameter(p, gl.LINK_STATUS)) return true;
-        console.warn('space scene:', gl.getProgramInfoLog(p), ...shaders.map((s) => gl.getShaderInfoLog(s)));
-        return false;
-      });
-    },
-  };
 }

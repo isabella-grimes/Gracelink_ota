@@ -348,6 +348,8 @@ export interface SharedSearch {
   done: boolean;
   /** a visitor has asked for its results */
   seen: boolean;
+  /** two pages share it, so it stays for a moment after it has finished */
+  kept: boolean;
   /** the next one who asks starts a new search */
   forget(): void;
 }
@@ -355,26 +357,29 @@ export interface SharedSearch {
 /** Not every partner serves every country, so only visitors from the same one share a search. */
 const shareKey = (q: SearchQuery) => `${queryKey(q)}|${q.country ?? ''}`;
 
+/** A search that two pages of a visitor share: the first shows what comes early (the site's take-off), the second gets the rest. */
+export type SearchPart = 'first' | 'rest';
+
 /** The same search, if it is under way, or if it has finished and the visitor who started it has not seen it yet. */
-export function sharedSearch(app: AppContext, q: SearchQuery): SharedSearch | undefined {
+export function sharedSearch(app: AppContext, q: SearchQuery, part?: SearchPart): SharedSearch | undefined {
   const s = app.searches?.get(shareKey(q));
-  return s && !(s.done && s.seen) ? s : undefined;
+  return s && (part === 'rest' || !(s.done && s.seen)) ? s : undefined;
 }
 
 /** Starts a search, or joins the same one that is under way. */
-export function startSearch(app: AppContext, q: SearchQuery, early = true): SharedSearch {
-  const same = sharedSearch(app, q);
+export function startSearch(app: AppContext, q: SearchQuery, early = true, part?: SearchPart): SharedSearch {
+  const same = sharedSearch(app, q, part);
   if (same) return same;
   const key = shareKey(q);
   const s: SharedSearch = {
-    started: Date.now(), listeners: new Set(), done: false, seen: false,
+    started: Date.now(), listeners: new Set(), done: false, seen: false, kept: false,
     result: findOffers(app, q, early ? (r) => { s.last = r; for (const tell of s.listeners) tell(r); } : undefined),
     forget() { if (app.searches?.get(key) === s) app.searches.delete(key); },
   };
   app.searches?.set(key, s);
   s.result.then(() => {
     s.done = true;
-    if (s.seen || !app.searches) return s.forget();
+    if (!app.searches || (s.seen && (!s.kept || app.searches.size > MAX_SHARED))) return s.forget();
     const timer = setTimeout(() => s.forget(), SHARED_MS) as { unref?(): void } | number;
     if (typeof timer === 'object') timer.unref?.(); // must not hold up a server that is being stopped
   }, () => s.forget());
@@ -382,17 +387,19 @@ export function startSearch(app: AppContext, q: SearchQuery, early = true): Shar
 }
 
 /** `onPartial` receives results early, while slower providers are still answering (never after the final result). */
-export async function runSearch(app: AppContext, q: SearchQuery, onPartial?: (r: SearchResponse) => void): Promise<SearchResponse> {
-  const s = startSearch(app, q, !!onPartial);
-  const again = s.seen; // another visitor's search, or this one's page opened twice
+export async function runSearch(app: AppContext, q: SearchQuery, onPartial?: (r: SearchResponse) => void, part?: SearchPart): Promise<SearchResponse> {
+  const s = startSearch(app, q, !!onPartial, part);
+  const again = s.seen && part !== 'rest'; // another visitor's search, or this one's page opened twice
   s.seen = true;
-  if (s.done) s.forget();
+  if (part) s.kept = true;
+  if (s.done && !s.kept) s.forget();
   if (onPartial) {
     if (s.last && !s.done) onPartial(s.last);
     s.listeners.add(onPartial);
   }
   const found = await s.result.finally(() => { if (onPartial) s.listeners.delete(onPartial); });
   const final = again ? { ...found, cached: true } : found;
+  if (part === 'rest') return final; // counted with its first part
   app.defer(app.db.run('INSERT INTO searches(id,category,route,depart_date,params,result_count,providers,duration_ms,cached,currency,locale,country,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
     shortId('q'), q.category, routeOf(q), q.departDate ?? null, queryKey(q), final.offers.length, JSON.stringify(final.providers), Date.now() - s.started, final.cached ? 1 : 0, q.currency, q.locale, q.country ?? null, now()));
   return final;

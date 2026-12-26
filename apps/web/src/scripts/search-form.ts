@@ -264,6 +264,8 @@ export function initSearchForm() {
     err.hidden = true;
     const cat = catInput.value;
     const out = new URLSearchParams({ category: cat });
+    let places: string[]; // as they are shown
+    const placeIn = (input: HTMLInputElement) => input.value.replace(/\s*\([A-Z]{3}\)\s*$/, '').trim();
     const fail = (m: string) => { err.textContent = m; err.hidden = false; return; };
     if (cat === 'general') return;
     if (cat === 'visa') {
@@ -284,12 +286,15 @@ export function initSearchForm() {
         }));
         if (legs.some((l) => !/^[A-Z]{3}$/.test(l.o) || !/^[A-Z]{3}$/.test(l.d) || !l.dt)) return fail(locale() === 'ar' ? 'يرجى اختيار المطارات والتواريخ لكل رحلة.' : 'Please choose airports and a date for every flight.');
         out.set('legs', legs.map((l) => `${l.o}-${l.d}-${l.dt.replace(/-/g, '')}`).join(','));
+        const names = [...legList.querySelectorAll<HTMLInputElement>('.leg [data-ac-input]')].map(placeIn);
+        places = names.filter((_, i) => !i || i % 2 || legs[i / 2].o !== legs[i / 2 - 1].d); // London → Jeddah → Dubai
       } else {
         const from = $<HTMLInputElement>('input[name="from"]').value, to = $<HTMLInputElement>('input[name="to"]').value;
         if (!/^[A-Z]{3}$/.test(from) || !/^[A-Z]{3}$/.test(to)) return fail(locale() === 'ar' ? 'يرجى اختيار مدينة أو مطار المغادرة والوصول من القائمة.' : 'Please pick your departure and arrival city or airport from the list.');
         if (from === to) return fail(locale() === 'ar' ? 'المغادرة والوصول متطابقان.' : 'Origin and destination are the same.');
         out.set('from', from); out.set('to', to); out.set('depart', depart.value);
         if (trip === 'round') out.set('return', ret.value);
+        places = [placeIn($<HTMLInputElement>('#f-from')), placeIn($<HTMLInputElement>('#f-to'))];
       }
       for (const k of Object.keys(counts)) out.set(k, String(counts[k]));
       const ageError = family.saveFlight(out);
@@ -301,6 +306,7 @@ export function initSearchForm() {
       const name = (loc.dataset.city || loc.value).trim();
       if (name.length < 2) return fail(locale() === 'ar' ? 'يرجى إدخال الوجهة.' : 'Please enter a destination.');
       out.set('location', name);
+      places = [name];
       const dest = $<HTMLInputElement>('input[name="dest"]').value;
       if (dest) out.set('dest', dest);
       out.set('checkin', cin.value); out.set('checkout', cout.value);
@@ -310,7 +316,10 @@ export function initSearchForm() {
       }
       else if (cat === 'tours') out.set('guests', `${$<HTMLSelectElement>('select[name="pax"]').value}:1`);
     }
+    const href = form.getAttribute('action') + '?' + out.toString();
+    // on the home page the camera takes off while all partners are asked, and then the results open (takeoff.ts)
+    if (!form.dispatchEvent(new CustomEvent('gl:search', { cancelable: true, detail: { params: out, href, places } }))) return;
     startSearch(out);
-    location.href = form.getAttribute('action') + '?' + out.toString();
+    location.href = href;
   });
 }

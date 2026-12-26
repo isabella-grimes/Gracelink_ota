@@ -4,7 +4,7 @@ import * as z from 'zod';
 import { CATEGORIES, GlobalVisaRequestSchema, PRIVATE_CONTENT_KEYS, PURPOSE_NAMES, ServiceRequestSchema, countryName, globalVisaMessage, offeredTo, publicGeneralServices, publicGlobalVisa, reportHelpMessage, serviceMessage, type VisaSetup, leadDetails, leadReference, maskIqama, publicTamreerResult, publicVisaInfo, VisaCheckSchema, VisaRequestSchema, VisaSetupSchema, visaMessage, whatsappMessage, whatsappUrl, type SearchQuery } from '@gracelink/core';
 import type { AppContext } from './platform';
 import { buildAdapter, getAllContent, getContent, getConnector, getSettings, listConnectors, loadSecrets, now, postbackConfig } from './repo';
-import { loadOwnBooking, loadStoredOffer, makeContext, MAX_SHARED, rateLimitAllow, routeOf, runSearch, sharedSearch, startSearch, writeProviderLogs } from './search';
+import { loadOwnBooking, loadStoredOffer, makeContext, MAX_SHARED, rateLimitAllow, routeOf, runSearch, sharedSearch, startSearch, writeProviderLogs, type SearchPart } from './search';
 import { encryptSecret, hashIp, shortId, timingSafeEqual, visaTravellersAad } from './security';
 import { hasTamreerCredentials, tamreerCheck, tamreerReady } from './tamreer';
 import { makeReport, openReport } from './visa-report';
@@ -77,6 +77,13 @@ async function limitPublic(app: AppContext, c: any, bucket: string, perMinute: n
   return rateLimitAllow(app, `pub:${bucket}:${await hashIp(ip, app.env.IP_HASH_SALT)}`, perMinute, 60);
 }
 
+/** ?part=first: this page shows the first results, then the results page comes for the rest (?part=rest). When there is no
+ *  search to get the rest of, that is a new search like any other. (Without a memory for searches nobody can tell.) */
+function partOf(app: AppContext, c: Context<HEnv>, q: SearchQuery): SearchPart | undefined {
+  const p = c.req.query('part');
+  return p === 'first' || (p === 'rest' && (!app.searches || sharedSearch(app, q, p))) ? p : undefined;
+}
+
 /** The search in a request, or the answer that says why it is not accepted. */
 async function readSearch(app: AppContext, c: Context<HEnv>): Promise<SearchQuery | Response> {
   const settings = await getSettings(app.db);
@@ -97,7 +104,7 @@ async function readSearch(app: AppContext, c: Context<HEnv>): Promise<SearchQuer
     country: placeOf(app, c).country ?? undefined,
   };
   // joining a search that is already under way asks no partner anything: only new searches count towards the limit
-  if (!sharedSearch(app, q) && !(await limitPublic(app, c, 'search', settings.publicSearchPerMinute))) return tooMany();
+  if (!sharedSearch(app, q, partOf(app, c, q)) && !(await limitPublic(app, c, 'search', settings.publicSearchPerMinute))) return tooMany();
   return q;
 }
 
@@ -118,16 +125,17 @@ publicRoutes.post('/search', async (c) => {
   const app = c.get('app');
   const q = await readSearch(app, c);
   if (q instanceof Response) return q;
-  logVisit(app, c, { kind: 'search', path: '/search/', detail: `${q.category}: ${q.category === 'flights' && q.tripType === 'multi' ? (q.legs ?? []).map((l) => `${l.origin}-${l.destination}`).join(', ') : q.location || routeOf(q)}`, locale: q.locale });
+  const part = partOf(app, c, q);
+  if (part !== 'rest') logVisit(app, c, { kind: 'search', path: '/search/', detail: `${q.category}: ${q.category === 'flights' && q.tripType === 'multi' ? (q.legs ?? []).map((l) => `${l.origin}-${l.destination}`).join(', ') : q.location || routeOf(q)}`, locale: q.locale });
   c.header('cache-control', 'no-store');
-  if (!(c.req.header('accept') || '').includes('text/event-stream')) return c.json(await runSearch(app, q));
+  if (!(c.req.header('accept') || '').includes('text/event-stream')) return c.json(await runSearch(app, q, undefined, part));
   // results as they come in: one "data:" line per update, the last one marked `done`
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
   const out = writable.getWriter(), enc = new TextEncoder();
   // a visitor who left must not stop the search: its results are still cached
   const send = (x: unknown) => { out.write(enc.encode(`data: ${JSON.stringify(x)}\n\n`)).catch(() => {}); };
   app.defer((async () => {
-    try { send({ done: true, result: await runSearch(app, q, (r) => send({ done: false, result: r })) }); }
+    try { send({ done: true, result: await runSearch(app, q, (r) => send({ done: false, result: r }), part) }); }
     catch (e) { console.error('search failed', e); send({ done: true, error: 'Search failed. Please try again.' }); }
     finally { out.close().catch(() => {}); }
   })());

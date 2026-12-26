@@ -30,7 +30,7 @@ const jsonLd = {
       <p class="prose" style="opacity:.85">{description}</p>
     </div>
   </div>
-  <div class="container search-wrap" style="margin-top:-40px">
+  <div class="container search-wrap">
     <SearchForm locale={locale} origin={origin} destination={destination} />
   </div>
   {page?.body?.[locale] && <section class="block container prose"><p>{page.body[locale]}</p></section>}

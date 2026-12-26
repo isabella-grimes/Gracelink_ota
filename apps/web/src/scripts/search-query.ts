@@ -1,4 +1,4 @@
-/** The address of a results page as a search, for the results page itself and for the form that leads to it. */
+/** The address of a results page as a search, for the results page itself and for the pages that lead to it. */
 import { api, getCurrency, locale } from './common';
 
 export function buildQuery(p: URLSearchParams) {
@@ -41,5 +41,25 @@ export function buildQuery(p: URLSearchParams) {
 export function startSearch(p: URLSearchParams) {
   try {
     fetch(api('/search/start'), { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify(buildQuery(p)) }).catch(() => { /* see above */ });
+  } catch { /* see above */ }
+}
+
+/**
+ * What another page has already found (takeoff.ts) goes along to the results page, which then opens with it. `result`
+ * is missing if nothing had come yet, `done` says whether that was all.
+ */
+export interface Found<T> { result?: T; done: boolean }
+const KEY = 'gl-found', FRESH = 120_000; // ms: older ones are not shown, as prices change
+
+export function handOver(query: unknown, result: unknown, done: boolean): void {
+  try { sessionStorage.setItem(KEY, JSON.stringify({ query, at: Date.now(), result, done })); } catch { /* full, or not allowed: the results page asks for everything itself */ }
+}
+
+/** Only for the same search, and only once: a page that is opened again asks again. */
+export function takeOver<T>(query: unknown): Found<T> | undefined {
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(KEY) || 'null') as (Found<T> & { query: unknown; at: number }) | null;
+    sessionStorage.removeItem(KEY);
+    if (kept && JSON.stringify(kept.query) === JSON.stringify(query) && Math.abs(Date.now() - kept.at) < FRESH) return { result: kept.result, done: kept.done && !!kept.result };
   } catch { /* see above */ }
 }

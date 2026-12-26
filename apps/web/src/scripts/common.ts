@@ -80,9 +80,10 @@ export async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
 /**
  * Search whose results come in while partners are still answering: `onUpdate` gets what is there so far, the
  * returned promise the complete result. An error without `status` means that the connection was lost.
+ * `part`: where two pages share one search, the first of them (takeoff.ts) or the one that gets the rest (results.ts).
  */
-export async function searchStream<T>(query: unknown, onUpdate: (r: T) => void, signal?: AbortSignal): Promise<T> {
-  const r = await fetch(api('/search'), { method: 'POST', headers: { 'content-type': 'application/json', accept: 'text/event-stream' }, body: JSON.stringify(query), signal });
+export async function searchStream<T>(query: unknown, onUpdate: (r: T) => void, signal?: AbortSignal, part?: 'first' | 'rest'): Promise<T> {
+  const r = await fetch(api('/search') + (part ? `?part=${part}` : ''), { method: 'POST', headers: { 'content-type': 'application/json', accept: 'text/event-stream' }, body: JSON.stringify(query), signal });
   if (!r.ok || !r.body || !(r.headers.get('content-type') || '').includes('event-stream')) {
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw Object.assign(new Error((j as any).error || `HTTP ${r.status}`), { status: r.status, body: j });

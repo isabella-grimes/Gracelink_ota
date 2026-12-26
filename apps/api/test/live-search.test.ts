@@ -31,7 +31,8 @@ globalThis.fetch = vi.fn(async (input: any, init: any = {}) => {
 }) as typeof fetch;
 
 let cookie = '', csrf = '', ip = 1, namesHeldBack: Promise<void> | undefined;
-const visitor = (n = ++ip) => ({ 'content-type': 'application/json', 'cf-connecting-ip': `198.51.100.${(n % 250) + 1}` });
+// (with a browser's name: the visitor log leaves robots out)
+const visitor = (n = ++ip) => ({ 'content-type': 'application/json', 'cf-connecting-ip': `198.51.100.${(n % 250) + 1}`, 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/143.0 Safari/537.36' });
 async function admin(method: string, path: string, body?: unknown) {
   const res = await app.request(path, { method, headers: { ...visitor(7), cookie, 'x-csrf-token': csrf }, body: body === undefined ? undefined : JSON.stringify(body) });
   const text = await res.text();
@@ -40,9 +41,9 @@ async function admin(method: string, path: string, body?: unknown) {
 const post = (path: string, q: object, headers: Record<string, string> = visitor()) => app.request(path, { method: 'POST', headers, body: JSON.stringify(q) });
 const search = async (q: object, headers?: Record<string, string>) => { const r = await post('/api/search', q, headers); return { status: r.status, json: (await r.json()) as any }; };
 /** A search like the results page makes it: every update, in order, with the milliseconds until it came. */
-async function watch(q: object, onUpdate?: (u: any, nr: number) => unknown) {
+async function watch(q: object, onUpdate?: (u: any, nr: number) => unknown, part = '', headers = visitor()) {
   const began = Date.now(), updates: any[] = [];
-  const res = await post('/api/search', q, { ...visitor(), accept: 'text/event-stream' });
+  const res = await post(`/api/search${part && `?part=${part}`}`, q, { ...headers, accept: 'text/event-stream' });
   expect(res.status).toBe(200);
   let text = '';
   const dec = new TextDecoder();
@@ -239,6 +240,72 @@ describe('searches that are shared', () => {
     await flush();
     expect((await counted(q)).map((r) => r.cached)).toEqual([0, 0]);
     await admin('PUT', '/api/admin/settings', { searchCacheSeconds: 600 });
+  });
+
+  describe('by two pages: the take-off shows the first results, the results page gets the rest', () => {
+    const logged = async () => (await rows("SELECT COUNT(*) AS n FROM visits WHERE kind='search'"))[0].n;
+    /** The take-off: watches the search, and leaves with the first update that has offers in it. */
+    async function takeOff(q: object, me: Record<string, string>) {
+      const gone = new AbortController();
+      const res = await app.request('/api/search?part=first', { method: 'POST', headers: { ...me, accept: 'text/event-stream' }, body: JSON.stringify(q), signal: gone.signal });
+      const reader = res.body!.getReader(), first = JSON.parse(new TextDecoder().decode((await reader.read()).value).slice(6));
+      await reader.cancel();
+      gone.abort();
+      return first;
+    }
+
+    it('while partners are still answering', async () => {
+      lite.pace = [0, 500];
+      const q = flights(), me = visitor(), before = await logged();
+      const first = await takeOff(q, me);
+      expect(first.done).toBe(false);
+      expect(names(first)).toEqual(['British Airways']);
+      const rest = await watch(q, undefined, 'rest', me);
+      expect(rest.at(-1).result.search_id).toBe(first.result.search_id); // the same search: what was shown can still be booked
+      expect(rest.at(-1).result).toMatchObject({ cached: false, offers: [{ airline: 'BA' }, { airline: 'EK' }] });
+      expect(asked('/flights/rates')).toBe(1);
+      await flush();
+      expect(await counted(q)).toEqual([{ cached: 0, result_count: 2, duration_ms: expect.any(Number) }]); // one search in the statistics …
+      expect(await logged()).toBe(before + 1); // … and in the visitor log
+    });
+
+    it('after the last one has answered, for a moment and only for that page', async () => {
+      const q = flights();
+      const all = (await watch(q, undefined, 'first')).at(-1);
+      expect(all).toMatchObject({ done: true, result: { offers: [{ airline: 'BA' }, { airline: 'EK' }] } });
+      await flush();
+      for (let i = 0; i < 2; i++) expect((await watch(q, undefined, 'rest')).at(-1).result.search_id).toBe(all.result.search_id); // also when the connection was lost once
+      expect(asked('/flights/rates')).toBe(1);
+      const other = await search(q); // anyone else: a search of their own (or the kept results)
+      expect(other.json.cached || other.json.search_id !== all.result.search_id).toBe(true);
+    });
+
+    it('is forgotten after that moment, or at once when many are waiting', async () => {
+      const timers = vi.spyOn(globalThis, 'setTimeout');
+      try {
+        await post('/api/search?part=first', flights());
+        await flush();
+        expect(ctx.searches!.size).toBe(1);
+        const [forget] = timers.mock.calls.find(([, ms]) => ms === 30_000)!;
+        (forget as () => void)();
+        expect(ctx.searches!.size).toBe(0);
+      } finally { timers.mockRestore(); }
+      for (let i = 0; i < 200; i++) ctx.searches!.set(`x${i}`, {} as any);
+      await post('/api/search?part=first', flights());
+      await flush();
+      expect(ctx.searches!.size).toBe(200);
+    });
+
+    it('counts, and is logged, like any other search when there is nothing to get the rest of', async () => {
+      const q = flights(), me = visitor(), before = await logged();
+      expect((await watch(q, undefined, 'rest', me)).at(-1).result.offers).toHaveLength(2);
+      await flush();
+      expect(await counted(q)).toHaveLength(1);
+      expect(await logged()).toBe(before + 1);
+      const status: number[] = [];
+      for (let i = 0; i < 6; i++) status.push((await post('/api/search?part=rest', flights(), me)).status);
+      expect(status).toEqual([200, 200, 200, 200, 429, 429]); // (5 searches a minute here)
+    });
   });
 
   it('asks LiteAPI once when several visitors search for the same at the same time', async () => {

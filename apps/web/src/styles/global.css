@@ -73,10 +73,7 @@
 [data-theme="dark"][data-phase="dawn"] { --paper: #10102a; --card: #191a3c; --line: #2e2f5a; }
 [data-theme="dark"][data-phase="dusk"] { --paper: #160f28; --card: #211838; --line: #392c58; }
 /* the glowing sky shows through the dark glass, so its small text is lighter than at night */
-[data-theme="dark"]:is([data-phase="dawn"], [data-phase="dusk"]) .journey-landing { --field-label: #dfe3f0; --placeholder: #dfe3f0; --card-note: #dfe3f0; }
-/* bright grey skies: a little more shade behind the see-through header, so its white text stays readable */
-[data-theme="light"]:is([data-weather="overcast"], [data-weather="snow"], [data-weather="fog"], [data-weather="rain"], [data-weather="storm"]) .journey-stage::after {
-  content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(180deg, rgba(7,11,26,.4), transparent 45%); }
+[data-theme="dark"]:is([data-phase="dawn"], [data-phase="dusk"]) .home-top { --field-label: #dfe3f0; --placeholder: #dfe3f0; --card-note: #dfe3f0; }
 /* the change of theme fades rather than flips (not on the first paint: the class is added after it) */
 .theme-fade body, .theme-fade .search-card, .theme-fade .field, .theme-fade .chip, .theme-fade .tabs button {
   transition: background-color .8s ease, color .8s ease, border-color .8s ease; }
@@ -85,7 +82,9 @@
    is both wide and tall enough for that. Sizes that belong to text are in rem for this. */
 html { -webkit-text-size-adjust: 100%; font-size: clamp(100%, 50% + min(.42vw, .74vh), 175%);
   /* the space beside the content; phones held sideways need more, for the notch and the round corners */
-  --edge: max(1rem, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px)); }
+  --edge: max(1rem, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px)); --bar: 4rem; }
+@media (max-width: 559px) and (max-height: 700px) { html { --bar: 3.5rem; } } /* small phones: a lower menu bar */
+@media (min-width: 560px) and (max-height: 480px) { html { --bar: 2.875rem; } }
 body { margin: 0; font-family: var(--font-sans); color: var(--ink); background: var(--paper); line-height: 1.5; }
 img { max-width: 100%; display: block; }
 a { color: inherit; }
@@ -107,7 +106,7 @@ button, input, select { font: inherit; color: inherit; }
 /* the header stays at the top of the screen; once the picture under it has scrolled away it gets a background (Base.astro) */
 .site-header.scrolled { background: rgba(14,23,53,.9); background-image: none; box-shadow: 0 8px 24px -14px rgba(0,0,0,.6); }
 @supports (backdrop-filter: blur(8px)) { .site-header.scrolled { background: rgba(14,23,53,.78); backdrop-filter: blur(12px); } }
-.site-header .bar { display: flex; align-items: center; gap: 1rem; min-height: 4rem; }
+.site-header .bar { display: flex; align-items: center; gap: 1rem; min-height: var(--bar); }
 .brand { display: flex; align-items: center; gap: .3rem; text-decoration: none; flex: none; direction: ltr; }
 .brand .glm { width: 3.875rem; }
 .brand-word { width: 8.5rem; height: auto; }
@@ -135,7 +134,6 @@ button, input, select { font: inherit; color: inherit; }
 [dir="rtl"] .kicker { letter-spacing: 0; font-size: .9rem; }
 
 /* ---------- search card ---------- */
-.search-wrap { position: relative; z-index: 5; margin-top: -7.5rem; }
 /* Transparent glass: what is behind shows through, blurred, inside a dark edge and a dark shadow.
    Without backdrop-filter the glass is simply more opaque. */
 .search-card { --glass: var(--glass-solid); --pane: var(--pane-solid);
@@ -144,19 +142,21 @@ button, input, select { font: inherit; color: inherit; }
 @supports (backdrop-filter: blur(8px)) or (-webkit-backdrop-filter: blur(8px)) {
   .search-card { --glass: var(--glass-frost); -webkit-backdrop-filter: blur(16px) saturate(1.4); backdrop-filter: blur(16px) saturate(1.4); }
 }
+/* on route and destination pages it lies over the edge of the page's heading */
+.search-wrap { position: relative; z-index: 5; margin-top: -2.5rem; }
 /* On the home page the box is completely clear glass standing in the sea: nothing but its polished edges and a
    black shadow. Only the controls on it are blurred. */
-.journey.is-live ~ .journey-landing .search-card, .coast-on .journey-landing .search-card { --pane: var(--pane-clear);
+.home-top .search-card { --pane: var(--pane-clear);
   position: relative; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; border-color: rgba(255,255,255,.42);
   box-shadow: 0 34px 60px -14px rgba(0,0,0,.8), 0 10px 26px rgba(0,0,0,.5), 0 0 0 1px rgba(0,0,0,.35),
     inset 0 1px 0 rgba(255,255,255,.7), inset 0 0 0 1px rgba(255,255,255,.1), inset 0 -1px 0 rgba(255,255,255,.35); }
 /* (the small texts get glass of their own, as white foam and dark water pass behind them: one strip for both on phones) */
-:is(.journey.is-live ~ .journey-landing, .coast-on .journey-landing) :is(.check, .powered, .link-btn) { color: var(--ink); }
-:is(.journey.is-live ~ .journey-landing, .coast-on .journey-landing) .link-btn { font-size: .84rem; text-decoration: none; }
-:is(.journey.is-live ~ .journey-landing, .coast-on .journey-landing) :is(.form-foot[data-flex-row], .form-foot :is(.check, .powered), .link-btn) { min-height: 1.5rem; padding-inline: .5rem .65rem;
+.home-top :is(.check, .powered, .link-btn) { color: var(--ink); }
+.home-top .link-btn { font-size: .84rem; text-decoration: none; }
+.home-top :is(.form-foot[data-flex-row], .form-foot :is(.check, .powered), .link-btn) { min-height: 1.5rem; padding-inline: .5rem .65rem;
   border: 1px solid var(--pane-edge); border-radius: 999px; background: var(--pane); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
-@media (min-width: 560px) { :is(.journey.is-live ~ .journey-landing, .coast-on .journey-landing) .form-foot[data-flex-row] { padding: 0; border: 0; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; } }
-@media (max-width: 559px) { :is(.journey.is-live ~ .journey-landing, .coast-on .journey-landing) .form-foot[data-flex-row] :is(.check, .powered) { padding: 0; border: 0; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; } }
+@media (min-width: 560px) { .home-top .form-foot[data-flex-row] { padding: 0; border: 0; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; } }
+@media (max-width: 559px) { .home-top .form-foot[data-flex-row] :is(.check, .powered) { padding: 0; border: 0; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; } }
 /* every control is blurred glass too: frosted (day) or smoky (night) when off, navy (day) or gold (night) when on */
 /* the category buttons are one row, which scrolls sideways on narrow screens */
 .tab-row { display: flex; gap: .25rem; overflow-x: auto; scrollbar-width: none; margin: -.15rem 0 .5rem; }
@@ -287,9 +287,8 @@ button, input, select { font: inherit; color: inherit; }
   .search-card .od:has(> .swap) > .field:first-child { padding-inline-end: .9rem; }
   .search-card .od:has(> .swap) > .field:last-child { padding-inline-start: .9rem; }
 }
-/* phones held sideways: everything lower, so that the box, the sea and the footer fit on the screen together at the end of the home page */
+/* phones held sideways: everything lower, so that the box, the sea and the footer fit on the screen together on the home page */
 @media (min-width: 560px) and (max-height: 480px) {
-  .site-header .bar { min-height: 2.875rem; }
   .brand .glm { width: 3.5rem; }
   .brand-word { width: 7.75rem; }
   .nav a, .nav select { padding-block: .3rem; }
@@ -302,8 +301,6 @@ button, input, select { font: inherit; color: inherit; }
   .search-card .form-foot { margin-top: .15rem; }
   .search-card [data-flex-row] :is(.check, .powered) { font-size: .76rem; }
   .search-btn { min-height: 2.6rem; padding-block: .3rem; }
-  .journey.is-live .journey-intro h1, .journey-cap h2 { font-size: 2.2rem; }
-  .journey.is-live .journey-intro .lead, .journey-cap p { max-width: 24rem; font-size: .95rem; }
 }
 /* the narrow ones of those: four fields to a row */
 @media (min-width: 560px) and (max-width: 699px) and (max-height: 480px) {
@@ -436,6 +433,7 @@ section.block { padding-block: clamp(2.5rem, 6vw, 4.5rem); }
 .summary-bar .container { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; justify-content: space-between; }
 .summary-bar h1 { font-size: 1.15rem; margin: 0; font-weight: 700; }
 .summary-bar .meta { opacity: .8; font-size: .9rem; }
+.summary-bar :is(h1, .meta):empty::before { content: "\200b"; } /* as high as when the route and the dates are in */
 .leg-tabs { display: flex; gap: .4rem; margin-bottom: .75rem; flex-wrap: wrap; }
 
 /* ---------- footer ---------- */
@@ -458,7 +456,7 @@ section.block { padding-block: clamp(2.5rem, 6vw, 4.5rem); }
   .site-footer .cols { grid-template-columns: auto 1fr 1.35fr; gap: 2.5rem; }
   .site-footer .foot-brand { align-self: center; }
   .site-footer .foot-brand { grid-column: auto; } }
-@media (max-width: 599px) { /* short, so the search box stays on the screen with it at the end of the home page */
+@media (max-width: 599px) {
   .site-footer { padding-block: 1rem .8rem; }
   .site-footer .cols { gap: .5rem 1rem; }
   .site-footer .footer-logo .glm { width: 2.875rem; }
@@ -469,7 +467,7 @@ section.block { padding-block: clamp(2.5rem, 6vw, 4.5rem); }
   .site-footer .foot-pay { margin-top: .5rem; gap: .4rem .9rem; font-size: .76rem; }
   .site-footer .legal { margin-top: .5rem; padding-top: .45rem; font-size: .7rem; line-height: 1.35; gap: .1rem .9rem; justify-content: flex-start; } }
 @media (min-width: 560px) and (max-height: 480px) { /* phones held sideways: three columns, and the payment marks beside the legal line */
-  .site-footer, .site-footer.shore { padding-block: .4rem .35rem; }
+  .site-footer { padding-block: .4rem .35rem; }
   .site-footer > .container { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 1.25rem; }
   .site-footer .cols { grid-column: 1 / -1; grid-template-columns: auto 1fr 1.35fr; gap: .3rem 1.4rem; padding-inline-end: 3.75rem; }
   .site-footer .foot-brand { grid-column: auto; align-self: start; flex-direction: column; align-items: flex-start; gap: .3rem; }
@@ -487,7 +485,6 @@ section.block { padding-block: clamp(2.5rem, 6vw, 4.5rem); }
 @media (min-width: 640px) and (max-width: 699px) and (max-height: 480px) { /* (the menu bar has the logo and the link there) */
   .site-footer .foot-brand { display: none; }
   .site-footer .cols { grid-template-columns: 1fr 1.4fr; } }
-@media (max-width: 559px) and (max-height: 700px) { .site-header .bar { min-height: 3.5rem; } } /* small phones: a lower menu bar */
 @media (max-width: 343px) {
   .site-footer .foot-brand { gap: .3rem .6rem; }
   .site-footer .footer-logo { gap: .4rem; }
@@ -495,24 +492,87 @@ section.block { padding-block: clamp(2.5rem, 6vw, 4.5rem); }
   .site-footer .footer-logo img { width: 5.75rem; }
   .site-footer h3 { font-size: .88rem; }
   .site-footer .foot-pay { gap: .3rem .55rem; font-size: .72rem; } }
-/* home page: the footer is the shore. Its sand is the end of the sea picture (scripts/coast.ts); the plain colour is the fallback. */
-.site-footer.shore { margin-top: 0; border-top: 0; background: #c6ab8b; color: #2b2118; --foot-ink: #1a130c; --foot-line: rgba(43,33,24,.28); padding-top: .6rem; }
+/* home page: the footer is the shore, a narrow strip of sand. The sand is the end of the sea picture (scripts/coast.ts); the plain colour is the fallback. */
+.site-footer.shore { margin-top: 0; border-top: 0; padding-block: .3rem .5rem; background: #c6ab8b; color: #2b2118; --foot-ink: #1a130c; }
+[data-theme="dark"] .site-footer.shore { background: #1f1c29; color: #dcdeea; --foot-ink: #fff; }
+.coast-on .site-footer.shore, .coast-on[data-theme="dark"] .site-footer.shore { background: none; }
 .footer-logo.on-light { display: none; }
 [data-theme="light"] .shore .footer-logo.on-light { display: inline-flex; }
 [data-theme="light"] .shore .footer-logo.on-dark { display: none; }
-[data-theme="dark"] .site-footer.shore { background: #1f1c29; color: #dcdeea; --foot-ink: #fff; --foot-line: rgba(255,255,255,.18); }
-.coast-on .site-footer.shore, .coast-on[data-theme="dark"] .site-footer.shore { background: none; }
+/* two rows on wide screens, the offices and everything else; an office is one line with its name and one with its numbers */
+.site-footer.shore > .container { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .25rem 1.4rem; }
+.site-footer.shore .cols { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: .1rem 2.5rem; padding: 0; }
+.site-footer.shore .foot-brand { display: none; }
+.site-footer.shore .office :is(h3, p) { display: inline; margin: 0; }
+.site-footer.shore .office h3 { margin-inline-end: .4rem; font-size: .95rem; line-height: 1.25rem; }
+.site-footer.shore .office .company { font-size: .76rem; line-height: 1.25rem; }
+.site-footer.shore .office ul { gap: 0 .85rem; }
+.site-footer.shore .phone { display: block; margin: 0; padding: 0; font-size: .8rem; line-height: 1.5rem; }
+.site-footer.shore .foot-pay { margin: 0; gap: .3rem .9rem; font-size: .76rem; }
+.site-footer.shore .legal { flex: 1 1 0%; min-width: 60%; margin: 0; padding: 0 3.4rem 0 0; border: 0; font-size: .74rem; line-height: 1.2rem; gap: 0 1rem; justify-content: flex-start; }
+[dir="rtl"] .site-footer.shore .legal { padding: 0 0 0 3.4rem; }
+.site-footer.shore .legal a { padding-block: .2rem; margin-block: -.2rem; }
+.shore + .wa { width: 2.75rem; height: 2.75rem; bottom: max(.5rem, env(safe-area-inset-bottom, 0px)); }
+@media (min-width: 760px) {
+  .site-footer.shore .foot-pay { order: 2; padding-inline-end: 3.4rem; }
+  .site-footer.shore .legal { padding-inline: 0; }
+  .site-footer.shore .foot-pay[hidden] + .legal { padding-inline-end: 3.4rem; } }
+@media (min-width: 1100px) {
+  .site-footer.shore .foot-brand { display: block; }
+  .site-footer.shore .footer-logo { gap: .5rem; vertical-align: middle; }
+  .site-footer.shore .footer-logo .glm { width: 3.75rem; }
+  .site-footer.shore .footer-logo img { width: 8rem; } }
+@media (min-width: 1330px) { /* the WhatsApp button stands beside the text */
+  .site-footer.shore .cols { justify-content: space-between; }
+  .site-footer.shore :is(.foot-pay, .foot-pay[hidden] + .legal) { padding-inline-end: 0; } }
+@media (max-width: 1199px) { .shore .foot-pay > span:first-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } } /* "We accept": only read out */
+@media (max-width: 759px), (max-height: 480px) { .shore .legal .foot-visa { display: none; } } /* the search box has it */
+@media (max-width: 759px) {
+  .site-footer.shore .legal { flex-basis: 100%; }
+  .site-footer.shore .office h3 { font-size: .88rem; margin-inline-end: .35rem; }
+  .site-footer.shore .office .company { font-size: .7rem; }
+  .site-footer.shore .office ul { gap: 0 .65rem; }
+  .site-footer.shore .phone { font-size: clamp(.7rem, 3.2vw, .84rem); }
+  .site-footer.shore .legal { font-size: .7rem; line-height: 1.1rem; } }
 
-/* ---------- home: the sea (components/Coast.astro) ---------- */
-/* its height is set by scripts/coast.ts, so that the page ends with the whole search box on the screen */
-.coast { position: relative; z-index: 1; min-height: clamp(40px, 100vh - 420px, 640px); background: linear-gradient(180deg, var(--paper), #cfd6da 14%, #22494a 15%, #38796a 80%, #c6ab8b 90%); }
-[data-theme="dark"] .coast { background: linear-gradient(180deg, var(--paper), #40384a 14%, #0a1322 15%, #17323d 80%, #1f1c29 90%); }
-.coast-canvas { position: absolute; inset-inline: 0; top: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .6s; pointer-events: none; }
+/* ---------- home: the sky, the search box in the middle of the screen, and the sea ---------- */
+/* All of it fits the first screen where it can: the sea takes what the box and the shore leave. Only CSS decides where
+   things stand, so nothing moves while the page loads. */
+.home { display: flex; flex-direction: column; min-height: 100vh; min-height: 100svh; }
+.home > main { position: relative; flex: 1 0 auto; display: flex; flex-direction: column; }
+.home .coast { flex: 1 0 auto; }
+/* --box: the height of the search box with the flights form, so that its top edge stays where it is as other forms open */
+.home-top { --box: 18.6rem; --mid: 50vh; --mid: 50svh; position: relative; z-index: 5; display: grid;
+  grid-template: minmax(calc(var(--mid) - var(--box) / 2), auto) auto / minmax(0, 1fr); }
+.home-title { align-self: end; padding: calc(var(--bar) + .75rem) 0 1.1rem; color: #fff; text-shadow: 0 1px 3px rgba(7,11,26,.55), 0 0 22px rgba(7,11,26,.5); }
+.home-title h1 { width: fit-content; max-width: 60rem; margin: 0; font-family: var(--font-display); font-weight: 500; font-size: clamp(1.75rem, 1.1rem + 2.9vw, 3.6rem); line-height: 1.08; letter-spacing: -.01em; text-wrap: balance; }
+.home-title p { max-width: 40rem; margin: .5rem 0 0; font-size: 1.05rem; line-height: 1.45; text-wrap: pretty; }
+@media (min-width: 560px) and (max-width: 759px) { .home-top { --box: 18.4rem; } }
+@media (min-width: 760px) { .home-top { --box: 11.6rem; } }
+@media (min-width: 1080px) { .home-top { --box: 11.9rem; } }
+@media (max-width: 759px), (max-height: 699px) { .home-title p { display: none; } }
+@media (max-width: 559px) and (max-height: 700px) { .home-title { padding: calc(var(--bar) + .25rem) 0 .75rem; } }
+@media (min-width: 560px) and (max-height: 480px) { .home-top { --box: 9.5rem; } .home-title { padding: calc(var(--bar) + .15rem) 0 .4rem; } .home-title h1 { font-size: 1.6rem; } }
+
+/* the sky: plain colours first, the visitor's own sky (scripts/home-sky.ts) over them as soon as it is drawn */
+.sky { position: absolute; inset-inline: 0; top: 0; height: 100vh; height: 100lvh; z-index: 0; overflow: hidden; background: var(--sky);
+  --sky: linear-gradient(180deg, #2c5796 0, #4a78b4 26%, #8fb0d3 46%, #b9c7db 56%); }
+.sky canvas { display: block; width: 100%; height: 100%; opacity: 0; transition: opacity .8s; }
+.sky.ready canvas { opacity: 1; }
+/* bright skies: a little shade behind the see-through header and the heading, so that white text stays readable */
+.sky::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(180deg, rgba(7,11,26,.3), rgba(7,11,26,.12) 40%, transparent 55%); }
+
+/* the sea begins behind the glass box and ends at the footer; plain colours first here too (scripts/coast.ts) */
+.home-top .search-card::before { content: ""; position: absolute; z-index: -1; inset: 42% calc(50% - 50vw) -2px; background: linear-gradient(180deg, #5f86a4, #1f5668); pointer-events: none; transition: opacity .6s ease-in; }
+.coast-on .home-top .search-card::before { opacity: 0; }
+.coast { --beach: 2.75rem; position: relative; z-index: 1; min-height: 5rem; background: linear-gradient(180deg, #1f5668, #2f7a7f 55%, #7d9a8a calc(100% - var(--beach) - .5rem), #a98f72 calc(100% - var(--beach)), #c6ab8b); }
+[data-theme="dark"] .home-top .search-card::before { background: linear-gradient(180deg, #131d33, #0a1524); }
+[data-theme="dark"] .coast { background: linear-gradient(180deg, #0a1524, #13303c 55%, #28323d calc(100% - var(--beach) - .5rem), #1b1823 calc(100% - var(--beach)), #1f1c29); }
+@media (min-width: 560px) and (max-height: 480px) { .coast { --beach: 1.75rem; min-height: 3rem; } }
+.coast-canvas { position: absolute; inset-inline: 0; top: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .6s ease-out; pointer-events: none; }
 .coast-on .coast-canvas { opacity: 1; }
-.coast-on .coast, .coast-on[data-theme="dark"] .coast { background: none; }
-.coast-on .journey ~ .journey-landing { background: none; }
 .coast-body { position: relative; z-index: 1; }
-.coast-body:has(.block) { padding-block: 6.875rem 9.375rem; }
+.coast-body:has(.block) { padding-block: 6.875rem 5.25rem; }
 .coast-body .block { padding-block: .75rem; }
 
 .wa { position: fixed; inset-inline-end: var(--edge); bottom: max(1rem, env(safe-area-inset-bottom, 0px)); z-index: 40; width: 3.25rem; height: 3.25rem; border-radius: 50%; background: #1f9d57; color: #fff; display: grid; place-items: center; box-shadow: var(--shadow); }
@@ -610,54 +670,30 @@ section.block { padding-block: clamp(2.5rem, 6vw, 4.5rem); }
 .service-list .svc { text-decoration: none; font: inherit; color: inherit; text-align: start; background: var(--card); width: 100%; }
 .service-list .svc:hover { border-color: var(--accent); }
 
-/* ---------- home page opening in space (components/Journey.astro, scripts/journey.ts, scripts/space-scene.ts) ---------- */
-/* Without JS, with reduced motion or Data Saver: a still banner with the title; the search box overlaps its foot. */
-.journey { position: relative; background: var(--night); color: #fff; }
-.journey-pin { position: relative; height: 66vh; min-height: 33.75rem; overflow: hidden; }
-.journey-stage { position: absolute; inset: 0; will-change: transform; }
-.journey-poster, .journey-canvas { position: absolute; inset-inline: 0; top: 50%; width: 100%; height: 100%; transform: translateY(-50%); }
-.journey-poster { object-fit: cover; }
-.journey-canvas { opacity: 0; transition: opacity .6s; }
-.journey.ready .journey-canvas { opacity: 1; }
-.journey-shade { position: absolute; inset: 0; pointer-events: none; opacity: var(--veil, 1);
-  background: linear-gradient(180deg, rgba(7,11,26,.78) 0%, rgba(7,11,26,.32) 34%, transparent 52%, rgba(7,11,26,.22) 74%, rgba(7,11,26,.7) 100%); }
-.journey-copy { position: absolute; inset-inline: 0; top: calc(4rem + clamp(1rem, 5vh, 3.5rem)); }
-.journey-intro > * { max-width: 47.5rem; }
-.journey-intro h1 { font-family: var(--font-display); font-weight: 500; font-size: clamp(2.3rem, 7vw, 4.8rem); line-height: 1.04; margin: 0 0 1rem; letter-spacing: -.01em; text-wrap: balance; text-shadow: 0 2px 18px rgba(0,0,0,.35); }
-.journey-intro .lead { font-size: clamp(1rem, 2.2vw, 1.2rem); opacity: .92; max-width: 35rem; margin: 0; text-shadow: 0 1px 10px rgba(0,0,0,.4); }
-.journey-cap, .journey-hint, .journey-progress { display: none; }
-/* The rest of the home page, on paper; in live mode it rises over the film's last frame. */
-.journey-landing { position: relative; z-index: 6; background: var(--paper); display: flow-root; }
-
-/* Live: the film. One screen of scrolling per chapter, then half a screen for the landing. */
-.journey.is-live { height: calc((var(--screens) + 1.25) * 100vh); height: calc((var(--screens) + 1.25) * 100svh); }
-.journey.is-live .journey-pin { position: sticky; top: 0; height: 100vh; height: 100svh; min-height: 0; }
-.journey.is-live .journey-cap, .journey.is-live .journey-hint, .journey.is-live .journey-progress { display: block; }
-.journey-intro, .journey-cap, .journey-hint, .journey-progress { transition: opacity .5s ease, transform .5s ease; }
-.journey.is-live .journey-intro:not(.on) { opacity: 0; transform: translateY(-12px); pointer-events: none; }
-.journey-cap { position: absolute; inset-inline: max(1.25rem, var(--edge)); top: 0; max-width: 34rem; opacity: 0; transform: translateY(14px); }
-.journey-cap.on { opacity: 1; transform: none; }
-.journey-cap h2 { font-family: var(--font-display); font-weight: 500; font-size: clamp(1.9rem, 5.4vw, 3.6rem); line-height: 1.05; margin: 0 0 .5rem; text-wrap: balance; text-shadow: 0 2px 18px rgba(0,0,0,.35); }
-.journey-cap p { margin: 0; font-size: clamp(1rem, 2vw, 1.15rem); opacity: .92; max-width: 30rem; text-shadow: 0 1px 10px rgba(0,0,0,.4); }
-.journey-hint { position: absolute; left: 50%; bottom: clamp(1.5rem, 6vh, 3rem); margin: 0; transform: translateX(-50%); opacity: 0; font-size: .78rem; letter-spacing: .22em; text-transform: uppercase; white-space: nowrap; }
-[dir="rtl"] .journey-hint { letter-spacing: 0; font-size: .9rem; }
-.journey-hint.on { opacity: .85; }
-.journey-hint span { display: inline-block; animation: hint-bob 1.6s ease-in-out infinite; }
-@keyframes hint-bob { 50% { transform: translateY(4px); } }
-.journey-progress { position: absolute; inset-inline: 0; bottom: 0; height: 3px; background: rgba(255,255,255,.12); }
-.journey-progress span { display: block; height: 100%; background: var(--gold); transform: scaleX(0); transform-origin: left; }
-[dir="rtl"] .journey-progress span { transform-origin: right; }
-.journey.landed .journey-progress { opacity: 0; }
-/* The site header sits in the pinned view: away during the film, back over the frozen frame. */
-/* Landing: the block after the film starts half a screen early, so it rises into the lower half while the
-   frame slides up; the search card overlaps the frame's foot. */
-.journey.is-live ~ .journey-landing { margin-top: -50vh; margin-top: -50svh;
-  /* the picture shows through behind the glass search box: the paper starts where the slid-up picture ends
-     (--reveal, set by scripts/journey.ts), fading in over the last 90px */
-  background: linear-gradient(180deg, transparent 0, transparent calc(var(--reveal, 0px) - 90px), var(--paper) var(--reveal, 0px)); }
-.journey.is-live ~ .journey-landing .search-wrap { margin-top: -4rem; }
-/* Screens held upright play the portrait film (m); caption titles follow the film shown */
-@media (prefers-reduced-motion: reduce) { .journey-hint span { animation: none; } }
+/* ---------- home: the take-off (scripts/takeoff.ts) ---------- */
+.aloft { overflow: hidden; }
+.aloft .sky { position: fixed; }
+.aloft :is(.home-top, .coast, .site-footer) { will-change: transform; pointer-events: none; }
+.wa { transition: opacity .3s, visibility .3s; }
+.aloft .wa { opacity: 0; visibility: hidden; }
+.aloft .site-header { background: linear-gradient(180deg, rgba(7,11,26,.62), rgba(7,11,26,.36) 60%, rgba(7,11,26,0)); box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+/* what is said on the way: over the whole screen, with a dark veil behind it, as it goes through white clouds */
+.ascent { position: fixed; inset: 0; width: auto; height: auto; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; overflow: hidden; touch-action: none; color: #fff; opacity: 0; transition: opacity .2s;
+  background: linear-gradient(180deg, transparent 0, rgba(5,9,22,.55) 7rem, rgba(5,9,22,.4) 40%, transparent 68%); }
+.ascent.on { opacity: 1; transition: opacity .5s ease .5s; } /* once the search box has faded */
+.ascent::backdrop { background: none; }
+.ascent > .container { display: grid; justify-items: start; gap: .5rem; padding-top: calc(var(--bar) + clamp(.75rem, 5vh, 3.25rem)); text-shadow: 0 1px 10px rgba(5,9,22,.6); }
+.ascent :is(h2, p) { margin: 0; }
+.ascent h2 { font-family: var(--font-display); font-weight: 500; font-size: clamp(1.75rem, 1.1rem + 2.9vw, 3.6rem); line-height: 1.1; text-wrap: balance; outline: 0; overflow-wrap: anywhere; }
+.ascent-when { font-size: 1.05rem; opacity: .92; }
+.ascent-state { display: flex; flex-wrap: wrap; gap: 0 .9rem; margin-top: .35rem !important; font-variant-numeric: tabular-nums; }
+.ascent .search-progress { width: min(22rem, 100%); background: rgba(255,255,255,.22); }
+.ascent .search-progress::before { content: ''; display: block; width: 35%; height: 100%; border-radius: inherit; background: var(--gold); animation: search-progress 1.4s ease-in-out infinite; }
+[dir="rtl"] .ascent .search-progress::before { animation-name: search-progress-rtl; }
+.ascent-keys { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.4rem; margin-top: .6rem; }
+.ascent-keys .btn { padding: .7rem 1.3rem; text-shadow: none; }
+.ascent-keys .link-btn { color: #fff; min-height: 2.75rem; }
+@media (min-width: 560px) and (max-height: 480px) { .ascent > .container { grid-template-columns: 1fr auto; gap: .15rem 1.5rem; padding-top: calc(var(--bar) + .25rem); } .ascent-state { margin-top: 0 !important; } .ascent-keys { grid-area: 1 / 2 / 5; margin: 0; flex-direction: column; } .ascent h2 { font-size: 1.6rem; } }
 
 /* no partner for this category yet: hand the request to the team on WhatsApp */
 .ask-team { display: flex; flex-direction: column; align-items: flex-start; gap: .75rem; }

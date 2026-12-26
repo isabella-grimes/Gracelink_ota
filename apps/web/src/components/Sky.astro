@@ -1,0 +1,15 @@
+---
+/**
+ * The home page's sky, behind everything: scripts/home-sky.ts draws it as the visitor's own sky is now, and the camera
+ * climbs through it into space when a search starts (scripts/takeoff.ts). Until it is there, and without WebGL2, the
+ * plain colours in global.css are the sky.
+ */
+---
+<div class="sky" data-sky aria-hidden="true"><canvas></canvas></div>
+<script>
+  import { initSky } from '../scripts/home-sky';
+  // the page itself comes first
+  const start = () => document.querySelectorAll<HTMLElement>('[data-sky]').forEach(initSky);
+  const idle = () => ('requestIdleCallback' in window ? requestIdleCallback(start, { timeout: 1000 }) : setTimeout(start, 100));
+  if (document.readyState === 'complete') idle(); else addEventListener('load', idle, { once: true });
+</script>

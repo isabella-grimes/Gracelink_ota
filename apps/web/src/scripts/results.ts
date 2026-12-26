@@ -3,7 +3,7 @@ import { sortOffers, type SortKey } from '@gracelink/core/merge';
 import type { NormalizedOffer, SearchResponse } from '@gracelink/core/schema';
 import { api, dateLabel, duration, esc, locale, money, searchStream, t, timeOf } from './common';
 import { passHtml } from './pass';
-import { buildQuery } from './search-query';
+import { buildQuery, takeOver } from './search-query';
 import { cancelBadge, payAtHotel, tc } from './stay';
 
 interface Filters { stops: Set<number>; airlines: Set<string>; times: Set<string>; maxDuration?: number; maxPrice?: number; stars: Set<number>; minRating: number }
@@ -373,9 +373,10 @@ export async function initResults() {
       $('[data-list]').innerHTML = `<p class="notice">${esc(t('results.ages'))}</p>`;
       return busy(false);
     }
+    const found = takeOver<SearchResponse>(query), least = found?.result?.offers.length ?? 0; // from the page before
     let shown = false;
     const show = (r: SearchResponse, last = false) => {
-      if (current !== mine) return;
+      if (current !== mine || (!last && r.offers.length < least)) return;
       newest = r;
       // this line is also what screen readers say: the list is too long to be read out each time it changes
       if (last) busy(false, r.offers.length ? t('results.done', { n: r.offers.length }) : ''); else busy(true, t('results.more'));
@@ -388,8 +389,10 @@ export async function initResults() {
     filtersHtml = '';
     $('[data-list]').innerHTML = skeleton(query.category === 'flights');
     busy(true, t('results.searching'));
+    if (found?.result) show(found.result, found.done);
+    if (found?.done) return;
     try {
-      const ask = () => searchStream<SearchResponse>(query, show, mine.signal);
+      const ask = () => searchStream<SearchResponse>(query, show, mine.signal, found && 'rest');
       // a lost connection, e.g. on a train: once more; the server has kept the results or is still searching
       const all = await ask().catch(async (e) => {
         if (current !== mine || (e as any).status) throw e;

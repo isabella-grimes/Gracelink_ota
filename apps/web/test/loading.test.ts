@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // @ts-expect-error plain JavaScript, as Astro's own settings file loads it
 import { addPreloads, staticImports } from '../preload-scripts.mjs';
-import { buildQuery, startSearch } from '../src/scripts/search-query';
+import { buildQuery, handOver, startSearch, takeOver } from '../src/scripts/search-query';
 
 describe('loading the scripts of a page in one go', () => {
   const files: Record<string, string> = {
@@ -45,5 +45,41 @@ describe('a search from the address of its results page', () => {
     expect(JSON.parse(String(fetch.mock.calls[0][1].body))).toEqual(buildQuery(p));
     vi.stubGlobal('fetch', () => { throw new Error('blocked'); });
     expect(() => startSearch(p)).not.toThrow();
+  });
+});
+
+describe('results that go along from the take-off to the results page', () => {
+  let kept: Record<string, string> = {};
+  const storage = { getItem: (k: string) => kept[k] ?? null, setItem: (k: string, v: string) => { kept[k] = v; }, removeItem: (k: string) => { delete kept[k]; } };
+  beforeEach(() => { kept = {}; vi.stubGlobal('sessionStorage', storage); });
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+  const query = { category: 'flights', origin: 'LHR', destination: 'JED', adults: 1 }, result = { search_id: 's1', offers: [{ id: 'a' }] };
+
+  it('are there for the same search, once', () => {
+    handOver(query, result, true);
+    expect(takeOver({ ...query })).toEqual({ result, done: true });
+    expect(takeOver(query)).toBeUndefined(); // the page was opened again: it searches again
+  });
+  it('are not used for another search, nor when they are old', () => {
+    handOver(query, result, true);
+    expect(takeOver({ ...query, adults: 2 })).toBeUndefined();
+    vi.useFakeTimers();
+    handOver(query, result, false);
+    vi.advanceTimersByTime(119_000);
+    expect(takeOver(query)).toEqual({ result, done: false });
+    handOver(query, result, false);
+    vi.advanceTimersByTime(121_000);
+    expect(takeOver(query)).toBeUndefined();
+  });
+  it('may be nothing yet, and then that was not all', () => {
+    handOver(query, undefined, true);
+    expect(takeOver(query)).toEqual({ result: undefined, done: false });
+  });
+  it('never stand in the way', () => {
+    vi.stubGlobal('sessionStorage', { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('full'); }, removeItem() { throw new Error('blocked'); } });
+    expect(() => handOver(query, result, true)).not.toThrow();
+    expect(takeOver(query)).toBeUndefined();
+    vi.stubGlobal('sessionStorage', { ...storage, getItem: () => 'not JSON' });
+    expect(takeOver(query)).toBeUndefined();
   });
 });

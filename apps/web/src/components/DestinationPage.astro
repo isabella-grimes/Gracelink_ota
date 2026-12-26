@@ -22,7 +22,7 @@ const path = `/destinations/${dest.code.toLowerCase()}/`;
       <p class="prose" style="opacity:.85">{dest.intro[locale]}</p>
     </div>
   </div>
-  <div class="container search-wrap" style="margin-top:-40px">
+  <div class="container search-wrap">
     <SearchForm locale={locale} destination={dest.code} />
   </div>
   {routes.length > 0 && (
