@@ -16,11 +16,12 @@ import { SPACE, track, type Keys, type SpaceScene } from './space-scene';
 /** What the search form (search-form.ts) sends with its `gl:search` event. */
 export interface Trip { params: URLSearchParams; /** the results page */ href: string; /** what the traveller chose, as the form shows it */ places: string[] }
 
-/** Where the camera is after so many seconds: 1 by the sea, through the clouds at about 0.88 … 0.8, SPACE at the end. */
-const WAY: Keys = [[0, 1], [0.9, 0.995], [1.6, 0.945], [2.2, 0.88], [2.8, 0.8], [3.5, 0.7], [4.4, 0.575], [5.6, SPACE]];
-/** The nose: 1 when it is so far up that the sea has left the picture. In space it comes down again, towards the Earth. */
-const NOSE: Keys = [[0, 0], [0.35, 0.03], [0.7, 0.17], [1.05, 0.45], [1.4, 0.8], [1.8, 1], [2.6, 0.72], [3.6, 0.2], [4.4, 0]];
-const GONE = 1.8, SPACE_AT = 5.6;      // seconds: the sea is out of the picture; the camera has arrived
+/** Where the camera is after so many seconds: 1 by the sea, in the clouds from about 0.875 to 0.835, SPACE at the end. */
+const WAY: Keys = [[0, 1], [0.9, 0.995], [1.6, 0.95], [2.2, 0.9], [2.9, 0.835], [3.5, 0.745], [4.3, 0.6], [5.6, SPACE]];
+/** The nose: 1 when it is so far up that the sea has left the picture. Then it comes down again: the camera flies into the
+ *  clouds, and looks back on them once it is above. */
+const NOSE: Keys = [[0, 0], [0.35, 0.03], [0.7, 0.17], [1.05, 0.47], [1.4, 0.86], [1.7, 1], [2.2, 0.72], [2.7, 0.35], [3.2, 0.1], [3.7, 0]];
+const GONE = 1.7, SPACE_AT = 5.6;      // seconds: the sea is out of the picture; the camera has arrived
 const LONGEST = 9;                     // seconds until the results open, whatever has come by then
 const HURRY = 1.8, BACK = 3.6;         // how much faster it goes when the search is complete, and on the way back down
 /** For testing: ?takeoff=3.5 holds the flight that many seconds after its start. */

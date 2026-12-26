@@ -301,7 +301,7 @@ export async function createSpaceScene(canvas: HTMLCanvasElement, opts: SpaceOpt
   for (const [name, unit] of Object.entries({ uDay: 0, uNight: 1, uClouds: 2, uPuffs: 4, uPuffsNext: 10, uThrough: 11, uDome: 13, uDetail: 14, uMilky: 15, uStars: 16, uMoonMap: 17 })) gl.uniform1i(u(name), unit);
   gl.uniform1f(U.f, F);
   // the clouds as volumes: a tile of random values to make them of, and the pictures they are drawn into
-  const P = Object.fromEntries(['uGrain', 'uRes', 'uHalfMin', 'uF', 'uHigh', 'uHazy', 'uQuick', 'uCover', 'uChurn', 'uGrit', 'uUp', 'uLight', 'uWind'].map((n) => [n, gl.getUniformLocation(puffs, n)]));
+  const P = Object.fromEntries(['uGrain', 'uRes', 'uHalfMin', 'uF', 'uHigh', 'uHazy', 'uQuick', 'uCover', 'uPassed', 'uChurn', 'uGrit', 'uUp', 'uLight', 'uWind'].map((n) => [n, gl.getUniformLocation(puffs, n)]));
   gl.useProgram(puffs);
   gl.uniform1i(P.uGrain, 3);
   gl.uniform1f(P.uF, F);
@@ -311,7 +311,7 @@ export async function createSpaceScene(canvas: HTMLCanvasElement, opts: SpaceOpt
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, 256, 256, 0, gl.RG, gl.UNSIGNED_BYTE, grain());
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   /** A picture of the clouds: its size, and how the wind, the cover and the light were for it. */
-  interface Puffs { tex: WebGLTexture; fbo: WebGLFramebuffer; w: number; h: number; wind: number; cover: number; light: V3; grit: number }
+  interface Puffs { tex: WebGLTexture; fbo: WebGLFramebuffer; w: number; h: number; wind: number; cover: number; passed: [cover: number, reach: number]; light: V3; grit: number }
   const newPuffs = (): Puffs => {
     const tex = gl.createTexture()!, fbo = gl.createFramebuffer()!;
     gl.activeTexture(gl.TEXTURE10);
@@ -321,7 +321,7 @@ export async function createSpaceScene(canvas: HTMLCanvasElement, opts: SpaceOpt
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    return { tex, fbo, w: 1, h: 1, wind: 0, cover: 0, light: [0, 1, 0], grit: 0 };
+    return { tex, fbo, w: 1, h: 1, wind: 0, cover: 0, passed: [0, 1], light: [0, 1, 0], grit: 0 };
   };
   const quick = newPuffs(), fine = [newPuffs(), newPuffs(), newPuffs()], pointer = matchMedia('(pointer: coarse)').matches ? 'touch' : 'mouse';
   // on screen: the first turning into the second (0..1); being drawn: the next one, up to this row
@@ -453,6 +453,7 @@ export async function createSpaceScene(canvas: HTMLCanvasElement, opts: SpaceOpt
     gl.uniform1f(P.uHazy, 0.012 + 0.043 * Math.exp(-Math.max(0, high - 1) / 2.5));
     gl.uniform1f(P.uQuick, p === quick ? 1 : 0);
     gl.uniform1f(P.uCover, p.cover);
+    gl.uniform2fv(P.uPassed, p.passed);
     gl.uniform1f(P.uChurn, (p.wind * 0.004) % 256);
     gl.uniform1f(P.uGrit, p.grit);
     gl.uniform3fv(P.uUp, fr.up);
@@ -465,7 +466,13 @@ export async function createSpaceScene(canvas: HTMLCanvasElement, opts: SpaceOpt
   /** How the clouds are lit and how many there are, now. At night the light is the Moon's. */
   const setPuffs = (p: Puffs, fr: Frame, wind: number) => {
     p.grit = (p.grit + 0.618) % 1; p.wind = wind; p.light = night > 0.57 ? moonDirection(fr) : fr.sun;
-    p.cover = 0.45 + (air.clouds - 0.45) * (1 - smooth(1.5, 6, fr.height / CLOUD_ALT)); // the visitor's weather, close by
+    // There are always some clouds to fly through. Those that are not the visitor's own do not appear out of nothing: at first
+    // they are overhead, just out of the picture, where the nose finds them as it goes up; then they come out of the haze, the
+    // far ones last. (From higher up one sees far, past the weather close by.)
+    const near = Math.max(air.clouds, pace.aloft ? 0.42 : 0), nearby = 1 - smooth(1.5, 6, fr.height / CLOUD_ALT);
+    const halfH = Math.max(1 / aspect, 1), overhead = 0.85 / Math.tan(Math.atan(halfH / F) + Math.atan((1.12 * halfH) / F));
+    p.cover = 0.45 + (near - 0.45) * nearby;
+    p.passed = [(near - air.clouds) * nearby, overhead * (300 / overhead) ** smooth(0.6, 2.9, pace.aloft)];
   };
   /**
    * The clouds close by. On the way up they change with every frame and are drawn small. While the camera rests, only

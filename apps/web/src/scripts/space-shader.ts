@@ -136,7 +136,7 @@ vec4 puffs(sampler2D s, vec2 drift, vec3 rd) {
     for (int i = 0; i < 2; i++) {
       vec3 v = rd * t + move;
       at = v.xy / -v.z * uF * size + 0.5;
-      if (i == 0) { vec4 k = texture(s, at); if (k.a > 0.03) t = -log(max(1.0 - k.b / k.a, 0.01)) / 0.055; }
+      if (i == 0) { vec4 k = texture(s, at); if (k.a > 0.03) t = max(-log(max(1.0 - k.b / k.a, 0.01)) / 0.055, 0.05); } // (never 0: that near, their haze is too little for a picture of 256 steps)
     }
   }
   // four look-ups around the spot even out the grain of the ray's strides
@@ -458,6 +458,7 @@ precision highp float;
 uniform sampler2D uGrain;  // 256 px of random values; green is red moved by (37, 239), so one look-up spans two layers
 uniform vec2 uRes;
 uniform float uHalfMin, uF, uHigh, uCover, uChurn, uGrit; // the camera's height; uGrit: another grain for every picture
+uniform vec2 uPassed;      // clouds that are only there for a take-off to fly through: how much of uCover that is, and how far away they are to be seen
 uniform vec3 uUp, uLight;
 uniform vec2 uWind;
 uniform float uHazy;       // how fast far clouds fade into the air: less so high up
@@ -514,6 +515,11 @@ float shade(vec3 p, float height, vec3 sun, float need, float d, float fine) {
   if (h > 1.0) return 0.0;
   return clamp(density(q, h, mass(q, h, need), fine), 0.0, 1.0) * profile(h);
 }
+// how much cloud there is in a stride, from what is found at its two ends: where the cloud's edge lies between them is worked out, or it would be ragged
+float within(float a, float b) {
+  if (b > 0.0) return a > 0.0 ? 0.5 * (min(b, 1.0) + min(a, 1.0)) : 0.5 * min(b, 1.0) * b / (b - a);
+  return a > 0.0 ? 0.5 * min(a, 1.0) * a / (a - b) : 0.0;
+}
 // random, but unlike for the pixels next to it: where the strides show through, this grain is finer than any other
 float roll(vec2 p) { return textureLod(uGrain, (p + 0.5) / 256.0, 0.0).x; }
 float grit(vec2 p) { return roll(p) - 0.25 * (roll(p + vec2(1.0, 0.0)) + roll(p - vec2(1.0, 0.0)) + roll(p + vec2(0.0, 1.0)) + roll(p - vec2(0.0, 1.0))) + 0.5; }
@@ -549,6 +555,7 @@ void main() {
   float mu = dot(rd, sun);
   // cloud throws light mostly onwards, some back
   float phase = 0.6 + 1.5 * pow(max(mu, 0.0), 9.0) + 0.35 * pow(max(mu, 0.0), 3.0) + 0.2 * max(-mu, 0.0);
+  float away = length(rd.xz);
   bool close = false;                              // at or in a cloud: short strides
   int missed = 0;
   float before = -1.0, need = 0.0;                 // what the last short stride found
@@ -568,10 +575,9 @@ void main() {
     missed = 0;
     float fine = (1.0 - smoothstep(6.0, 16.0, t)) * (1.0 - uQuick), dt = stride * 0.2;
     float found = density(p, height, m, fine), p0 = profile(height);
-    // the cloud within this stride: where its edge lies between the two ends is worked out, or the edges would be ragged
-    float d = 0.0;
-    if (found > 0.0) d = before > 0.0 ? 0.5 * (min(found, 1.0) + min(before, 1.0)) : 0.5 * min(found, 1.0) * found / (found - before);
-    else if (before > 0.0) d = 0.5 * min(before, 1.0) * before / (before - found);
+    float d = within(before, found);
+    // (with that much less cover, needed() would be higher, and what is found lower by as much)
+    if (uPassed.x > 0.0) d = max(within(before - uPassed.x * 5.94, found - uPassed.x * 5.94), d * (1.0 - smoothstep(0.45, 1.2, away * t / uPassed.y)));
     d *= p0;
     before = found;
     if (d > 0.004) {
