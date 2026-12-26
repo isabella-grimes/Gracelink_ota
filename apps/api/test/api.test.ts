@@ -410,7 +410,13 @@ describe('stage 4: CMS + settings', () => {
     expect((await save({ placement: 'home', scriptUrl: 'https://tp.media/content?promo_id=1' })).json.value[0]).toMatchObject({ code: 'https://tp.media/content?promo_id=1', width: 'medium', active: true });
     const ok = await call('PUT', '/api/admin/content/popular_routes', { value: [{ origin: 'RUH', destination: 'LHR' }] });
     expect(ok.status).toBe(200);
+    // the home page's heading with the flashing titles above the Search button; one saved before they existed still works
+    const text = (en: string) => ({ en, ar: '' }), banner = { id: 'hero', title: text('The world'), subtitle: text('Compare') };
+    expect((await call('PUT', '/api/admin/content/banners', { value: [banner] })).json.value[0]).toEqual({ ...banner, active: true });
+    const flash = text('Are you ready to take off?\nFollow the sun');
+    expect((await call('PUT', '/api/admin/content/banners', { value: [{ ...banner, flash }] })).status).toBe(200);
     const pub = await call('GET', '/api/content', undefined, { auth: false });
+    expect(pub.json.banners[0].flash).toEqual(flash);
     expect(pub.json.popular_routes).toEqual([{ origin: 'RUH', destination: 'LHR' }]);
     expect(pub.json.contacts.offices.find((o: any) => o.id === 'sa').phones).toContain('+966 53 665 2276');
   });

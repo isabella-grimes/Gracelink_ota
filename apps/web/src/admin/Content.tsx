@@ -9,8 +9,9 @@ export interface FDef { k: string; label: string; t: FType; options?: (string | 
 
 const loc = { en: '', ar: '' };
 const SCHEMAS: Record<string, { title: string; help: string; list: boolean; fields: FDef[]; blank?: () => any }> = {
-  banners: { title: 'Homepage banners', help: 'The first active banner sets the hero headline and subtitle (English and Arabic).', list: true,
-    fields: [{ k: 'id', label: 'ID', t: 'text' }, { k: 'title', label: 'Title', t: 'loc' }, { k: 'subtitle', label: 'Subtitle', t: 'locarea' }, { k: 'active', label: 'Active', t: 'bool' }],
+  banners: { title: 'Homepage banners', help: 'The first active banner sets the heading of the home page, the line below it and the flashing titles above the Search button (English and Arabic).', list: true,
+    fields: [{ k: 'id', label: 'ID', t: 'text' }, { k: 'title', label: 'Title', t: 'loc' }, { k: 'subtitle', label: 'Subtitle', t: 'locarea' },
+      { k: 'flash', label: 'Flashing titles above the Search button', t: 'locarea', hint: 'One title to a line, for example: Are you ready to take off? Left empty, the built-in titles show.' }, { k: 'active', label: 'Active', t: 'bool' }],
     blank: () => ({ id: 'b' + Date.now().toString(36), title: { ...loc }, subtitle: { ...loc }, active: true }) },
   popular_routes: { title: 'Popular routes', help: 'Each route gets a pre-rendered SEO page (/flights/ruh-lhr/) and appears in the sitemap.', list: true,
     fields: [{ k: 'origin', label: 'From (IATA)', t: 'iata' }, { k: 'destination', label: 'To (IATA)', t: 'iata' }], blank: () => ({ origin: 'RUH', destination: '' }) },

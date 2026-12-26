@@ -71,6 +71,7 @@ const rooms = (n: number) => locale === 'ar' ? (n === 1 ? 'غرفة واحدة' 
         </div>
         <input type="hidden" name="adults" value="1" /><input type="hidden" name="children" value="0" /><input type="hidden" name="infants" value="0" />
       </div>
+      <slot name="flash" />
       <button class="btn btn-gold search-btn" type="submit">{t('form.search')}</button>
     </div>
     <div class="legs" data-legs hidden>

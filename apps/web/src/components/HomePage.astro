@@ -4,6 +4,7 @@ import SearchForm from './SearchForm.astro';
 import Sky from './Sky.astro';
 import Coast from './Coast.astro';
 import PartnersTrain from './PartnersTrain.astro';
+import FlashTitles from './FlashTitles.astro';
 import { makeT, type Locale } from '../lib/i18n';
 import { getContent } from '../lib/build-data';
 
@@ -12,16 +13,18 @@ const { locale } = Astro.props;
 const content = await getContent();
 const t = makeT(locale, content.translations?.[locale] || {});
 const banner = (content.banners || []).find((b: any) => b.active !== false);
+const flash = (banner?.flash?.[locale]?.trim() || t('home.flash')).split(/[\n|]/).map((x: string) => x.trim()).filter(Boolean);
 ---
 <Base locale={locale} path="/" shore>
   <!-- the search box stands in the middle of the screen, in the sea under the visitor's own sky; pressing Search takes off into space -->
   <Sky />
   <div class="container home-top" id="search">
     <div class="home-title">
+      <p class="kicker">{t('hero.kicker')}</p>
       <h1 data-header-until>{banner?.title?.[locale] || t('hero.title')}</h1>
-      <p>{banner?.subtitle?.[locale] || t('hero.subtitle')}</p>
+      <p class="lead">{banner?.subtitle?.[locale] || t('hero.subtitle')}</p>
     </div>
-    <SearchForm locale={locale} />
+    <SearchForm locale={locale}><FlashTitles slot="flash" titles={flash} /></SearchForm>
   </div>
 
   <!-- the sea; the footer is its shore -->

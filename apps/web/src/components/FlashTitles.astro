@@ -1,0 +1,34 @@
+---
+/**
+ * The flashing titles above the Search button of the home page ("Are you ready to take off?"): one at a time, each
+ * lit by the double flash of an airliner's strobe lights. The words come from Admin → Content → Homepage banners
+ * (one title to a line), or from home.flash in lib/i18n.ts. scripts/search-form.ts keeps them above the button that
+ * is in use. They rest while the pointer or a finger is on them; with reduced motion the first one stays.
+ */
+interface Props { titles: string[] }
+const { titles } = Astro.props;
+---
+{titles.length > 0 && <p class="flash-titles" data-flash>{titles.map((x, i) => <span class={i ? undefined : 'on'} data-t={x}>{x}</span>)}</p>}
+
+<script>
+  const box = document.querySelector<HTMLElement>('[data-flash]');
+  if (box) {
+    const titles = [...box.children] as HTMLElement[], text = document.createRange();
+    let at = 0;
+    /** A title too long for its place gets smaller letters. */
+    const fit = () => {
+      const lit = titles[at];
+      lit.style.fontSize = '';
+      text.selectNodeContents(lit);
+      const room = (box.clientWidth + 1) / text.getBoundingClientRect().width;
+      if (box.clientWidth && room < 1) lit.style.fontSize = `${Math.floor(room * 100)}%`;
+    };
+    new ResizeObserver(fit).observe(box.closest('form')!);
+    if (titles.length > 1 && !matchMedia('(prefers-reduced-motion: reduce)').matches) setInterval(() => {
+      if (document.hidden || box.matches(':hover') || document.documentElement.classList.contains('aloft')) return;
+      titles[at].classList.remove('on');
+      titles[(at = (at + 1) % titles.length)].classList.add('on');
+      fit();
+    }, 3400);
+  }
+</script>

@@ -95,6 +95,10 @@ export function initSearchForm() {
   const today = isoDate(new Date());
   const err = $('[data-form-error]');
 
+  /** the home page's flashing titles (components/FlashTitles.astro) stand above the button in use */
+  const flash = form.querySelector('[data-flash]');
+  const placeFlash = () => { if (flash) $$('.search-btn').find((b) => !b.closest('[hidden]'))?.before(flash); };
+
   // ---- tabs: flights, hotels, cars and tours always; other categories once they have an enabled connector ----
   const catInput = $<HTMLInputElement>('input[name="category"]');
   const setCat = (cat: string) => {
@@ -115,6 +119,7 @@ export function initSearchForm() {
     // hotels ask for guests and rooms, tours for travellers, cars for neither
     $('[data-guests]').hidden = cat !== 'hotels';
     $('[data-tour-pax]').hidden = cat !== 'tours';
+    placeFlash();
   };
   for (const b of $$<HTMLButtonElement>('[data-cat]')) b.addEventListener('click', () => setCat(b.dataset.cat!));
   getJson<{ categories: string[] }>('/categories').then((r) => {
@@ -125,6 +130,7 @@ export function initSearchForm() {
   const setVisa = (which: string) => {
     for (const b of $$<HTMLButtonElement>('[data-visa]')) b.setAttribute('aria-pressed', String(b.dataset.visa === which));
     for (const el of $$('[data-visa-panel]')) el.hidden = el.dataset.visaPanel !== which;
+    placeFlash();
   };
   for (const b of $$<HTMLButtonElement>('[data-visa]')) b.addEventListener('click', () => setVisa(b.dataset.visa!));
   const visaDate = $<HTMLInputElement>('[data-visa-arrival]');
@@ -148,6 +154,7 @@ export function initSearchForm() {
     $('[data-legs]').hidden = trip !== 'multi';
     $('[data-return]').hidden = trip === 'oneway';
     if (trip === 'multi' && !$$('[data-leg-list] .leg').length) { addLeg(); addLeg(); }
+    placeFlash();
   };
   for (const b of $$<HTMLButtonElement>('[data-trip]')) b.addEventListener('click', () => setTrip(b.dataset.trip!));
 

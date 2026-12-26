@@ -20,17 +20,21 @@ export function screenNow(): Screen {
   return { width: doc.clientWidth, height: doc.clientHeight, header: document.querySelector<HTMLElement>('.site-header')?.offsetHeight ?? 64, rtl: doc.dir === 'rtl' };
 }
 
-/** `title` is the heading above the search box, as wide as its text. */
-export function placeOf(screen: Screen, box: Box, title: Box): Place {
+/** `lines` are the texts above the search box (the name, the heading, the sentence below it) from the top down, each as wide as its words. */
+export function placeOf(screen: Screen, box: Box, lines: Box[]): Place {
   const { header, rtl } = screen, horizon = box.top + (box.bottom - box.top) * BEHIND;
-  // the Moon is on the side where the lines of the heading end, `x` px in from the box's edge
+  // the Moon is on the side where the lines end, `x` px in from the box's edge
   const spot = (free: { width: number; top: number; bottom: number }, most: number) => {
     const r = Math.min(Math.max(28, 0.05 * Math.min(screen.width, screen.height)), most * (free.bottom - free.top), free.width / 2 - CLEAR);
     return { r, x: Math.min(free.width / 2, Math.max(r + CLEAR, 0.08 * (box.right - box.left))), y: (free.top + free.bottom) / 2 };
   };
-  const beside = spot({ width: rtl ? title.left - box.left : box.right - title.right, top: header, bottom: box.top }, 0.42);
-  const above = spot({ width: box.right - box.left, top: header, bottom: title.top }, 0.42);
-  let best = beside.r >= above.r ? beside : above;
+  // beside the first `k` lines and above the next one, where it can be largest: from beside them all to above them all
+  let best = { r: -Infinity, x: 0, y: 0 };
+  for (let k = lines.length; k >= 0; k--) {
+    const ends = lines.slice(0, k), width = rtl ? Math.min(box.right, ...ends.map((l) => l.left)) - box.left : box.right - Math.max(box.left, ...ends.map((l) => l.right));
+    const here = spot({ width, top: header, bottom: lines[k]?.top ?? box.top }, 0.42);
+    if (here.r > best.r) best = here;
+  }
   // no room there: seen through the glass, low over the sea, where the rows of buttons have ended
   if (best.r < SMALLEST) best = spot({ width: box.right - box.left, top: header, bottom: horizon }, 0.36);
   return { horizon, moon: { x: rtl ? box.left + best.x : box.right - best.x, y: best.y, r: best.r } };
@@ -40,10 +44,10 @@ const on = (r: DOMRect): Box => ({ left: r.left + scrollX, right: r.right + scro
 
 /** The home page as it is laid out now. */
 export function placeNow(): { screen: Screen; box: Box; place: Place } | null {
-  const card = document.querySelector<HTMLElement>('.home-top .search-card'), title = document.querySelector<HTMLElement>('.home-top h1');
-  if (!card || !title) return null;
+  const card = document.querySelector<HTMLElement>('.home-top .search-card');
+  if (!card) return null;
   const text = document.createRange();
-  text.selectNodeContents(title);
+  const lines = [...document.querySelectorAll('.home-title > *')].map((line) => { text.selectNodeContents(line); return on(text.getBoundingClientRect()); });
   const screen = screenNow(), box = on(card.getBoundingClientRect());
-  return { screen, box, place: placeOf(screen, box, on(text.getBoundingClientRect())) };
+  return { screen, box, place: placeOf(screen, box, lines.filter((l) => l.bottom > l.top)) }; // (some are hidden on small screens)
 }
